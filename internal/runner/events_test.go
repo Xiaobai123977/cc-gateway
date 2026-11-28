@@ -1,21 +1,27 @@
 package runner
 
 import (
+	"io"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
 func TestParseClaudeStream(t *testing.T) {
 	input := `
 {"type":"system","subtype":"init","session_id":"abc"}
 {"type":"stream_event","event":{"type":"message_start","message":{"id":"msg1"}}}
-{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"Consider tests"}}}
+{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"Consider"}}}
+{"type":"system","subtype":"thinking_tokens","tokens":1}
+{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":" tests"}}}
 {"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Checking"}}}
+{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"\nnow"}}}
 {"type":"stream_event","event":{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"tool1","name":"Bash","input":{}}}}
 {"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"command\":\"go "}}}
 {"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"test\"}"}}}
 {"type":"stream_event","event":{"type":"content_block_stop","index":1}}
-{"type":"assistant","message":{"id":"msg1","content":[{"type":"text","text":"Checking"},{"type":"tool_use","id":"tool1","name":"Bash","input":{"command":"go test"}}]}}
+{"type":"assistant","message":{"id":"msg1","content":[{"type":"text","text":"Checking\nnow"},{"type":"tool_use","id":"tool1","name":"Bash","input":{"command":"go test"}}]}}
 {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tool1","is_error":true}]}}
 {"type":"assistant","message":{"content":[{"type":"text","text":"Retried"}]}}
 not-json
@@ -35,11 +41,48 @@ not-json
 			t.Errorf("event %d = %+v, want %s", i, events[i], kind)
 		}
 	}
-	if events[0].SessionID != "abc" || events[1].Stats.Turns != 1 || events[5].Tool != "Bash go test" || !events[6].Failed ||
+	if events[0].SessionID != "abc" || events[1].Stats.Turns != 1 || events[2].Summary != "Consider tests" ||
+		events[3].Summary != "Checking\nnow" || events[5].Tool != "Bash go test" || !events[6].Failed ||
 		events[7].Summary != "Retried" || events[9].Summary != "Done" ||
 		events[9].Stats != (Stats{Turns: 3, CostUSD: 0.14, DurationMS: 650}) {
 		t.Fatalf("unexpected event fields: %+v", events)
 	}
+}
+
+func TestParsePublishesPartialTextWhileStreamIsOpen(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		reader, writer := io.Pipe()
+		defer writer.Close()
+		events := make(chan Event, 2)
+		done := make(chan error, 1)
+		go func() {
+			done <- Parse(reader, func(event Event) { events <- event })
+		}()
+		if _, err := io.WriteString(writer, `{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"First words"}}}`+"\n"); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if len(events) != 0 {
+			t.Fatal("published a token before the batch deadline")
+		}
+		time.Sleep(fragmentDelay)
+		synctest.Wait()
+		select {
+		case event := <-events:
+			if event.Kind != Text || event.Summary != "First words" {
+				t.Fatalf("unexpected batch: %+v", event)
+			}
+		default:
+			t.Fatal("pending text was not published while the stream was open")
+		}
+		writer.Close()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if len(events) != 0 {
+			t.Fatal("published the batch twice")
+		}
+	})
 }
 
 func TestParseErrorResultAndTextLimit(t *testing.T) {

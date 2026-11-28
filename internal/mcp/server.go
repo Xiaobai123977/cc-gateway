@@ -18,8 +18,8 @@ type startArgs struct {
 	Workdir        string   `json:"workdir" jsonschema:"Existing local directory for the Claude process"`
 	Prompt         string   `json:"prompt" jsonschema:"Task and expected deliverables"`
 	Title          string   `json:"title,omitempty"`
-	PermissionMode string   `json:"permission_mode,omitempty" jsonschema:"Claude Code permission mode (default acceptEdits)"`
-	MaxTurns       *int     `json:"max_turns,omitempty" jsonschema:"Turn budget (default 15)"`
+	PermissionMode string   `json:"permission_mode,omitempty" jsonschema:"Claude Code permission mode (default auto)"`
+	MaxTurns       *int     `json:"max_turns,omitempty" jsonschema:"Optional turn limit for this round (omit or pass 0 for no gateway limit)"`
 	SystemPrompt   string   `json:"system_prompt,omitempty" jsonschema:"Additional system instructions for this task"`
 	Isolate        bool     `json:"isolate,omitempty" jsonschema:"Create a Git worktree"`
 	BaseBranch     string   `json:"base_branch,omitempty" jsonschema:"Existing local base branch"`
@@ -30,7 +30,7 @@ type startArgs struct {
 type continueArgs struct {
 	ID       string `json:"task_id"`
 	Prompt   string `json:"prompt"`
-	MaxTurns *int   `json:"max_turns,omitempty" jsonschema:"Turn budget (defaults to the previous budget)"`
+	MaxTurns *int   `json:"max_turns,omitempty" jsonschema:"Optional turn limit for this round (omit or pass 0 for no gateway limit)"`
 }
 
 type waitArgs struct {

@@ -90,8 +90,8 @@ claude mcp add --transport http cc-gateway http://127.0.0.1:8765/mcp
 
 | 工具 | 参数 | 行为 |
 | --- | --- | --- |
-| `task_start` | `workdir`, `prompt`。可选 `title`, `permission_mode`, `max_turns`, `system_prompt` | 异步启动并返回任务 ID。默认 `acceptEdits` 和 15 轮。 |
-| `task_continue` | `task_id`, `prompt`。可选 `max_turns` | 对已有会话的 `idle`、`aborted` 或 `failed` 任务开启新一轮，默认沿用上一轮预算。 |
+| `task_start` | `workdir`, `prompt`。可选 `title`, `permission_mode`, `max_turns`, `system_prompt` | 异步启动并返回任务 ID。默认使用 Claude Code 的 `auto` 权限模式，由 Claude Code 自动审批。省略 `max_turns` 或传 `0` 时，网关不设轮数上限。 |
+| `task_continue` | `task_id`, `prompt`。可选 `max_turns` | 对已有会话的 `idle`、`aborted` 或 `failed` 任务开启新一轮。沿用任务的权限模式，省略 `max_turns` 或传 `0` 时，网关不设轮数上限。 |
 | `task_list` | 可选 `status_filter` | 返回任务摘要。支持 `all`、`active`、`idle`。 |
 | `task_wait` | `task_id`。可选 `timeout_sec` | 等待当前轮完成，默认 25 秒，最长 55 秒。超时返回进度和最近三次工具调用。 |
 | `task_inspect` | `task_id`。可选 `tail` | 查询最近的结构化事件，默认 20 条，最多 200 条。 |

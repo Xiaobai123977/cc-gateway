@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"io"
 	"strings"
+	"sync"
+	"time"
 	"unicode/utf8"
 )
 
@@ -96,11 +98,72 @@ type partialTool struct {
 	input strings.Builder
 }
 
+const (
+	fragmentLimit = 720
+	fragmentDelay = time.Second
+)
+
+type fragmentBatch struct {
+	mu    sync.Mutex
+	emit  func(Event)
+	text  strings.Builder
+	kind  Kind
+	index int
+	timer *time.Timer
+}
+
+func (b *fragmentBatch) add(kind Kind, index int, value string) {
+	if value == "" {
+		return
+	}
+	value = Clip(value, fragmentLimit)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.text.Len() > 0 && (b.kind != kind || b.index != index || b.text.Len()+len(value) > fragmentLimit) {
+		b.flushLocked()
+	}
+	if b.text.Len() == 0 {
+		b.kind, b.index = kind, index
+		var timer *time.Timer
+		timer = time.AfterFunc(fragmentDelay, func() {
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			if b.timer == timer {
+				b.flushLocked()
+			}
+		})
+		b.timer = timer
+	}
+	b.text.WriteString(value)
+	if b.text.Len() == fragmentLimit {
+		b.flushLocked()
+	}
+}
+
+func (b *fragmentBatch) flush() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.flushLocked()
+}
+
+func (b *fragmentBatch) flushLocked() {
+	if b.timer != nil {
+		b.timer.Stop()
+		b.timer = nil
+	}
+	if b.text.Len() > 0 {
+		b.emit(Event{Kind: b.kind, Summary: b.text.String()})
+		b.text.Reset()
+	}
+}
+
 // Parse reads Claude Code's newline-delimited JSON. Unknown event types are
 // ignored so newer CLI versions can add frames without breaking the stream.
 func Parse(input io.Reader, emit func(Event)) error {
 	scanner := bufio.NewScanner(input)
 	scanner.Buffer(make([]byte, 64<<10), 16<<20)
+	fragments := fragmentBatch{emit: emit}
+	defer fragments.flush()
 	tools := make(map[int]*partialTool)
 	seen := make(map[string]string)
 	var streamedText, streamedThinking bool
@@ -121,11 +184,13 @@ func Parse(input io.Reader, emit func(Event)) error {
 		}
 		var msg envelope
 		if err := json.Unmarshal(scanner.Bytes(), &msg); err != nil {
+			fragments.flush()
 			emit(Event{Kind: Error, Summary: Clip("Invalid Claude JSON: "+err.Error(), 240)})
 			continue
 		}
 		if msg.SessionID != "" && msg.SessionID != sessionID &&
 			(msg.Type == "result" || msg.Type == "system" && msg.Subtype == "init") {
+			fragments.flush()
 			sessionID = Clip(msg.SessionID, 128)
 			emit(Event{Kind: Session, SessionID: sessionID, Summary: "Session captured"})
 		}
@@ -134,10 +199,12 @@ func Parse(input io.Reader, emit func(Event)) error {
 			frame := msg.Event
 			switch frame.Type {
 			case "message_start":
+				fragments.flush()
 				newTurn(frame.Message.ID)
 				clear(tools)
 				streamedText, streamedThinking = false, false
 			case "content_block_start":
+				fragments.flush()
 				if frame.Block.Type == "tool_use" {
 					tools[frame.Index] = &partialTool{block: frame.Block}
 					emitTool(frame.Block, seen, emit)
@@ -146,10 +213,10 @@ func Parse(input io.Reader, emit func(Event)) error {
 				switch frame.Delta.Type {
 				case "text_delta":
 					streamedText = true
-					emitFragment(Text, frame.Delta.Text, emit)
+					fragments.add(Text, frame.Index, frame.Delta.Text)
 				case "thinking_delta":
 					streamedThinking = true
-					emitFragment(Thinking, frame.Delta.Thinking, emit)
+					fragments.add(Thinking, frame.Index, frame.Delta.Thinking)
 				case "input_json_delta":
 					if tool := tools[frame.Index]; tool != nil && tool.input.Len() < 64<<10 {
 						fragment := frame.Delta.PartialJSON
@@ -157,6 +224,7 @@ func Parse(input io.Reader, emit func(Event)) error {
 					}
 				}
 			case "content_block_stop":
+				fragments.flush()
 				if tool := tools[frame.Index]; tool != nil {
 					if tool.input.Len() > 0 {
 						tool.block.Input = json.RawMessage(tool.input.String())
@@ -164,8 +232,11 @@ func Parse(input io.Reader, emit func(Event)) error {
 					}
 					delete(tools, frame.Index)
 				}
+			case "message_stop":
+				fragments.flush()
 			}
 		case "assistant":
+			fragments.flush()
 			newTurn(msg.Message.ID)
 			for _, item := range msg.Message.Content {
 				switch item.Type {
@@ -183,6 +254,7 @@ func Parse(input io.Reader, emit func(Event)) error {
 			}
 			streamedText, streamedThinking = false, false
 		case "user":
+			fragments.flush()
 			for _, item := range msg.Message.Content {
 				if item.Type != "tool_result" || item.ToolUseID == "" {
 					continue
@@ -196,6 +268,7 @@ func Parse(input io.Reader, emit func(Event)) error {
 				emit(Event{Kind: ToolEnd, ToolID: item.ToolUseID, Tool: label, Summary: summary, Failed: item.IsError})
 			}
 		case "result":
+			fragments.flush()
 			summary := msg.Result
 			failed := msg.IsError || strings.HasPrefix(msg.Subtype, "error")
 			if summary == "" && failed {
@@ -210,6 +283,7 @@ func Parse(input io.Reader, emit func(Event)) error {
 			})
 		case "system":
 			if msg.Subtype == "permission_denied" || msg.Subtype == "warning" {
+				fragments.flush()
 				emit(Event{Kind: Error, Summary: msg.Subtype})
 			}
 		}

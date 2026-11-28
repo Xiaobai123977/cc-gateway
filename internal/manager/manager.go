@@ -196,12 +196,12 @@ func workdirKey(path string) string {
 	return path
 }
 
-func turns(value *int, fallback int) (int, error) {
+func turns(value *int) (int, error) {
 	if value == nil {
-		return fallback, nil
+		return 0, nil
 	}
-	if *value <= 0 || *value > 1000 {
-		return 0, errors.New("max_turns must be between 1 and 1000")
+	if *value < 0 || *value > 1000 {
+		return 0, errors.New("max_turns must be between 0 and 1000")
 	}
 	return *value, nil
 }
@@ -235,16 +235,13 @@ func (m *Manager) StartContext(ctx context.Context, req StartRequest) (Snapshot,
 		return Snapshot{}, errors.New("workdir must name an existing directory")
 	}
 	mode := req.PermissionMode
-	if mode == "" {
-		mode = "acceptEdits"
-	}
 	if strings.TrimSpace(mode) != mode || len(mode) > 64 || strings.HasPrefix(mode, "-") || strings.ContainsRune(mode, 0) {
 		return Snapshot{}, errors.New("invalid permission_mode")
 	}
 	if len(req.SystemPrompt) > 16<<10 || strings.ContainsRune(req.SystemPrompt, 0) {
 		return Snapshot{}, errors.New("system_prompt must fit in 16 KiB and contain no NUL characters")
 	}
-	maxTurns, err := turns(req.MaxTurns, 15)
+	maxTurns, err := turns(req.MaxTurns)
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -313,7 +310,7 @@ func (m *Manager) Continue(id, prompt string, maxTurns *int) (Snapshot, error) {
 	if t.busy || t.Cleaned || t.PRStatus == "merged" {
 		return Snapshot{}, errors.New("task worktree is busy, cleaned up, or already merged")
 	}
-	limit, err := turns(maxTurns, t.maxTurns)
+	limit, err := turns(maxTurns)
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -329,6 +326,9 @@ func (m *Manager) Continue(id, prompt string, maxTurns *int) (Snapshot, error) {
 }
 
 func (m *Manager) begin(t *task, prompt string, status Status) {
+	if t.permissionMode == "" {
+		t.permissionMode = "auto"
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &round{cancel: cancel, done: make(chan struct{})}
 	t.current = r
@@ -413,6 +413,7 @@ func (m *Manager) execute(ctx context.Context, t *task, r *round, req runner.Req
 	r.final = t.waitResult(false)
 	close(r.done)
 	if r.redirect != "" && t.SessionID != "" && !m.closing {
+		t.maxTurns = 0
 		m.begin(t, r.redirect, Running)
 		warning := t.Concurrent
 		r.redirected = &warning

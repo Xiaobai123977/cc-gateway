@@ -31,7 +31,10 @@ func arguments(req Request) []string {
 	args := []string{
 		"-p", "--input-format", "stream-json", "--output-format", "stream-json",
 		"--verbose", "--include-partial-messages",
-		"--permission-mode", req.PermissionMode, "--max-turns", strconv.Itoa(req.MaxTurns),
+		"--permission-mode", req.PermissionMode,
+	}
+	if req.MaxTurns > 0 {
+		args = append(args, "--max-turns", strconv.Itoa(req.MaxTurns))
 	}
 	if req.SessionID != "" {
 		args = append(args, "--resume", req.SessionID)

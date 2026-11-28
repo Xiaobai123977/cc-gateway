@@ -94,7 +94,7 @@ func TestLifecycleAndWorkdirWarning(t *testing.T) {
 	dir := t.TempDir()
 	first := startTask(t, m, dir)
 	a := nextRun(t, ctx, executor)
-	if first.Concurrent || a.req.Workdir != first.Workdir || a.req.MaxTurns != 15 || a.req.PermissionMode != "acceptEdits" {
+	if first.Concurrent || a.req.Workdir != first.Workdir || a.req.MaxTurns != 0 || a.req.PermissionMode != "auto" {
 		t.Fatalf("bad state: %+v, request %+v", first, a.req)
 	}
 	second := startTask(t, m, dir+string(os.PathSeparator)+".")
@@ -128,6 +128,18 @@ func TestLifecycleAndWorkdirWarning(t *testing.T) {
 	}
 	if _, err := m.Continue(first.ID, "overlap", nil); err == nil {
 		t.Fatal("resumed running task")
+	}
+	emitEvents(t, ctx, c, runner.Event{Kind: runner.Result})
+	c.exit <- nil
+	if wait, err := m.Wait(ctx, first.ID, time.Second); err != nil || wait.Status != Idle {
+		t.Fatalf("finish limited round: %+v, %v", wait, err)
+	}
+	if _, err := m.Continue(first.ID, "unlimited follow-up", nil); err != nil {
+		t.Fatal(err)
+	}
+	d := nextRun(t, ctx, executor)
+	if d.req.SessionID != "saved" || d.req.MaxTurns != 0 || d.req.PermissionMode != "auto" {
+		t.Fatalf("unlimited follow-up: %+v", d.req)
 	}
 }
 
@@ -163,7 +175,11 @@ func TestWaitTimeoutAndWake(t *testing.T) {
 
 func TestInterruptAndRedirect(t *testing.T) {
 	m, executor, ctx := fixture(t, "")
-	task := startTask(t, m, t.TempDir())
+	limit := 5
+	task, err := m.Start(StartRequest{Workdir: t.TempDir(), Prompt: "Do work", PermissionMode: "plan", MaxTurns: &limit})
+	if err != nil {
+		t.Fatal(err)
+	}
 	a := nextRun(t, ctx, executor)
 	m.mu.Lock()
 	old := m.tasks[task.ID].current
@@ -182,7 +198,7 @@ func TestInterruptAndRedirect(t *testing.T) {
 		t.Fatalf("old round: %+v", old.final)
 	}
 	b := nextRun(t, ctx, executor)
-	if b.req.Prompt != "new scope" || b.req.SessionID != "session-on-stop" {
+	if b.req.Prompt != "new scope" || b.req.SessionID != "session-on-stop" || b.req.MaxTurns != 0 || b.req.PermissionMode != "plan" {
 		t.Fatalf("redirect process: %+v", b.req)
 	}
 	out, err = m.Interrupt(ctx, task.ID, "")
