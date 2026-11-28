@@ -1,3 +1,5 @@
+//go:build windows
+
 package runner
 
 import (
@@ -6,6 +8,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"cc-gateway/internal/subprocess"
 )
 
 // Windows cannot send os.Interrupt to another process. Claude's SDK control
@@ -30,6 +34,6 @@ func resolve(path string) (string, error) {
 	return "", fmt.Errorf("could not locate native Claude executable for %s; set --claude to claude.exe", found)
 }
 
-func configureProcess(*exec.Cmd) {}
-func softStop(*exec.Cmd)         {}
-func hardStop(cmd *exec.Cmd)     { _ = cmd.Process.Kill() }
+func configureProcess(cmd *exec.Cmd) { subprocess.HideWindow(cmd) }
+func softStop(*exec.Cmd)             {}
+func hardStop(cmd *exec.Cmd)         { _ = cmd.Process.Kill() }

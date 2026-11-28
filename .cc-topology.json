@@ -6,7 +6,8 @@
       "type": "process",
       "description": "在本机调度 Claude Code 任务、查看进度、审阅仓库拓扑与隔离的 Git 改动。",
       "inputs": [
-        {"from": "external", "schema": "CLI flags and OS signals", "description": "提供监听地址、Claude 路径、数据目录和退出信号。"}
+        {"from": "external", "schema": "CLI flags and OS signals", "description": "提供监听地址、Claude 路径、数据目录和退出信号。"},
+        {"from": "service-lifecycle", "schema": "本地服务状态", "description": "报告启动、重启或关闭结果。"}
       ],
       "transform": {
         "summary": "启动本地 HTTP 服务，接入任务管理、MCP 与内嵌仪表盘。",
@@ -17,12 +18,98 @@
       },
       "outputs": [
         {"to": "access", "schema": "HTTP routes", "description": "向客户端提供 MCP 和仪表盘入口。"},
-        {"to": "execution", "schema": "Manager initialization", "description": "配置任务执行器和可选的任务历史。"}
+        {"to": "execution", "schema": "Manager initialization", "description": "配置任务执行器和可选的任务历史。"},
+        {"to": "service-lifecycle", "schema": "启动配置与退出信号", "description": "提供运行模式、监听地址、数据路径和退出信号。"}
       ],
       "code_anchors": [
-        {"path": "cmd/cc-gateway/main.go", "symbols": ["serve", "localRequests"]}
+        {"path": "cmd/cc-gateway/main.go", "symbols": ["run", "localRequests"]}
       ],
       "children": [
+        {
+          "id": "service-lifecycle",
+          "name": "启动与服务生命周期",
+          "type": "process",
+          "description": "协调前台运行、Windows 托盘模式、数据目录与服务重启。",
+          "inputs": [
+            {"from": "gateway", "schema": "启动配置与退出信号", "description": "提供运行模式、监听地址、数据路径和退出信号。"}
+          ],
+          "transform": {
+            "summary": "按运行模式连接服务与托盘，关闭时释放监听端口和后台任务。"
+          },
+          "outputs": [
+            {"to": "gateway", "schema": "本地服务状态", "description": "报告启动、重启或关闭结果。"}
+          ],
+          "children": [
+            {
+              "id": "service-controller",
+              "name": "HTTP 服务启停",
+              "type": "process",
+              "description": "创建监听器、任务管理器和 HTTP 路由，在重启或退出时清理上一轮服务。",
+              "inputs": [
+                {"from": "windows-tray", "schema": "托盘控制操作", "description": "接收重启服务或退出的请求。"},
+                {"from": "portable-data", "schema": "有效数据目录", "description": "提供解析后的目录供服务打开本地记录。"}
+              ],
+              "transform": {
+                "summary": "启动 HTTP 服务，取消旧连接和运行中的任务，重启时复用监听配置。",
+                "constraints": [
+                  "上一轮服务停止后才启动下一轮。"
+                ]
+              },
+              "outputs": [
+                {"to": "windows-tray", "schema": "托盘显示状态", "description": "提供当前阶段和实际监听地址，用于菜单和悬停提示。"}
+              ],
+              "code_anchors": [
+                {"path": "cmd/cc-gateway/service.go", "symbols": ["serviceController", "Start", "Stop", "Restart", "runDesktop"]},
+                {"path": "cmd/cc-gateway/service_test.go"}
+              ]
+            },
+            {
+              "id": "windows-tray",
+              "name": "Windows 系统托盘",
+              "type": "process",
+              "description": "提供托盘图标、原生菜单和相同监听地址的单实例保护。",
+              "inputs": [
+                {"from": "external", "schema": "Windows 托盘事件", "description": "接收启动、鼠标点击和原生菜单选择。"},
+                {"from": "service-controller", "schema": "托盘显示状态", "description": "提供当前阶段和实际监听地址，用于菜单和悬停提示。"}
+              ],
+              "transform": {
+                "summary": "更新图标提示，将本地地址交给系统浏览器或剪贴板，并转发服务控制操作。",
+                "constraints": [
+                  "托盘与单实例检测仅在 Windows 桌面模式启用。"
+                ]
+              },
+              "outputs": [
+                {"to": "external", "schema": "仪表盘与 MCP 地址", "description": "打开默认浏览器或复制 Streamable HTTP 的 MCP 地址。"},
+                {"to": "service-controller", "schema": "托盘控制操作", "description": "接收重启服务或退出的请求。"}
+              ],
+              "code_anchors": [
+                {"path": "internal/tray/**"},
+                {"path": "cmd/cc-gateway/icon_windows_amd64.syso"},
+                {"path": "scripts/build-windows.ps1"},
+                {"path": "scripts/build-windows.sh"}
+              ]
+            },
+            {
+              "id": "portable-data",
+              "name": "便携数据与日志",
+              "type": "process",
+              "description": "选择应用数据目录，并写入有体积上限的托盘日志。",
+              "inputs": [
+                {"from": "external", "schema": "数据目录与系统环境", "description": "读取显式路径、可执行文件位置和系统用户目录。"}
+              ],
+              "transform": {
+                "summary": "在 Windows 优先使用可执行文件旁的可写目录，必要时使用系统用户目录。"
+              },
+              "outputs": [
+                {"to": "service-controller", "schema": "有效数据目录", "description": "提供解析后的目录供服务打开本地记录。"}
+              ],
+              "code_anchors": [
+                {"path": "cmd/cc-gateway/data.go", "symbols": ["resolveDataDirectory", "openLog"]},
+                {"path": "cmd/cc-gateway/data_test.go"}
+              ]
+            }
+          ]
+        },
         {
           "id": "access",
           "name": "客户端接入",

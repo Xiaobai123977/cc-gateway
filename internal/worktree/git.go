@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"cc-gateway/internal/subprocess"
 	"cc-gateway/internal/topology"
 )
 
@@ -38,6 +39,7 @@ func (g *Git) Lock(repo Repo) func() {
 func command(ctx context.Context, dir, index string, args ...string) *exec.Cmd {
 	args = append([]string{"-c", "core.hooksPath=" + os.DevNull, "-c", "core.fsmonitor=false", "-c", "merge.autoStash=false", "-c", "rerere.enabled=false"}, args...)
 	cmd := exec.CommandContext(ctx, "git", args...)
+	subprocess.HideWindow(cmd)
 	cmd.Dir = dir
 	for _, entry := range cmd.Environ() {
 		key, _, _ := strings.Cut(entry, "=")

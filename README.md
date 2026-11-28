@@ -10,7 +10,7 @@
 go test ./...
 go build ./...
 go build -trimpath -o bin/cc-gateway.exe ./cmd/cc-gateway
-.\bin\cc-gateway.exe
+.\bin\cc-gateway.exe --no-tray
 ```
 
 macOS / Linux 使用 `go build -trimpath -o bin/cc-gateway ./cmd/cc-gateway`，然后运行 `./bin/cc-gateway`。二进制已内嵌看板资源。
@@ -19,8 +19,18 @@ macOS / Linux 使用 `go build -trimpath -o bin/cc-gateway ./cmd/cc-gateway`，�
 - `--addr 127.0.0.1:9000` 修改监听地址。网关使用当前用户权限运行 Claude Code，提供无认证的本地 MCP 接口，适用于可信客户端。默认监听回环地址。
 - `--claude <路径>` 指定 Claude 原生可执行文件。Windows 自动识别当前 npm 包中的原生 `claude.exe`。如果使用其他包装脚本，请指定其对应的原生可执行文件。
 - `--history ./history.jsonl` 保存任务元数据、会话 ID 和事件摘要。默认只保存在内存。启用后，重启会加载每个任务最近 200 条事件，并将意外退出时未完成的轮次置为 `failed`。一个历史文件供一个守护进程使用，其中可能包含工作目录、工具参数、输出片段和追加的系统提示。
-- `--data-dir <目录>` 指定最近仓库历史的存放位置。默认使用系统用户配置目录下的 `cc-gateway`，Windows 上为 `%APPDATA%\cc-gateway`。同一个数据目录供一个守护进程使用。
+- `--data-dir <目录>` 覆盖最近仓库记录和托盘日志的数据目录。macOS 和 Linux 默认使用系统用户配置目录下的 `cc-gateway`。同一个数据目录供一个守护进程使用。
 - 通过 Ctrl+C 停止服务。Unix 向子进程组发送 SIGINT，Windows 通过 Claude 的流式输入发送中断请求。宽限期后仍未退出的 Claude 进程会被强制停止。
+
+## Windows 绿色版
+
+从 [Releases](https://github.com/Xiaobai123977/cc-gateway/releases) 下载 `cc-gateway.exe` 后可直接双击启动。默认在 `127.0.0.1:8765` 运行，启动成功后打开仪表盘。托盘左键打开仪表盘，右键可查看状态、复制 MCP 地址、重启服务或退出。相同监听地址再次启动时会打开已有实例的仪表盘。启动器可加 `--silent` 跳过首次自动打开。
+
+托盘将数据写到 EXE 同级的 `cc-gateway-data`。目录不可写时改用 `%LOCALAPPDATA%\cc-gateway`。托盘日志为 `cc-gateway.log`，达到约 2 MiB 时轮转并保留一份备份。任务事件可另用 `--history` 保存。重启或退出会中断运行中的 Claude Code 任务，未启用 `--history` 时任务列表随服务重启清空。
+
+在 PowerShell 中用 `.\cc-gateway.exe --no-tray` 从终端运行。通过托盘复制的地址可填入主 Agent 的 Streamable HTTP MCP 配置，默认是 `http://127.0.0.1:8765/mcp`。仅支持 stdio 的客户端仍可用 `cc-gateway.exe mcp-stdio`。
+
+Windows 可执行 `powershell -File scripts/build-windows.ps1` 打包。Linux 和 macOS 可执行 `sh scripts/build-windows.sh` 交叉编译。两个脚本均生成 `dist/cc-gateway.exe` 并输出大小。更换 `internal/tray/icon.ico` 后，可分别用 `-RefreshIcon` 或 `--refresh-icon` 同步 EXE 的内嵌资源。
 
 ## MCP 接入
 

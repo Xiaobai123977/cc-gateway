@@ -1,4 +1,6 @@
 /bin/
+/dist/
+/cc-gateway-data/
 /cc-gateway
 /cc-gateway.exe
 *.jsonl
