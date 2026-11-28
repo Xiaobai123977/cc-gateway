@@ -16,10 +16,18 @@
    ```powershell
    $skillDir = Join-Path $HOME '.agents/skills/cc-orchestrator'
    New-Item -ItemType Directory -Force -Path $skillDir | Out-Null
-   Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/Xiaobai123977/cc-gateway/v0.5.0/skills/cc-orchestrator/SKILL.md' -OutFile (Join-Path $skillDir 'SKILL.md')
+   Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/Xiaobai123977/cc-gateway/main/skills/cc-orchestrator/SKILL.md' -OutFile (Join-Path $skillDir 'SKILL.md')
    ```
 
-重启 Codex 后，可先发一句「请用 cc-gateway 的 `task_list` 查看当前任务」。安装了 Skill 后，可在任务提示里输入 `$cc-orchestrator` 来使用它。注册其他客户端见 [MCP 接入](#mcp-接入)。
+重启 Codex 后，可先发一句「请用 cc-gateway 的 `task_list` 查看当前任务」。注册其他客户端见 [MCP 接入](#mcp-接入)。
+
+### 让 Codex 主动参考 Skill
+
+安装后，Agent 仍可能不会主动加载 Skill。自动选择取决于提示和 Skill 描述，例如「生成项目拓扑」有时会被理解为写一份 Mermaid 架构文档。经常用 cc-gateway 时，建议把下面这条偏好加到 Codex 的全局 `~/.codex/AGENTS.md`。如果配置了 `CODEX_HOME`，请使用该目录下的全局指引文件。
+
+> 处理软件开发任务，或在用户明确要求生成、更新或审查项目拓扑、开展多智能体协作或使用子代理时，先参考 `$cc-orchestrator` Skill，再按任务范围和授权决定是否委派。
+
+单次任务可以在提示里显式指定 Skill，例如「`$cc-orchestrator` 根据源码生成项目完整拓扑，输出仓库根目录的 `.cc-topology.json`，并用 `topology_view` 校验」。
 
 ## 编译与启动
 
