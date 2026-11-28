@@ -1,6 +1,6 @@
 ---
 name: cc-orchestrator
-description: Delegate and supervise bounded Claude Code sessions through cc-gateway MCP. Use for topology-driven task delegation and isolated local Git reviews, including resuming, redirecting, reviewing, or merging those tasks.
+description: Delegate and supervise bounded Claude Code sessions through cc-gateway MCP. Use for topology-driven task delegation, resolving cc-node or cc-edge review coordinates, and reviewing or merging isolated local changes.
 ---
 
 # 通过 cc-gateway 编排 Claude Code
@@ -22,3 +22,9 @@ description: Delegate and supervise bounded Claude Code sessions through cc-gate
 4. 遇到 `drift_violation`，用 `task_continue` 将门禁错误和涉及文件原样交给子代理，要求修正越界变更，或在确实改变契约时同步修改拓扑。仅在人工或主 Agent 已核对签名变化并确认契约未变时，传入 `confirm_contract_unchanged: true`。
 5. 遇到 `conflict`，基准分支已回滚。用 `task_continue` 提供冲突路径、摘要和基准分支，引导子代理在自己的 Worktree 里协调变更。重新运行验收，再审查并合入。
 6. 合入默认清理工作区。放弃未合入任务前先保留仍需使用的结果，有权丢弃时才调用 `task_cleanup(force=true)`。
+
+## 编写拓扑与处理批注
+
+创建或更新 `.cc-topology.json` 时，节点的 `name`、`description`、`transform.summary` 和数据流描述默认使用简洁、易懂的中文，保留技术专有名词与稳定的 `id`。仅在用户明确要求时使用英文。
+
+收到 `[cc-node: <workdir> #<node_id> | <node_name>]`、`[cc-edge: <workdir> | <from> -> <to> | <flow_label>]` 或批注篮导出的编号清单时，第一步调用 `topology_view(workdir, node_id)` 读取节点契约和 `code_anchors`。连线分别查询两端的仓库内节点。遇到 `external` 时，通过另一端的输入或输出契约溯源。使用锚点直接检查源码，禁止反问用户对应的文件路径。若坐标与当前拓扑对不上，说明失效的 ID 并根据当前拓扑核对相关节点。有多项独立修改时，优先按 `node_id` 并发调用 `task_start` 派发隔离任务。

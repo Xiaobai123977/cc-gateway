@@ -31,9 +31,13 @@ func TestStdioBridge(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(tasks.Close)
+	repos, err := web.OpenRecentRepos(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	mux := http.NewServeMux()
 	mcp.Register(mux, tasks)
-	web.Register(mux, tasks)
+	web.Register(mux, tasks, repos)
 	server := httptest.NewServer(localRequests(mux, true))
 	t.Cleanup(server.Close)
 

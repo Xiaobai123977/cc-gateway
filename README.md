@@ -1,6 +1,6 @@
 # cc-gateway
 
-用 Go 构建的本地 Claude Code 任务网关。主 Agent 通过 MCP 异步调度 Claude Code CLI，内嵌的只读仪表盘显示状态、工具调用和实时输出。
+用 Go 构建的本地 Claude Code 任务网关。主 Agent 通过 MCP 异步调度 Claude Code CLI。内嵌仪表盘可查看任务进展、审阅仓库拓扑和整理批注。
 
 ## 编译与启动
 
@@ -19,6 +19,7 @@ macOS / Linux 使用 `go build -trimpath -o bin/cc-gateway ./cmd/cc-gateway`，�
 - `--addr 127.0.0.1:9000` 修改监听地址。网关使用当前用户权限运行 Claude Code，提供无认证的本地 MCP 接口，适用于可信客户端。默认监听回环地址。
 - `--claude <路径>` 指定 Claude 原生可执行文件。Windows 自动识别当前 npm 包中的原生 `claude.exe`。如果使用其他包装脚本，请指定其对应的原生可执行文件。
 - `--history ./history.jsonl` 保存任务元数据、会话 ID 和事件摘要。默认只保存在内存。启用后，重启会加载每个任务最近 200 条事件，并将意外退出时未完成的轮次置为 `failed`。一个历史文件供一个守护进程使用，其中可能包含工作目录、工具参数、输出片段和追加的系统提示。
+- `--data-dir <目录>` 指定最近仓库历史的存放位置。默认使用系统用户配置目录下的 `cc-gateway`，Windows 上为 `%APPDATA%\cc-gateway`。同一个数据目录供一个守护进程使用。
 - 通过 Ctrl+C 停止服务。Unix 向子进程组发送 SIGINT，Windows 通过 Claude 的流式输入发送中断请求。宽限期后仍未退出的 Claude 进程会被强制停止。
 
 ## MCP 接入
@@ -68,6 +69,10 @@ claude mcp add --transport http cc-gateway http://127.0.0.1:8765/mcp
 隔离任务需要本机 Git 及有效的 Git 提交身份。给 `task_start` 传入 `isolate: true`，网关会基于当前主工作区分支或显式的 `base_branch` 在系统临时目录创建 `cc-task/<task_id>`。`symlink_paths` 可映射主工作区内未纳入任务分支的路径，例如 `.env` 或 `node_modules`。链接指向共享内容，适合仅供读取的依赖。Windows 创建链接需要相应的系统权限。
 
 将拓扑文件作为 `.cc-topology.json` 或 `.cc-topology.yaml` 提交到基准分支根目录。可从 [拓扑示例](examples/topology.example.json) 起步，编辑器可加载 [JSON Schema](schemas/topology.schema.json)。锚点使用相对仓库根目录的斜杠路径。`*` 和 `?` 匹配单个路径段，`**` 跨目录，目录路径可以以 `/` 结尾。
+
+在仪表盘选择「拓扑」并输入仓库目录。成功加载的合法拓扑会被记入 `recent_repos.json`。点击快捷仓库标签会重新读取硬盘上的文件，点击 × 可从历史中移除。对应接口为 `GET /api/topology/repos` 和 `DELETE /api/topology/repos?workdir=...`，删除也支持 JSON 请求体 `{"workdir":"..."}`。
+
+画布一次展示一层。用节点上的「下钻」和面包屑切换层级，点击节点或连线打开契约面板，节点可按上游和下游高亮。拖动节点后的坐标和批注分别按仓库保存在当前浏览器，可在批注篮中定位、删除和复制。把导出的语义坐标交给加载了 [cc-orchestrator Skill](skills/cc-orchestrator/SKILL.md) 的主 Agent，即可按拓扑契约定位代码。
 
 | 工具 | 参数 | 行为 |
 | --- | --- | --- |

@@ -150,22 +150,9 @@ h1 { font-size: 28px; font-weight: 650; margin-bottom: 19px; }
 .contract dl { display: grid; gap: 5px; }
 .contract dd { margin-inline-start: 0; color: var(--secondary); }
 .gate ul { margin: 0; padding-inline-start: 20px; }
-.topology-page { padding-block: 28px 40px; }
-.topology-head h1 { margin-bottom: 14px; }
-.topology-form { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.topology-form label { color: var(--secondary); }
-.topology-form input { width: min(420px, 100%); height: 34px; min-width: 0; flex: 0 1 420px; }
-.topology-form input, .control-button { border: 1px solid var(--line); border-radius: 5px; background: var(--surface); padding: 4px 8px; }
+.control-button { border: 1px solid var(--line); border-radius: 5px; background: var(--surface); padding: 4px 8px; }
 .control-button { min-height: 32px; }
 .control-button:hover { background: var(--selected); }
-#topology-status { color: var(--muted); margin-top: 13px; overflow-wrap: anywhere; }
-.topology-tree { margin-top: 15px; }
-.topology-node { min-width: 0; border-top: 1px solid var(--line); padding-block: 8px; }
-.topology-node summary { cursor: pointer; overflow-wrap: anywhere; }
-.topology-node-id { color: var(--muted); font-size: 11px; }
-.topology-node-occupied { color: var(--running); }
-.topology-node > p { margin: 7px 0; color: var(--secondary); overflow-wrap: anywhere; }
-.topology-children { margin-inline-start: 10px; border-inline-start: 1px solid var(--line); padding-inline-start: 10px; }
 .topology-flow { color: var(--secondary); font-size: 12px; }
 .topology-flow dt { color: var(--muted); margin-top: 5px; }
 #event-count { font-size: 11px; color: var(--muted); }

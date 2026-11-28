@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
-	"strconv"
 	"time"
 
 	"cc-gateway/internal/manager"
@@ -15,10 +14,10 @@ import (
 //go:embed static
 var static embed.FS
 
-func Register(mux *http.ServeMux, tasks *manager.Manager) {
+func Register(mux *http.ServeMux, tasks *manager.Manager, repos *RecentRepos) {
 	assets, _ := fs.Sub(static, "static")
 	files := http.FileServerFS(assets)
-	for _, path := range []string{"GET /{$}", "GET /style.css", "GET /app.js"} {
+	for _, path := range []string{"GET /{$}", "GET /style.css", "GET /app.js", "GET /topology.css", "GET /topology.js", "GET /topology_canvas.js"} {
 		mux.Handle(path, files)
 	}
 	mux.HandleFunc("GET /api/tasks/{id}", func(w http.ResponseWriter, r *http.Request) {
@@ -35,28 +34,7 @@ func Register(mux *http.ServeMux, tasks *manager.Manager) {
 	mux.HandleFunc("GET /api/events", func(w http.ResponseWriter, r *http.Request) {
 		stream(w, r, tasks)
 	})
-	mux.HandleFunc("GET /api/topology", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "no-store")
-		query := r.URL.Query()
-		depth := 2
-		if value := query.Get("depth"); value != "" {
-			n, err := strconv.Atoi(value)
-			if err != nil || n < 1 || n > 8 {
-				w.WriteHeader(http.StatusBadRequest)
-				_ = json.NewEncoder(w).Encode(map[string]string{"error": "depth must be between 1 and 8"})
-				return
-			}
-			depth = n
-		}
-		view, err := tasks.TopologyView(r.Context(), query.Get("workdir"), query.Get("node_id"), depth, true)
-		if err != nil {
-			w.WriteHeader(http.StatusBadRequest)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
-			return
-		}
-		_ = json.NewEncoder(w).Encode(view)
-	})
+	registerTopology(mux, tasks, repos)
 }
 
 func stream(w http.ResponseWriter, r *http.Request, tasks *manager.Manager) {

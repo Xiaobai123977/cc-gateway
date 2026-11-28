@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -48,6 +49,7 @@ func run(ctx context.Context, args []string) error {
 	addr := flags.String("addr", defaultAddr, "HTTP listen address")
 	claude := flags.String("claude", "", "path to the Claude Code executable")
 	history := flags.String("history", "", "optional local JSONL history file")
+	dataDir := flags.String("data-dir", "", "daemon data directory (default: cc-gateway in the user config directory)")
 	version := flags.Bool("version", false, "print the version")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -59,15 +61,26 @@ func run(ctx context.Context, args []string) error {
 		fmt.Println(mcp.Version)
 		return nil
 	}
-	return serve(ctx, *addr, *claude, *history)
+	if *dataDir == "" {
+		configDir, err := os.UserConfigDir()
+		if err != nil {
+			return fmt.Errorf("resolve data directory (override with --data-dir): %w", err)
+		}
+		*dataDir = filepath.Join(configDir, "cc-gateway")
+	}
+	return serve(ctx, *addr, *claude, *history, *dataDir)
 }
 
-func serve(ctx context.Context, addr, claude, history string) error {
+func serve(ctx context.Context, addr, claude, history, dataDir string) error {
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
 		return err
 	}
 	defer listener.Close()
+	repos, err := web.OpenRecentRepos(dataDir)
+	if err != nil {
+		return fmt.Errorf("open recent repositories: %w", err)
+	}
 	tasks, err := manager.New(runner.CLI{Path: claude}, history)
 	if err != nil {
 		return err
@@ -76,7 +89,7 @@ func serve(ctx context.Context, addr, claude, history string) error {
 
 	mux := http.NewServeMux()
 	mcp.Register(mux, tasks)
-	web.Register(mux, tasks)
+	web.Register(mux, tasks, repos)
 	ip := listener.Addr().(*net.TCPAddr).IP
 	server := &http.Server{
 		Handler:           localRequests(mux, ip.IsLoopback()),

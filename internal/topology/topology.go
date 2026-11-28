@@ -17,6 +17,7 @@ import (
 )
 
 const SizeLimit = 1 << 20
+const MaxDepth = 32
 
 var ErrMissing = errors.New("repository has no topology file")
 var nodeID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
@@ -102,7 +103,7 @@ func (t *Topology) Validate() error {
 	walk = func(list []Node, depth int) error {
 		for i := range list {
 			n := &list[i]
-			if depth > 32 || len(all) >= 4096 {
+			if depth > MaxDepth || len(all) >= 4096 {
 				return errors.New("topology exceeds 32 levels or 4096 nodes")
 			}
 			if n.ID == "external" || !nodeID.MatchString(n.ID) {

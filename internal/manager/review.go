@@ -122,6 +122,7 @@ func (m *Manager) prepareWorkspace(ctx context.Context, t *task, req StartReques
 
 type TopologyView struct {
 	RepoRoot string              `json:"repo_root"`
+	RootName string              `json:"-"`
 	Nodes    []topology.ViewNode `json:"nodes"`
 	Valid    *bool               `json:"valid,omitempty"`
 	Errors   []string            `json:"validation_errors,omitempty"`
@@ -151,6 +152,9 @@ func (m *Manager) TopologyView(ctx context.Context, dir, id string, depth int, v
 	}
 	if err != nil {
 		return out, err
+	}
+	if len(tree.Nodes) == 1 {
+		out.RootName = tree.Nodes[0].Name
 	}
 	key := workdirKey(repo.Root)
 	occupied := make(map[string]bool)

@@ -4,20 +4,20 @@
       "id": "gateway",
       "name": "cc-gateway",
       "type": "process",
-      "description": "Local daemon for running Claude Code tasks, observing progress, and reviewing isolated Git changes.",
+      "description": "在本机调度 Claude Code 任务、查看进度、审阅仓库拓扑与隔离的 Git 改动。",
       "inputs": [
-        {"from": "external", "schema": "CLI flags and OS signals", "description": "Daemon address, executable, history path, and shutdown signal."}
+        {"from": "external", "schema": "CLI flags and OS signals", "description": "提供监听地址、Claude 路径、数据目录和退出信号。"}
       ],
       "transform": {
-        "summary": "Start the HTTP service and wire the task manager, MCP transports, and embedded dashboard.",
+        "summary": "启动本地 HTTP 服务，接入任务管理、MCP 与内嵌仪表盘。",
         "constraints": [
           "Default to a local listen address.",
-          "Use the same task manager for MCP and the read-only dashboard."
+          "MCP 与仪表盘共享任务管理器。"
         ]
       },
       "outputs": [
-        {"to": "access", "schema": "HTTP routes", "description": "Registered MCP routes and embedded dashboard."},
-        {"to": "execution", "schema": "Manager initialization", "description": "Runner and optional history configuration."}
+        {"to": "access", "schema": "HTTP routes", "description": "向客户端提供 MCP 和仪表盘入口。"},
+        {"to": "execution", "schema": "Manager initialization", "description": "配置任务执行器和可选的任务历史。"}
       ],
       "code_anchors": [
         {"path": "cmd/cc-gateway/main.go", "symbols": ["serve", "localRequests"]}
@@ -27,7 +27,7 @@
           "id": "access",
           "name": "Client access",
           "type": "process",
-          "description": "MCP transports and the read-only browser interface.",
+          "description": "为主 Agent 提供 MCP 工具，为浏览器提供任务与拓扑审阅界面。",
           "inputs": [
             {"from": "gateway", "schema": "HTTP routes", "description": "Registered MCP routes and embedded dashboard."},
             {"from": "execution", "schema": "Task state and events", "description": "Task results and live state for clients."},
@@ -93,29 +93,47 @@
             },
             {
               "id": "dashboard",
-              "name": "Web dashboard",
+              "name": "任务与拓扑仪表盘",
               "type": "process",
-              "description": "Serves embedded assets, task details, topology slices, and a live task snapshot stream.",
+              "description": "在浏览器显示任务进展与拓扑画布，支持定位疑点和汇总批注。",
               "inputs": [
-                {"from": "external", "schema": "Dashboard HTTP request", "description": "Page loads, task details, and topology queries."},
-                {"from": "task-manager", "schema": "Snapshot and inspection", "description": "Live task state, events, and saved review metadata."},
-                {"from": "pr-manager", "schema": "Topology view", "description": "Nested nodes, edges, validation, and occupancy."}
+                {"from": "external", "schema": "Dashboard HTTP request", "description": "页面、任务详情、拓扑及最近仓库请求。"},
+                {"from": "task-manager", "schema": "Snapshot and inspection", "description": "提供任务实时状态、事件和审阅信息。"},
+                {"from": "pr-manager", "schema": "Topology view", "description": "提供节点、数据流、校验结果和占用状态。"},
+                {"from": "recent-repos", "schema": "最近仓库列表", "description": "读取已成功打开的仓库路径。"}
               ],
               "transform": {
-                "summary": "Render task, review, and topology state in a local browser.",
+                "summary": "显示任务看板与可下钻的拓扑画布，支持复制审阅坐标和批注。",
                 "constraints": [
-                  "The dashboard HTTP API is read-only.",
-                  "Send task snapshots over SSE and fetch details by task ID."
+                  "任务与 Git 操作由 MCP 执行。仪表盘可管理最近仓库记录。",
+                  "通过 SSE 发送任务快照。批注与布局保存在浏览器。"
                 ]
               },
               "outputs": [
-                {"to": "external", "schema": "Dashboard response", "description": "Embedded assets, JSON detail, and SSE task snapshots."},
-                {"to": "task-manager", "schema": "Task state query and subscription", "description": "Task list, task detail, and change notifications."},
-                {"to": "pr-manager", "schema": "Topology query", "description": "Repository, node ID, and depth."}
+                {"to": "external", "schema": "Dashboard response", "description": "返回页面资源、JSON 数据和实时任务快照。"},
+                {"to": "task-manager", "schema": "Task state query and subscription", "description": "读取任务列表、详情并订阅变更。"},
+                {"to": "pr-manager", "schema": "Topology query", "description": "提供仓库路径、节点 ID 和读取深度。"},
+                {"to": "recent-repos", "schema": "仓库历史更新", "description": "记住校验通过的仓库，或按用户操作移除记录。"}
               ],
               "code_anchors": [
                 {"path": "internal/web/web.go", "symbols": ["Register", "stream"]},
+                {"path": "internal/web/topology.go", "symbols": ["registerTopology"]},
                 {"path": "internal/web/static/**"}
+              ]
+            },
+            {
+              "id": "recent-repos",
+              "name": "最近仓库记录",
+              "type": "store",
+              "description": "在网关数据目录里保存曾经打开过的仓库路径、名称和打开时间。",
+              "inputs": [
+                {"from": "dashboard", "schema": "仓库历史更新", "description": "记住校验通过的仓库，或按用户操作移除记录。"}
+              ],
+              "outputs": [
+                {"to": "dashboard", "schema": "最近仓库列表", "description": "按打开时间从近到远返回仓库。"}
+              ],
+              "code_anchors": [
+                {"path": "internal/web/recent_repos.go", "symbols": ["OpenRecentRepos", "RecentRepos"]}
               ]
             }
           ]

@@ -397,16 +397,11 @@ source.addEventListener("tasks", (event) => {
   observedAt = performance.now();
   renderTasks();
   loadDetail();
-  updateTopologyOccupancy();
+  topologyPage.updateTasks(tasks);
 });
 setInterval(() => { updateTimers(); loadDetail(); }, 1000);
 
 const pageButtons = [...document.querySelectorAll("[data-page]")];
-const topologyPath = byID("topology-path");
-const topologyTree = byID("topology-tree");
-const topologyStatus = byID("topology-status");
-let topologyRoot = "";
-let topologyRequest;
 
 for (const button of pageButtons) {
   button.addEventListener("click", () => {
@@ -416,108 +411,6 @@ for (const button of pageButtons) {
       else tab.removeAttribute("aria-current");
       byID(tab.dataset.page).hidden = !chosen;
     }
-    if (button.dataset.page !== "topology-page") return;
-    const repos = [...new Set(tasks.map((task) => task.repo_root || task.workdir))];
-    byID("topology-repos").replaceChildren(...repos.map((repo) => {
-      const option = document.createElement("option");
-      option.value = repo;
-      return option;
-    }));
-    if (!topologyPath.value && repos.length) {
-      topologyPath.value = repos[0];
-      loadTopology();
-    }
+    if (button.dataset.page === "topology-page") topologyPage.open();
   });
 }
-
-async function fetchTopology(dir, id, signal) {
-  const query = new URLSearchParams({ workdir: dir, depth: "2" });
-  if (id) query.set("node_id", id);
-  const response = await fetch("/api/topology?" + query, { signal });
-  const data = await response.json();
-  if (!response.ok || !data.valid) throw new Error(data.error || data.validation_errors?.join(" · ") || "无法读取拓扑");
-  return data;
-}
-
-function topologyNode(node) {
-  const element = document.createElement("details");
-  element.className = "topology-node";
-  const header = document.createElement("summary");
-  const name = document.createElement("strong");
-  name.textContent = node.name;
-  const id = document.createElement("span");
-  id.className = "topology-node-id mono";
-  id.textContent = " · " + node.id + " · " + node.type;
-  const occupied = document.createElement("span");
-  occupied.className = "topology-node-occupied";
-  occupied.dataset.node = node.id;
-  occupied.textContent = " · 执行中";
-  occupied.hidden = !node.occupied;
-  header.append(name, id, occupied);
-
-  const desc = document.createElement("p");
-  desc.textContent = node.description;
-  const flow = contractFlow(node);
-  labelValue(flow, "上游节点", (node.upstream || []).map((peer) => peer.name));
-  labelValue(flow, "下游节点", (node.downstream || []).map((peer) => peer.name));
-  element.append(header, desc, flow);
-  if (node.has_children) {
-    const children = document.createElement("div");
-    children.className = "topology-children";
-    if (node.children?.length) children.append(...node.children.map(topologyNode));
-    else {
-      const more = document.createElement("button");
-      more.type = "button";
-      more.className = "control-button";
-      more.textContent = "加载子节点";
-      more.addEventListener("click", async () => {
-        more.disabled = true;
-        try {
-          const branch = await fetchTopology(topologyRoot, node.id, topologyRequest.signal);
-          children.replaceChildren(...(branch.nodes[0]?.children || []).map(topologyNode));
-        } catch {
-          more.disabled = false;
-          more.textContent = "重试加载子节点";
-        }
-      });
-      children.append(more);
-    }
-    element.append(children);
-  }
-  return element;
-}
-
-function updateTopologyOccupancy() {
-  if (!topologyRoot) return;
-  const key = (dir) => /^[a-z]:/i.test(dir) ? dir.replaceAll("\\", "/").toLowerCase() : dir;
-  const activeNodes = new Set(tasks.filter((task) => active(task) && task.repo_root &&
-    key(task.repo_root) === key(topologyRoot)).map((task) => task.node_id));
-  for (const node of topologyTree.querySelectorAll("[data-node]")) node.hidden = !activeNodes.has(node.dataset.node);
-}
-
-async function loadTopology() {
-  topologyRequest?.abort();
-  const request = new AbortController();
-  topologyRequest = request;
-  topologyRoot = "";
-  topologyTree.replaceChildren();
-  topologyStatus.textContent = "正在读取拓扑…";
-  try {
-    const result = await fetchTopology(topologyPath.value.trim(), "", request.signal);
-    if (request !== topologyRequest) return;
-    topologyRoot = result.repo_root;
-    topologyStatus.textContent = result.repo_root;
-    for (const root of result.nodes) {
-      const element = topologyNode(root);
-      element.open = true;
-      topologyTree.append(element);
-    }
-  } catch (error) {
-    if (request === topologyRequest) topologyStatus.textContent = error.message;
-  }
-}
-
-byID("topology-form").addEventListener("submit", (event) => {
-  event.preventDefault();
-  loadTopology();
-});
