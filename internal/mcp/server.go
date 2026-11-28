@@ -12,7 +12,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-const Version = "0.5.0"
+const Version = "0.5.1"
 
 type startArgs struct {
 	Workdir        string   `json:"workdir" jsonschema:"Existing local directory for the Claude process"`
