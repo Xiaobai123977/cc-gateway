@@ -1,0 +1,413 @@
+{
+  "nodes": [
+    {
+      "id": "gateway",
+      "name": "cc-gateway",
+      "type": "process",
+      "description": "Local daemon for running Claude Code tasks, observing progress, and reviewing isolated Git changes.",
+      "inputs": [
+        {"from": "external", "schema": "CLI flags and OS signals", "description": "Daemon address, executable, history path, and shutdown signal."}
+      ],
+      "transform": {
+        "summary": "Start the HTTP service and wire the task manager, MCP transports, and embedded dashboard.",
+        "constraints": [
+          "Default to a local listen address.",
+          "Use the same task manager for MCP and the read-only dashboard."
+        ]
+      },
+      "outputs": [
+        {"to": "access", "schema": "HTTP routes", "description": "Registered MCP routes and embedded dashboard."},
+        {"to": "execution", "schema": "Manager initialization", "description": "Runner and optional history configuration."}
+      ],
+      "code_anchors": [
+        {"path": "cmd/cc-gateway/main.go", "symbols": ["serve", "localRequests"]}
+      ],
+      "children": [
+        {
+          "id": "access",
+          "name": "Client access",
+          "type": "process",
+          "description": "MCP transports and the read-only browser interface.",
+          "inputs": [
+            {"from": "gateway", "schema": "HTTP routes", "description": "Registered MCP routes and embedded dashboard."},
+            {"from": "execution", "schema": "Task state and events", "description": "Task results and live state for clients."},
+            {"from": "local-pr", "schema": "Topology and review results", "description": "Validated topology slices and local PR outcomes."}
+          ],
+          "transform": {
+            "summary": "Translate client requests into task-manager calls and expose current task or topology data."
+          },
+          "outputs": [
+            {"to": "execution", "schema": "Task requests", "description": "Task control and observation requests."},
+            {"to": "local-pr", "schema": "Topology and review requests", "description": "Topology browsing, diff, merge, and cleanup requests."}
+          ],
+          "children": [
+            {
+              "id": "mcp",
+              "name": "MCP server",
+              "type": "process",
+              "description": "Hosts the Streamable HTTP and legacy SSE transports and registers the ten task and review tools.",
+              "inputs": [
+                {"from": "external", "schema": "MCP JSON-RPC", "description": "Tool discovery and task or review calls."},
+                {"from": "stdio", "schema": "Streamable HTTP requests", "description": "Tool discovery and forwarded calls."},
+                {"from": "task-manager", "schema": "Task result", "description": "Task state, wait results, and inspection data."},
+                {"from": "pr-manager", "schema": "Repository result", "description": "Topology slices and local review outcomes."}
+              ],
+              "transform": {
+                "summary": "Decode MCP tool arguments and return typed results from the task manager.",
+                "constraints": [
+                  "Bound wait times, event tails, and displayed patch sizes."
+                ]
+              },
+              "outputs": [
+                {"to": "external", "schema": "MCP tool results", "description": "Structured task, review, and topology responses."},
+                {"to": "stdio", "schema": "Streamable HTTP responses", "description": "Discovered tools and tool results."},
+                {"to": "task-manager", "schema": "Task operation", "description": "Start, continue, list, wait, inspect, and interrupt."},
+                {"to": "pr-manager", "schema": "Repository operation", "description": "Topology view, task diff, merge, and cleanup."}
+              ],
+              "code_anchors": [
+                {"path": "internal/mcp/server.go", "symbols": ["Register", "newServer"]},
+                {"path": "internal/mcp/review.go", "symbols": ["registerReview"]},
+                {"path": "internal/mcp/server_test.go"}
+              ]
+            },
+            {
+              "id": "stdio",
+              "name": "MCP stdio bridge",
+              "type": "process",
+              "description": "Bridges stdio-only clients to the local daemon over Streamable HTTP.",
+              "inputs": [
+                {"from": "external", "schema": "Stdio JSON-RPC", "description": "Tool discovery and calls from a stdio client."},
+                {"from": "mcp", "schema": "Streamable HTTP responses", "description": "Discovered tools and tool results."}
+              ],
+              "transform": {
+                "summary": "Discover tools from the daemon and forward stdio tool calls to the same MCP endpoint."
+              },
+              "outputs": [
+                {"to": "external", "schema": "Stdio tool results", "description": "Responses relayed from the local daemon."},
+                {"to": "mcp", "schema": "Streamable HTTP requests", "description": "Tool discovery and forwarded calls."}
+              ],
+              "code_anchors": [
+                {"path": "cmd/cc-gateway/stdio.go", "symbols": ["bridge"]},
+                {"path": "cmd/cc-gateway/stdio_test.go"}
+              ]
+            },
+            {
+              "id": "dashboard",
+              "name": "Web dashboard",
+              "type": "process",
+              "description": "Serves embedded assets, task details, topology slices, and a live task snapshot stream.",
+              "inputs": [
+                {"from": "external", "schema": "Dashboard HTTP request", "description": "Page loads, task details, and topology queries."},
+                {"from": "task-manager", "schema": "Snapshot and inspection", "description": "Live task state, events, and saved review metadata."},
+                {"from": "pr-manager", "schema": "Topology view", "description": "Nested nodes, edges, validation, and occupancy."}
+              ],
+              "transform": {
+                "summary": "Render task, review, and topology state in a local browser.",
+                "constraints": [
+                  "The dashboard HTTP API is read-only.",
+                  "Send task snapshots over SSE and fetch details by task ID."
+                ]
+              },
+              "outputs": [
+                {"to": "external", "schema": "Dashboard response", "description": "Embedded assets, JSON detail, and SSE task snapshots."},
+                {"to": "task-manager", "schema": "Task state query and subscription", "description": "Task list, task detail, and change notifications."},
+                {"to": "pr-manager", "schema": "Topology query", "description": "Repository, node ID, and depth."}
+              ],
+              "code_anchors": [
+                {"path": "internal/web/web.go", "symbols": ["Register", "stream"]},
+                {"path": "internal/web/static/**"}
+              ]
+            }
+          ]
+        },
+        {
+          "id": "execution",
+          "name": "Task execution",
+          "type": "process",
+          "description": "Owns task rounds, Claude subprocess execution, and recoverable task metadata.",
+          "inputs": [
+            {"from": "gateway", "schema": "Manager initialization", "description": "Runner and optional history configuration."},
+            {"from": "access", "schema": "Task requests", "description": "Task control and observation requests."},
+            {"from": "local-pr", "schema": "Bound workspace and contract", "description": "Run directory and scoped context for an isolated task."}
+          ],
+          "transform": {
+            "summary": "Turn an asynchronous task request into a tracked Claude Code round and publish state updates."
+          },
+          "outputs": [
+            {"to": "access", "schema": "Task state and events", "description": "Task results and live state for clients."},
+            {"to": "local-pr", "schema": "Isolated task request and lifecycle", "description": "Workspace scope and task status used for review and occupancy."}
+          ],
+          "children": [
+            {
+              "id": "task-manager",
+              "name": "Task lifecycle",
+              "type": "process",
+              "description": "Tracks task and round status, live events, timeouts, continuation, and interruption.",
+              "inputs": [
+                {"from": "mcp", "schema": "Task operation", "description": "Start, continue, list, wait, inspect, and interrupt."},
+                {"from": "dashboard", "schema": "Task state query and subscription", "description": "Task list, task detail, and change notifications."},
+                {"from": "claude-runner", "schema": "runner.Event and exit result", "description": "Session, progress, tools, terminal result, and process failure."},
+                {"from": "task-history", "schema": "Replayed task history", "description": "Recovered snapshots, event tails, and review metadata."},
+                {"from": "pr-manager", "schema": "Workspace, contract, and review metadata", "description": "Bound run directory, injected context, and local PR status."}
+              ],
+              "transform": {
+                "summary": "Schedule and track Claude rounds, reduce runner events into snapshots, and wake waiting clients.",
+                "constraints": [
+                  "A wait observes the round it started with.",
+                  "An isolated task runs inside its managed Worktree."
+                ]
+              },
+              "outputs": [
+                {"to": "mcp", "schema": "Task result", "description": "Task state, wait results, and inspection data."},
+                {"to": "dashboard", "schema": "Snapshot and inspection", "description": "Live task state, events, and saved review metadata."},
+                {"to": "claude-runner", "schema": "runner.Request and cancellation", "description": "Prompt, workdir, session, permissions, turn budget, and interrupt signal."},
+                {"to": "task-history", "schema": "historyRecord", "description": "Task event and optional task snapshot."},
+                {"to": "pr-manager", "schema": "Isolated start and run state", "description": "Requested workdir, base branch, optional node ID, and task lifecycle."}
+              ],
+              "code_anchors": [
+                {"path": "internal/manager/manager.go", "symbols": ["Manager", "StartContext", "Wait", "Interrupt"]},
+                {"path": "internal/manager/manager_test.go"}
+              ]
+            },
+            {
+              "id": "claude-runner",
+              "name": "Headless Claude runner",
+              "type": "process",
+              "description": "Runs one Claude Code subprocess per round using stdio pipes and platform-specific interruption.",
+              "inputs": [
+                {"from": "task-manager", "schema": "runner.Request and cancellation", "description": "Prompt, workdir, session, permissions, turn budget, and interrupt signal."},
+                {"from": "external", "schema": "Claude CLI streams", "description": "Stdout JSON frames, stderr, and process exit status."},
+                {"from": "stream-parser", "schema": "runner.Event", "description": "Bounded structured progress and result events."}
+              ],
+              "transform": {
+                "summary": "Translate a bound runner request into a CLI invocation and emit structured events.",
+                "constraints": [
+                  "Honor the requested working directory, permission mode, turn budget, and session ID.",
+                  "Use Claude's stream-json protocol."
+                ]
+              },
+              "outputs": [
+                {"to": "task-manager", "schema": "runner.Event and exit result", "description": "Session, progress, tools, terminal result, and process failure."},
+                {"to": "external", "schema": "Claude CLI input and control", "description": "Process arguments, prompt frames, and interruption."},
+                {"to": "stream-parser", "schema": "Stream JSON lines", "description": "Raw stdout from a Claude Code round."}
+              ],
+              "code_anchors": [
+                {"path": "internal/runner/runner.go", "symbols": ["CLI", "Run"]},
+                {"path": "internal/runner/process_*.go", "symbols": ["softStop", "hardStop"]},
+                {"path": "internal/runner/runner_test.go"}
+              ],
+              "children": [
+                {
+                  "id": "stream-parser",
+                  "name": "Claude stream parser",
+                  "type": "process",
+                  "description": "Parses Claude Code's newline-delimited JSON stream.",
+                  "inputs": [
+                    {"from": "claude-runner", "schema": "Stream JSON lines", "description": "Raw stdout from a Claude Code round."}
+                  ],
+                  "transform": {
+                    "summary": "Extract session IDs, model turns, text fragments, tool activity, and final result metadata.",
+                    "constraints": [
+                      "Bound event summaries and tolerate unknown frame types."
+                    ]
+                  },
+                  "outputs": [
+                    {"to": "claude-runner", "schema": "runner.Event", "description": "Bounded structured progress and result events."}
+                  ],
+                  "code_anchors": [
+                    {"path": "internal/runner/events.go", "symbols": ["Parse", "Event"]},
+                    {"path": "internal/runner/events_test.go"}
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "task-history",
+              "name": "Task history",
+              "type": "store",
+              "description": "Optional local JSONL store for task snapshots, event summaries, and isolated review metadata.",
+              "inputs": [
+                {"from": "task-manager", "schema": "historyRecord", "description": "Task event and optional task snapshot."}
+              ],
+              "outputs": [
+                {"to": "task-manager", "schema": "Replayed task history", "description": "Recovered snapshots, event tails, and review metadata."}
+              ],
+              "code_anchors": [
+                {"path": "internal/manager/history.go", "symbols": ["loadHistory", "persist"]}
+              ]
+            }
+          ]
+        },
+        {
+          "id": "local-pr",
+          "name": "Local PR and topology",
+          "type": "process",
+          "description": "Creates isolated Worktrees and checks repository contracts before local integration.",
+          "inputs": [
+            {"from": "access", "schema": "Topology and review requests", "description": "Topology browsing, diff, merge, and cleanup requests."},
+            {"from": "execution", "schema": "Isolated task request and lifecycle", "description": "Workspace scope and task status used for review and occupancy."}
+          ],
+          "transform": {
+            "summary": "Turn reviewed task changes into a local merge or a structured rejection."
+          },
+          "outputs": [
+            {"to": "access", "schema": "Topology and review results", "description": "Validated topology slices and local PR outcomes."},
+            {"to": "execution", "schema": "Bound workspace and contract", "description": "Run directory and scoped context for an isolated task."},
+            {"to": "topology-file", "schema": "Reviewed contract update", "description": "Topology changes kept in sync with implementation changes."}
+          ],
+          "children": [
+            {
+              "id": "pr-manager",
+              "name": "Local PR orchestration",
+              "type": "process",
+              "description": "Coordinates topology binding, node occupancy, Worktree provisioning, review, merge, and cleanup.",
+              "inputs": [
+                {"from": "mcp", "schema": "Repository operation", "description": "Topology view, task diff, merge, and cleanup."},
+                {"from": "dashboard", "schema": "Topology query", "description": "Repository, node ID, and depth."},
+                {"from": "task-manager", "schema": "Isolated start and run state", "description": "Requested workdir, base branch, optional node ID, and task lifecycle."},
+                {"from": "git-worktree", "schema": "Git operation result", "description": "Worktree metadata, tracked topology blobs, and merge outcome."},
+                {"from": "drift-gate", "schema": "gate.Report", "description": "Scope, schema, anchors, signature findings, and pass state."},
+                {"from": "topology-engine", "schema": "Topology view or node context", "description": "Validated graph, direct neighbors, and anchor whitelist."}
+              ],
+              "transform": {
+                "summary": "Bind task runs to a local workspace and serialize review and merge operations for each repository.",
+                "constraints": [
+                  "Use the task base commit for the original write scope.",
+                  "Do not merge a task unless it is idle and isolated."
+                ]
+              },
+              "outputs": [
+                {"to": "mcp", "schema": "Repository result", "description": "Topology slices and local review outcomes."},
+                {"to": "dashboard", "schema": "Topology view", "description": "Nested nodes, edges, validation, and occupancy."},
+                {"to": "task-manager", "schema": "Workspace, contract, and review metadata", "description": "Bound run directory, injected context, and local PR status."},
+                {"to": "git-worktree", "schema": "Workspace and Git operation", "description": "Detect, create, inspect, commit, merge, or clean up."},
+                {"to": "drift-gate", "schema": "Bound workspace and original contract", "description": "Task worktree, base topology, node ID, and review options."},
+                {"to": "topology-engine", "schema": "Topology query and base blob", "description": "Working-tree view input or committed task-binding contract."}
+              ],
+              "code_anchors": [
+                {"path": "internal/manager/review.go", "symbols": ["prepareWorkspace", "TopologyView", "Merge", "Cleanup"]},
+                {"path": "internal/manager/review_test.go"}
+              ]
+            },
+            {
+              "id": "git-worktree",
+              "name": "Git Worktree engine",
+              "type": "process",
+              "description": "Runs Git commands against the base checkout and managed local task Worktrees.",
+              "inputs": [
+                {"from": "pr-manager", "schema": "Workspace and Git operation", "description": "Detect, create, inspect, commit, merge, or clean up."},
+                {"from": "drift-gate", "schema": "Diff request", "description": "Read task changes and inspect signature lines."},
+                {"from": "git-state", "schema": "Git object and checkout state", "description": "Refs, file snapshots, staged content, and conflicts."},
+                {"from": "topology-file", "schema": "Tracked topology document", "description": "Topology blob read from the task base commit."}
+              ],
+              "transform": {
+                "summary": "Create temporary task branches, produce Git diffs, commit changes, and merge or abort locally.",
+                "constraints": [
+                  "Preview through a temporary Git index.",
+                  "Keep the base checkout clean and abort a failed merge."
+                ]
+              },
+              "outputs": [
+                {"to": "pr-manager", "schema": "Git operation result", "description": "Worktree metadata, tracked topology blobs, and merge outcome."},
+                {"to": "drift-gate", "schema": "Change set", "description": "File status, tracked paths, diff lines, and optional display patch."},
+                {"to": "git-state", "schema": "Git mutations", "description": "Register Worktrees, update refs and indexes, and create commits."},
+                {"to": "topology-file", "schema": "Merged topology file", "description": "Checked-out topology after an accepted local merge."}
+              ],
+              "code_anchors": [
+                {"path": "internal/worktree/model.go", "symbols": ["Engine", "Workspace"]},
+                {"path": "internal/worktree/git.go", "symbols": ["Git", "Create", "Diff", "Merge", "Cleanup"]}
+              ]
+            },
+            {
+              "id": "drift-gate",
+              "name": "Anti-drift gate",
+              "type": "process",
+              "description": "Checks scope, topology validity, anchor survival, and possible signature drift.",
+              "inputs": [
+                {"from": "pr-manager", "schema": "Bound workspace and original contract", "description": "Task worktree, base topology, node ID, and review options."},
+                {"from": "git-worktree", "schema": "Change set", "description": "File status, tracked paths, diff lines, and optional display patch."},
+                {"from": "topology-engine", "schema": "Validation and path semantics", "description": "Topology diagnostics and compiled anchor patterns."},
+                {"from": "topology-file", "schema": "Candidate topology document", "description": "Changed or merged topology checked before integration."}
+              ],
+              "transform": {
+                "summary": "Turn a complete change set and node contract into a structured merge decision.",
+                "constraints": [
+                  "Use original anchors for write scope.",
+                  "A manual override applies only to the signature heuristic."
+                ]
+              },
+              "outputs": [
+                {"to": "pr-manager", "schema": "gate.Report", "description": "Scope, schema, anchors, signature findings, and pass state."},
+                {"to": "git-worktree", "schema": "Diff request", "description": "Read task changes and inspect signature lines."},
+                {"to": "topology-engine", "schema": "Candidate topology and anchors", "description": "Re-validate the candidate and match repository paths."}
+              ],
+              "code_anchors": [
+                {"path": "internal/gate/model.go", "symbols": ["Report", "Checker"]},
+                {"path": "internal/gate/check.go", "symbols": ["Review", "checkAnchors"]}
+              ]
+            },
+            {
+              "id": "topology-engine",
+              "name": "Topology contract engine",
+              "type": "process",
+              "description": "Loads JSON or YAML, validates the graph, matches anchors, and builds bounded views and task contracts.",
+              "inputs": [
+                {"from": "pr-manager", "schema": "Topology query and base blob", "description": "Working-tree view input or committed task-binding contract."},
+                {"from": "drift-gate", "schema": "Candidate topology and anchors", "description": "Re-validate the candidate and match repository paths."},
+                {"from": "topology-file", "schema": "JSON or YAML document", "description": "Checked-out topology for browsing and validation."}
+              ],
+              "transform": {
+                "summary": "Translate the repository topology into validated flows, views, and node context.",
+                "constraints": [
+                  "Node IDs are unique and edges target existing nodes or external.",
+                  "A process needs a transform and a store cannot have children."
+                ]
+              },
+              "outputs": [
+                {"to": "pr-manager", "schema": "Topology view or node context", "description": "Validated graph, direct neighbors, and anchor whitelist."},
+                {"to": "drift-gate", "schema": "Validation and path semantics", "description": "Topology diagnostics and compiled anchor patterns."}
+              ],
+              "code_anchors": [
+                {"path": "internal/topology/model.go", "symbols": ["Topology", "Node", "Contract"]},
+                {"path": "internal/topology/topology.go", "symbols": ["Read", "Validate", "View", "BuildNodeContext"]},
+                {"path": "internal/topology/topology_test.go"},
+                {"path": "schemas/topology.schema.json"},
+                {"path": "examples/topology.example.json"}
+              ]
+            },
+            {
+              "id": "topology-file",
+              "name": "Repository topology file",
+              "type": "store",
+              "description": "The project contract stored in one root topology file. Task bindings read the version committed to their base branch.",
+              "inputs": [
+                {"from": "local-pr", "schema": "Reviewed contract update", "description": "Topology changes kept in sync with implementation changes."},
+                {"from": "git-worktree", "schema": "Merged topology file", "description": "Checked-out topology after an accepted local merge."}
+              ],
+              "outputs": [
+                {"to": "topology-engine", "schema": "JSON or YAML document", "description": "Checked-out topology for browsing and validation."},
+                {"to": "git-worktree", "schema": "Tracked topology document", "description": "Topology blob read from the task base commit."},
+                {"to": "drift-gate", "schema": "Candidate topology document", "description": "Changed or merged topology checked before integration."}
+              ],
+              "code_anchors": [
+                {"path": ".cc-topology.json"}
+              ]
+            },
+            {
+              "id": "git-state",
+              "name": "Local Git state",
+              "type": "store",
+              "description": "Git-managed refs, commits, indexes, and registered Worktrees. Git owns the on-disk layout.",
+              "inputs": [
+                {"from": "git-worktree", "schema": "Git mutations", "description": "Register Worktrees, update refs and indexes, and create commits."}
+              ],
+              "outputs": [
+                {"to": "git-worktree", "schema": "Git object and checkout state", "description": "Refs, file snapshots, staged content, and conflicts."}
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
