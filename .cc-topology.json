@@ -11,7 +11,7 @@
       "transform": {
         "summary": "启动本地 HTTP 服务，接入任务管理、MCP 与内嵌仪表盘。",
         "constraints": [
-          "Default to a local listen address.",
+          "默认仅监听本地回环地址。",
           "MCP 与仪表盘共享任务管理器。"
         ]
       },
@@ -25,44 +25,44 @@
       "children": [
         {
           "id": "access",
-          "name": "Client access",
+          "name": "客户端接入",
           "type": "process",
-          "description": "为主 Agent 提供 MCP 工具，为浏览器提供任务与拓扑审阅界面。",
+          "description": "为主 Agent 提供 MCP 工具，为浏览器提供任务和拓扑审阅界面。",
           "inputs": [
-            {"from": "gateway", "schema": "HTTP routes", "description": "Registered MCP routes and embedded dashboard."},
-            {"from": "execution", "schema": "Task state and events", "description": "Task results and live state for clients."},
-            {"from": "local-pr", "schema": "Topology and review results", "description": "Validated topology slices and local PR outcomes."}
+            {"from": "gateway", "schema": "HTTP routes", "description": "向客户端提供 MCP 和仪表盘入口。"},
+            {"from": "execution", "schema": "Task state and events", "description": "向客户端提供任务结果和实时状态。"},
+            {"from": "local-pr", "schema": "Topology and review results", "description": "返回校验通过的拓扑视图和本地审查结果。"}
           ],
           "transform": {
-            "summary": "Translate client requests into task-manager calls and expose current task or topology data."
+            "summary": "把客户端请求交给任务管理或本地审查模块，再返回处理结果。"
           },
           "outputs": [
-            {"to": "execution", "schema": "Task requests", "description": "Task control and observation requests."},
-            {"to": "local-pr", "schema": "Topology and review requests", "description": "Topology browsing, diff, merge, and cleanup requests."}
+            {"to": "execution", "schema": "Task requests", "description": "请求创建、控制或查看任务。"},
+            {"to": "local-pr", "schema": "Topology and review requests", "description": "请求浏览拓扑、查看差异、合并或清理。"}
           ],
           "children": [
             {
               "id": "mcp",
-              "name": "MCP server",
+              "name": "MCP 服务",
               "type": "process",
-              "description": "Hosts the Streamable HTTP and legacy SSE transports and registers the ten task and review tools.",
+              "description": "通过 Streamable HTTP 和旧版 SSE 提供十项任务与审查工具。",
               "inputs": [
-                {"from": "external", "schema": "MCP JSON-RPC", "description": "Tool discovery and task or review calls."},
-                {"from": "stdio", "schema": "Streamable HTTP requests", "description": "Tool discovery and forwarded calls."},
-                {"from": "task-manager", "schema": "Task result", "description": "Task state, wait results, and inspection data."},
-                {"from": "pr-manager", "schema": "Repository result", "description": "Topology slices and local review outcomes."}
+                {"from": "external", "schema": "MCP JSON-RPC", "description": "发现工具，或调用任务和审查工具。"},
+                {"from": "stdio", "schema": "Streamable HTTP requests", "description": "向本地 MCP 服务转发工具发现和调用请求。"},
+                {"from": "task-manager", "schema": "Task result", "description": "返回任务状态、等待结果和详情。"},
+                {"from": "pr-manager", "schema": "Repository result", "description": "返回拓扑视图和本地审查结果。"}
               ],
               "transform": {
-                "summary": "Decode MCP tool arguments and return typed results from the task manager.",
+                "summary": "解析 MCP 工具参数，返回结构化的任务和审查结果。",
                 "constraints": [
-                  "Bound wait times, event tails, and displayed patch sizes."
+                  "限制等待时间、事件数量和展示的补丁大小。"
                 ]
               },
               "outputs": [
-                {"to": "external", "schema": "MCP tool results", "description": "Structured task, review, and topology responses."},
-                {"to": "stdio", "schema": "Streamable HTTP responses", "description": "Discovered tools and tool results."},
-                {"to": "task-manager", "schema": "Task operation", "description": "Start, continue, list, wait, inspect, and interrupt."},
-                {"to": "pr-manager", "schema": "Repository operation", "description": "Topology view, task diff, merge, and cleanup."}
+                {"to": "external", "schema": "MCP tool results", "description": "返回结构化的任务、审查和拓扑结果。"},
+                {"to": "stdio", "schema": "Streamable HTTP responses", "description": "返回可用工具和调用结果。"},
+                {"to": "task-manager", "schema": "Task operation", "description": "发起创建、继续、列出、等待、查看或中断任务的操作。"},
+                {"to": "pr-manager", "schema": "Repository operation", "description": "请求浏览拓扑、查看任务差异、合并或清理工作树。"}
               ],
               "code_anchors": [
                 {"path": "internal/mcp/server.go", "symbols": ["Register", "newServer"]},
@@ -72,19 +72,19 @@
             },
             {
               "id": "stdio",
-              "name": "MCP stdio bridge",
+              "name": "MCP stdio 桥接",
               "type": "process",
-              "description": "Bridges stdio-only clients to the local daemon over Streamable HTTP.",
+              "description": "让仅支持 stdio 的客户端连接本地网关。",
               "inputs": [
-                {"from": "external", "schema": "Stdio JSON-RPC", "description": "Tool discovery and calls from a stdio client."},
-                {"from": "mcp", "schema": "Streamable HTTP responses", "description": "Discovered tools and tool results."}
+                {"from": "external", "schema": "Stdio JSON-RPC", "description": "从 stdio 客户端接收工具发现和调用请求。"},
+                {"from": "mcp", "schema": "Streamable HTTP responses", "description": "返回可用工具和调用结果。"}
               ],
               "transform": {
-                "summary": "Discover tools from the daemon and forward stdio tool calls to the same MCP endpoint."
+                "summary": "从网关发现工具，把 stdio 工具调用转发到 Streamable HTTP。"
               },
               "outputs": [
-                {"to": "external", "schema": "Stdio tool results", "description": "Responses relayed from the local daemon."},
-                {"to": "mcp", "schema": "Streamable HTTP requests", "description": "Tool discovery and forwarded calls."}
+                {"to": "external", "schema": "Stdio tool results", "description": "把网关返回的工具列表和调用结果传给 stdio 客户端。"},
+                {"to": "mcp", "schema": "Streamable HTTP requests", "description": "向本地 MCP 服务转发工具发现和调用请求。"}
               ],
               "code_anchors": [
                 {"path": "cmd/cc-gateway/stdio.go", "symbols": ["bridge"]},
@@ -95,92 +95,213 @@
               "id": "dashboard",
               "name": "任务与拓扑仪表盘",
               "type": "process",
-              "description": "在浏览器显示任务进展与拓扑画布，支持定位疑点和汇总批注。",
+              "description": "提供内嵌网页、任务状态流和拓扑审阅入口。",
               "inputs": [
-                {"from": "external", "schema": "Dashboard HTTP request", "description": "页面、任务详情、拓扑及最近仓库请求。"},
-                {"from": "task-manager", "schema": "Snapshot and inspection", "description": "提供任务实时状态、事件和审阅信息。"},
-                {"from": "pr-manager", "schema": "Topology view", "description": "提供节点、数据流、校验结果和占用状态。"},
-                {"from": "recent-repos", "schema": "最近仓库列表", "description": "读取已成功打开的仓库路径。"}
+                {"from": "external", "schema": "Dashboard HTTP request", "description": "请求页面、任务详情、拓扑数据或最近仓库记录。"},
+                {"from": "task-manager", "schema": "Snapshot and inspection", "description": "提供任务快照、实时事件和保存的审查记录。"},
+                {"from": "pr-manager", "schema": "Topology view", "description": "返回节点、数据流、校验结果和节点占用状态。"},
+                {"from": "recent-repos", "schema": "最近仓库列表", "description": "按打开时间从近到远返回仓库。"},
+                {"from": "web-task-board", "schema": "任务详情与订阅", "description": "订阅快照并按 ID 读取选中的任务详情。"}
               ],
               "transform": {
-                "summary": "显示任务看板与可下钻的拓扑画布，支持复制审阅坐标和批注。",
+                "summary": "把任务看板、拓扑接口与浏览器审阅模块接到同一个本地服务。",
                 "constraints": [
-                  "任务与 Git 操作由 MCP 执行。仪表盘可管理最近仓库记录。",
-                  "通过 SSE 发送任务快照。批注与布局保存在浏览器。"
+                  "任务控制和 Git 操作由 MCP 执行。",
+                  "浏览器资源随 Go 二进制内嵌分发。"
                 ]
               },
               "outputs": [
-                {"to": "external", "schema": "Dashboard response", "description": "返回页面资源、JSON 数据和实时任务快照。"},
+                {"to": "external", "schema": "Dashboard response", "description": "返回内嵌资源、JSON 数据和实时任务快照。"},
                 {"to": "task-manager", "schema": "Task state query and subscription", "description": "读取任务列表、详情并订阅变更。"},
-                {"to": "pr-manager", "schema": "Topology query", "description": "提供仓库路径、节点 ID 和读取深度。"},
-                {"to": "recent-repos", "schema": "仓库历史更新", "description": "记住校验通过的仓库，或按用户操作移除记录。"}
+                {"to": "pr-manager", "schema": "Topology query", "description": "指定仓库路径、节点 ID 和拓扑读取深度。"},
+                {"to": "recent-repos", "schema": "仓库历史更新", "description": "记住校验通过的仓库，或按用户操作移除记录。"},
+                {"to": "web-task-board", "schema": "任务 SSE 与详情", "description": "提供任务快照、事件记录及审查状态。"}
               ],
               "code_anchors": [
                 {"path": "internal/web/web.go", "symbols": ["Register", "stream"]},
-                {"path": "internal/web/topology.go", "symbols": ["registerTopology"]},
-                {"path": "internal/web/static/**"}
+                {"path": "internal/web/static/index.html"},
+                {"path": "internal/web/static/style.css"}
+              ],
+              "children": [
+                {
+                  "id": "web-task-board",
+                  "name": "任务看板",
+                  "type": "process",
+                  "description": "在浏览器展示任务状态、事件和隔离审查详情。",
+                  "inputs": [
+                    {"from": "dashboard", "schema": "任务 SSE 与详情", "description": "提供任务快照、事件记录及审查状态。"},
+                    {"from": "external", "schema": "任务查看操作", "description": "接收筛选、查询和选择任务的操作。"}
+                  ],
+                  "transform": {
+                    "summary": "通过 SSE 接收任务快照，按任务 ID 获取详情，并把快照同步给拓扑页。"
+                  },
+                  "outputs": [
+                    {"to": "dashboard", "schema": "任务详情与订阅", "description": "订阅快照并按 ID 读取选中的任务详情。"},
+                    {"to": "web-topology-review", "schema": "活跃任务快照", "description": "按仓库和节点匹配活跃任务，更新画布状态点和检查面板。"},
+                    {"to": "external", "schema": "任务看板内容", "description": "显示任务进度、调用记录和本地审查详情。"}
+                  ],
+                  "code_anchors": [
+                    {"path": "internal/web/static/app.js", "symbols": ["renderTasks", "loadDetail", "renderReview"]}
+                  ]
+                },
+                {
+                  "id": "web-topology-api",
+                  "name": "拓扑与仓库接口",
+                  "type": "process",
+                  "description": "为拓扑页提供当前仓库拓扑和最近仓库记录。",
+                  "inputs": [
+                    {"from": "web-topology-review", "schema": "浏览拓扑与管理仓库", "description": "按仓库读取完整拓扑，读取或移除最近仓库标签。"},
+                    {"from": "pr-manager", "schema": "网页拓扑结果", "description": "返回规范仓库路径、分层节点和校验结果。"},
+                    {"from": "recent-repos", "schema": "按时间排序的仓库记录", "description": "读取近期仓库路径、名称和上次打开时间。"}
+                  ],
+                  "transform": {
+                    "summary": "校验拓扑查询，把成功打开的仓库写入历史，并处理历史列表与移除请求。",
+                    "constraints": [
+                      "仓库记录只在成功加载合法拓扑时新增或置顶。",
+                      "移除记录只改动历史文件。"
+                    ]
+                  },
+                  "outputs": [
+                    {"to": "web-topology-review", "schema": "已校验拓扑与仓库列表", "description": "返回完整拓扑、占用状态和最近打开的仓库，失败时报告原因。"},
+                    {"to": "pr-manager", "schema": "网页拓扑查询", "description": "请求校验当前工作区的仓库拓扑，支持完整层级视图。"},
+                    {"to": "recent-repos", "schema": "记住或移除仓库", "description": "记住本次成功打开的仓库，或移除用户指定的记录。"}
+                  ],
+                  "code_anchors": [
+                    {"path": "internal/web/topology.go", "symbols": ["registerTopology"]},
+                    {"path": "internal/web/topology_test.go", "symbols": ["TestRecentReposHTTP"]}
+                  ]
+                },
+                {
+                  "id": "web-topology-review",
+                  "name": "拓扑审阅与批注",
+                  "type": "process",
+                  "description": "组织拓扑层级、契约检查、诊断提示、节点任务状态和批注篮。",
+                  "inputs": [
+                    {"from": "web-task-board", "schema": "活跃任务快照", "description": "按仓库和节点匹配活跃任务，更新画布状态点和检查面板。"},
+                    {"from": "web-topology-api", "schema": "已校验拓扑与仓库列表", "description": "返回完整拓扑、占用状态和最近打开的仓库，失败时报告原因。"},
+                    {"from": "external", "schema": "拓扑审阅操作", "description": "选择仓库或层级，审阅节点和连线，添加、定位或删除批注。"},
+                    {"from": "web-topology-canvas", "schema": "画布选择与节点坐标", "description": "返回节点和连线选择、下钻操作及拖动后的布局坐标。"},
+                    {"from": "web-review-storage", "schema": "当前仓库的批注与布局", "description": "打开仓库或切换层级时恢复已有批注与手动坐标。"}
+                  ],
+                  "transform": {
+                    "summary": "把完整拓扑整理成当前层级，生成可定位的节点和连线坐标，并汇总审阅批注。",
+                    "constraints": [
+                      "批注和布局按标准化仓库路径隔离。",
+                      "布局还按当前拓扑层级隔离。"
+                    ]
+                  },
+                  "outputs": [
+                    {"to": "web-topology-api", "schema": "浏览拓扑与管理仓库", "description": "按仓库读取完整拓扑，读取或移除最近仓库标签。"},
+                    {"to": "external", "schema": "契约面板与复制内容", "description": "显示契约、诊断和代码锚点，将坐标与批注清单复制到剪贴板。"},
+                    {"to": "web-topology-canvas", "schema": "当前层图与画布标记", "description": "传入本层节点、边界、连线、用户坐标及批注和任务标记。"},
+                    {"to": "web-review-storage", "schema": "批注与布局更新", "description": "新增、删除或清空批注，保存或重置当前层的手动布局。"}
+                  ],
+                  "code_anchors": [
+                    {"path": "internal/web/static/topology.js", "symbols": ["buildGraph", "graphAtLevel", "renderInspector", "coordinate", "locate"]},
+                    {"path": "skills/cc-orchestrator/SKILL.md"}
+                  ]
+                },
+                {
+                  "id": "web-topology-canvas",
+                  "name": "SVG 拓扑画布",
+                  "type": "process",
+                  "description": "把当前层级呈现为可拖动、缩放和下钻的有向图。",
+                  "inputs": [
+                    {"from": "web-topology-review", "schema": "当前层图与画布标记", "description": "传入本层节点、边界、连线、用户坐标及批注和任务标记。"}
+                  ],
+                  "transform": {
+                    "summary": "布局并绘制节点、边界和数据流，按选择高亮上下游。",
+                    "constraints": [
+                      "每次只绘制当前层级及其边界。",
+                      "手动坐标交回审阅模块保存。"
+                    ]
+                  },
+                  "outputs": [
+                    {"to": "web-topology-review", "schema": "画布选择与节点坐标", "description": "返回节点和连线选择、下钻操作及拖动后的布局坐标。"},
+                    {"to": "external", "schema": "当前层 SVG 图", "description": "显示可浏览的数据流、上下游高亮与节点状态。"}
+                  ],
+                  "code_anchors": [
+                    {"path": "internal/web/static/topology_canvas.js", "symbols": ["TopologyCanvas", "layout", "lineage", "Canvas"]},
+                    {"path": "internal/web/static/topology.css"}
+                  ]
+                },
+                {
+                  "id": "web-review-storage",
+                  "name": "浏览器审阅记录",
+                  "type": "store",
+                  "description": "浏览器 localStorage 中按仓库保存的批注，以及按仓库和层级保存的手动布局。",
+                  "inputs": [
+                    {"from": "web-topology-review", "schema": "批注与布局更新", "description": "新增、删除或清空批注，保存或重置当前层的手动布局。"}
+                  ],
+                  "outputs": [
+                    {"to": "web-topology-review", "schema": "当前仓库的批注与布局", "description": "打开仓库或切换层级时恢复已有批注与手动坐标。"}
+                  ]
+                }
               ]
             },
             {
               "id": "recent-repos",
               "name": "最近仓库记录",
               "type": "store",
-              "description": "在网关数据目录里保存曾经打开过的仓库路径、名称和打开时间。",
+              "description": "在网关数据目录的 recent_repos.json 中保存仓库路径、名称和最近打开时间。",
               "inputs": [
-                {"from": "dashboard", "schema": "仓库历史更新", "description": "记住校验通过的仓库，或按用户操作移除记录。"}
+                {"from": "dashboard", "schema": "仓库历史更新", "description": "记住校验通过的仓库，或按用户操作移除记录。"},
+                {"from": "web-topology-api", "schema": "记住或移除仓库", "description": "记住本次成功打开的仓库，或移除用户指定的记录。"}
               ],
               "outputs": [
-                {"to": "dashboard", "schema": "最近仓库列表", "description": "按打开时间从近到远返回仓库。"}
+                {"to": "dashboard", "schema": "最近仓库列表", "description": "按打开时间从近到远返回仓库。"},
+                {"to": "web-topology-api", "schema": "按时间排序的仓库记录", "description": "读取近期仓库路径、名称和上次打开时间。"}
               ],
               "code_anchors": [
-                {"path": "internal/web/recent_repos.go", "symbols": ["OpenRecentRepos", "RecentRepos"]}
+                {"path": "internal/web/recent_repos.go", "symbols": ["OpenRecentRepos", "RecentRepos", "Remember", "Forget"]},
+                {"path": "internal/web/recent_repos_test.go"}
               ]
             }
           ]
         },
         {
           "id": "execution",
-          "name": "Task execution",
+          "name": "任务执行",
           "type": "process",
-          "description": "Owns task rounds, Claude subprocess execution, and recoverable task metadata.",
+          "description": "管理 Claude Code 任务轮次、子进程和可恢复的任务记录。",
           "inputs": [
-            {"from": "gateway", "schema": "Manager initialization", "description": "Runner and optional history configuration."},
-            {"from": "access", "schema": "Task requests", "description": "Task control and observation requests."},
-            {"from": "local-pr", "schema": "Bound workspace and contract", "description": "Run directory and scoped context for an isolated task."}
+            {"from": "gateway", "schema": "Manager initialization", "description": "配置任务执行器和可选的任务历史。"},
+            {"from": "access", "schema": "Task requests", "description": "请求创建、控制或查看任务。"},
+            {"from": "local-pr", "schema": "Bound workspace and contract", "description": "提供隔离任务的运行目录和限定范围的上下文。"}
           ],
           "transform": {
-            "summary": "Turn an asynchronous task request into a tracked Claude Code round and publish state updates."
+            "summary": "把异步请求交给 Claude Code 执行，持续发布任务状态。"
           },
           "outputs": [
-            {"to": "access", "schema": "Task state and events", "description": "Task results and live state for clients."},
-            {"to": "local-pr", "schema": "Isolated task request and lifecycle", "description": "Workspace scope and task status used for review and occupancy."}
+            {"to": "access", "schema": "Task state and events", "description": "向客户端提供任务结果和实时状态。"},
+            {"to": "local-pr", "schema": "Isolated task request and lifecycle", "description": "为隔离审查和节点占用检查提供工作区范围与任务状态。"}
           ],
           "children": [
             {
               "id": "task-manager",
-              "name": "Task lifecycle",
+              "name": "任务生命周期",
               "type": "process",
-              "description": "Tracks task and round status, live events, timeouts, continuation, and interruption.",
+              "description": "跟踪任务和轮次，处理事件、等待、继续与中断。",
               "inputs": [
-                {"from": "mcp", "schema": "Task operation", "description": "Start, continue, list, wait, inspect, and interrupt."},
-                {"from": "dashboard", "schema": "Task state query and subscription", "description": "Task list, task detail, and change notifications."},
-                {"from": "claude-runner", "schema": "runner.Event and exit result", "description": "Session, progress, tools, terminal result, and process failure."},
-                {"from": "task-history", "schema": "Replayed task history", "description": "Recovered snapshots, event tails, and review metadata."},
-                {"from": "pr-manager", "schema": "Workspace, contract, and review metadata", "description": "Bound run directory, injected context, and local PR status."}
+                {"from": "mcp", "schema": "Task operation", "description": "发起创建、继续、列出、等待、查看或中断任务的操作。"},
+                {"from": "dashboard", "schema": "Task state query and subscription", "description": "读取任务列表、详情并订阅变更。"},
+                {"from": "claude-runner", "schema": "runner.Event and exit result", "description": "返回会话、进度、工具活动、最终结果或进程错误。"},
+                {"from": "task-history", "schema": "Replayed task history", "description": "恢复任务快照、最近事件和审查记录。"},
+                {"from": "pr-manager", "schema": "Workspace, contract, and review metadata", "description": "提供运行目录、节点契约和本地合并状态。"}
               ],
               "transform": {
-                "summary": "Schedule and track Claude rounds, reduce runner events into snapshots, and wake waiting clients.",
+                "summary": "把执行事件汇总成任务快照，并唤醒等待结果的客户端。",
                 "constraints": [
-                  "A wait observes the round it started with.",
-                  "An isolated task runs inside its managed Worktree."
+                  "一次等待跟踪发起等待时的轮次。",
+                  "隔离任务在其受管理的 Worktree 中执行。"
                 ]
               },
               "outputs": [
-                {"to": "mcp", "schema": "Task result", "description": "Task state, wait results, and inspection data."},
-                {"to": "dashboard", "schema": "Snapshot and inspection", "description": "Live task state, events, and saved review metadata."},
-                {"to": "claude-runner", "schema": "runner.Request and cancellation", "description": "Prompt, workdir, session, permissions, turn budget, and interrupt signal."},
-                {"to": "task-history", "schema": "historyRecord", "description": "Task event and optional task snapshot."},
-                {"to": "pr-manager", "schema": "Isolated start and run state", "description": "Requested workdir, base branch, optional node ID, and task lifecycle."}
+                {"to": "mcp", "schema": "Task result", "description": "返回任务状态、等待结果和详情。"},
+                {"to": "dashboard", "schema": "Snapshot and inspection", "description": "提供任务快照、实时事件和保存的审查记录。"},
+                {"to": "claude-runner", "schema": "runner.Request and cancellation", "description": "交付提示词、目录、会话、权限、轮次上限及中断信号。"},
+                {"to": "task-history", "schema": "historyRecord", "description": "保存任务事件和对应的可选快照。"},
+                {"to": "pr-manager", "schema": "Isolated start and run state", "description": "提供仓库路径、基准分支、可选节点 ID 和任务状态。"}
               ],
               "code_anchors": [
                 {"path": "internal/manager/manager.go", "symbols": ["Manager", "StartContext", "Wait", "Interrupt"]},
@@ -189,25 +310,25 @@
             },
             {
               "id": "claude-runner",
-              "name": "Headless Claude runner",
+              "name": "Claude Code 执行器",
               "type": "process",
-              "description": "Runs one Claude Code subprocess per round using stdio pipes and platform-specific interruption.",
+              "description": "每轮通过标准输入输出管道启动一个 Claude Code 子进程，按当前系统支持的方式中断。",
               "inputs": [
-                {"from": "task-manager", "schema": "runner.Request and cancellation", "description": "Prompt, workdir, session, permissions, turn budget, and interrupt signal."},
-                {"from": "external", "schema": "Claude CLI streams", "description": "Stdout JSON frames, stderr, and process exit status."},
-                {"from": "stream-parser", "schema": "runner.Event", "description": "Bounded structured progress and result events."}
+                {"from": "task-manager", "schema": "runner.Request and cancellation", "description": "交付提示词、目录、会话、权限、轮次上限及中断信号。"},
+                {"from": "external", "schema": "Claude CLI streams", "description": "返回标准输出 JSON、标准错误和进程退出状态。"},
+                {"from": "stream-parser", "schema": "runner.Event", "description": "返回长度受限的结构化进度和结果事件。"}
               ],
               "transform": {
-                "summary": "Translate a bound runner request into a CLI invocation and emit structured events.",
+                "summary": "将任务参数交给 Claude Code CLI，并转发结构化进度和退出结果。",
                 "constraints": [
-                  "Honor the requested working directory, permission mode, turn budget, and session ID.",
-                  "Use Claude's stream-json protocol."
+                  "使用指定的工作目录、权限模式、轮次上限和会话 ID。",
+                  "使用 Claude Code 的 stream-json 协议。"
                 ]
               },
               "outputs": [
-                {"to": "task-manager", "schema": "runner.Event and exit result", "description": "Session, progress, tools, terminal result, and process failure."},
-                {"to": "external", "schema": "Claude CLI input and control", "description": "Process arguments, prompt frames, and interruption."},
-                {"to": "stream-parser", "schema": "Stream JSON lines", "description": "Raw stdout from a Claude Code round."}
+                {"to": "task-manager", "schema": "runner.Event and exit result", "description": "返回会话、进度、工具活动、最终结果或进程错误。"},
+                {"to": "external", "schema": "Claude CLI input and control", "description": "发送进程参数、提示词和中断信号。"},
+                {"to": "stream-parser", "schema": "Stream JSON lines", "description": "交付 Claude Code 每轮标准输出的原始 JSON 行。"}
               ],
               "code_anchors": [
                 {"path": "internal/runner/runner.go", "symbols": ["CLI", "Run"]},
@@ -217,20 +338,20 @@
               "children": [
                 {
                   "id": "stream-parser",
-                  "name": "Claude stream parser",
+                  "name": "Claude Code 输出解析",
                   "type": "process",
-                  "description": "Parses Claude Code's newline-delimited JSON stream.",
+                  "description": "解析 Claude Code 逐行输出的 JSON。",
                   "inputs": [
-                    {"from": "claude-runner", "schema": "Stream JSON lines", "description": "Raw stdout from a Claude Code round."}
+                    {"from": "claude-runner", "schema": "Stream JSON lines", "description": "交付 Claude Code 每轮标准输出的原始 JSON 行。"}
                   ],
                   "transform": {
-                    "summary": "Extract session IDs, model turns, text fragments, tool activity, and final result metadata.",
+                    "summary": "提取会话 ID、模型轮次、文本片段、工具活动和最终结果。",
                     "constraints": [
-                      "Bound event summaries and tolerate unknown frame types."
+                      "限制事件摘要长度，兼容未知的消息类型。"
                     ]
                   },
                   "outputs": [
-                    {"to": "claude-runner", "schema": "runner.Event", "description": "Bounded structured progress and result events."}
+                    {"to": "claude-runner", "schema": "runner.Event", "description": "返回长度受限的结构化进度和结果事件。"}
                   ],
                   "code_anchors": [
                     {"path": "internal/runner/events.go", "symbols": ["Parse", "Event"]},
@@ -241,14 +362,14 @@
             },
             {
               "id": "task-history",
-              "name": "Task history",
+              "name": "任务历史",
               "type": "store",
-              "description": "Optional local JSONL store for task snapshots, event summaries, and isolated review metadata.",
+              "description": "可选的本地 JSONL 文件，保存任务快照、事件摘要和隔离任务的审查记录。",
               "inputs": [
-                {"from": "task-manager", "schema": "historyRecord", "description": "Task event and optional task snapshot."}
+                {"from": "task-manager", "schema": "historyRecord", "description": "保存任务事件和对应的可选快照。"}
               ],
               "outputs": [
-                {"to": "task-manager", "schema": "Replayed task history", "description": "Recovered snapshots, event tails, and review metadata."}
+                {"to": "task-manager", "schema": "Replayed task history", "description": "恢复任务快照、最近事件和审查记录。"}
               ],
               "code_anchors": [
                 {"path": "internal/manager/history.go", "symbols": ["loadHistory", "persist"]}
@@ -258,49 +379,51 @@
         },
         {
           "id": "local-pr",
-          "name": "Local PR and topology",
+          "name": "本地合并与拓扑契约",
           "type": "process",
-          "description": "Creates isolated Worktrees and checks repository contracts before local integration.",
+          "description": "创建隔离 Worktree，在本地合入之前核对代码改动与拓扑契约。",
           "inputs": [
-            {"from": "access", "schema": "Topology and review requests", "description": "Topology browsing, diff, merge, and cleanup requests."},
-            {"from": "execution", "schema": "Isolated task request and lifecycle", "description": "Workspace scope and task status used for review and occupancy."}
+            {"from": "access", "schema": "Topology and review requests", "description": "请求浏览拓扑、查看差异、合并或清理。"},
+            {"from": "execution", "schema": "Isolated task request and lifecycle", "description": "为隔离审查和节点占用检查提供工作区范围与任务状态。"}
           ],
           "transform": {
-            "summary": "Turn reviewed task changes into a local merge or a structured rejection."
+            "summary": "检查隔离任务的改动，通过后合入本地分支，失败时返回具体原因。"
           },
           "outputs": [
-            {"to": "access", "schema": "Topology and review results", "description": "Validated topology slices and local PR outcomes."},
-            {"to": "execution", "schema": "Bound workspace and contract", "description": "Run directory and scoped context for an isolated task."},
-            {"to": "topology-file", "schema": "Reviewed contract update", "description": "Topology changes kept in sync with implementation changes."}
+            {"to": "access", "schema": "Topology and review results", "description": "返回校验通过的拓扑视图和本地审查结果。"},
+            {"to": "execution", "schema": "Bound workspace and contract", "description": "提供隔离任务的运行目录和限定范围的上下文。"},
+            {"to": "topology-file", "schema": "Reviewed contract update", "description": "随实现改动一起更新已审查的拓扑契约。"}
           ],
           "children": [
             {
               "id": "pr-manager",
-              "name": "Local PR orchestration",
+              "name": "本地审查协调",
               "type": "process",
-              "description": "Coordinates topology binding, node occupancy, Worktree provisioning, review, merge, and cleanup.",
+              "description": "协调拓扑绑定、节点占用、工作树创建、审查、合并和清理。",
               "inputs": [
-                {"from": "mcp", "schema": "Repository operation", "description": "Topology view, task diff, merge, and cleanup."},
-                {"from": "dashboard", "schema": "Topology query", "description": "Repository, node ID, and depth."},
-                {"from": "task-manager", "schema": "Isolated start and run state", "description": "Requested workdir, base branch, optional node ID, and task lifecycle."},
-                {"from": "git-worktree", "schema": "Git operation result", "description": "Worktree metadata, tracked topology blobs, and merge outcome."},
-                {"from": "drift-gate", "schema": "gate.Report", "description": "Scope, schema, anchors, signature findings, and pass state."},
-                {"from": "topology-engine", "schema": "Topology view or node context", "description": "Validated graph, direct neighbors, and anchor whitelist."}
+                {"from": "mcp", "schema": "Repository operation", "description": "请求浏览拓扑、查看任务差异、合并或清理工作树。"},
+                {"from": "dashboard", "schema": "Topology query", "description": "指定仓库路径、节点 ID 和拓扑读取深度。"},
+                {"from": "task-manager", "schema": "Isolated start and run state", "description": "提供仓库路径、基准分支、可选节点 ID 和任务状态。"},
+                {"from": "git-worktree", "schema": "Git operation result", "description": "返回工作树信息、已提交的拓扑内容和合并结果。"},
+                {"from": "drift-gate", "schema": "gate.Report", "description": "报告范围、格式、锚点和签名检查的结果。"},
+                {"from": "topology-engine", "schema": "Topology view or node context", "description": "返回已校验的拓扑、直接相邻节点和允许修改的路径。"},
+                {"from": "web-topology-api", "schema": "网页拓扑查询", "description": "请求校验当前工作区的仓库拓扑，支持完整层级视图。"}
               ],
               "transform": {
-                "summary": "Bind task runs to a local workspace and serialize review and merge operations for each repository.",
+                "summary": "根据仓库拓扑准备隔离任务，检查变更后执行合入或返回问题。",
                 "constraints": [
-                  "Use the task base commit for the original write scope.",
-                  "Do not merge a task unless it is idle and isolated."
+                  "以任务基准提交中的拓扑确定原始写入范围。",
+                  "仅合入当前轮次已完成的隔离任务。"
                 ]
               },
               "outputs": [
-                {"to": "mcp", "schema": "Repository result", "description": "Topology slices and local review outcomes."},
-                {"to": "dashboard", "schema": "Topology view", "description": "Nested nodes, edges, validation, and occupancy."},
-                {"to": "task-manager", "schema": "Workspace, contract, and review metadata", "description": "Bound run directory, injected context, and local PR status."},
-                {"to": "git-worktree", "schema": "Workspace and Git operation", "description": "Detect, create, inspect, commit, merge, or clean up."},
-                {"to": "drift-gate", "schema": "Bound workspace and original contract", "description": "Task worktree, base topology, node ID, and review options."},
-                {"to": "topology-engine", "schema": "Topology query and base blob", "description": "Working-tree view input or committed task-binding contract."}
+                {"to": "mcp", "schema": "Repository result", "description": "返回拓扑视图和本地审查结果。"},
+                {"to": "dashboard", "schema": "Topology view", "description": "返回节点、数据流、校验结果和节点占用状态。"},
+                {"to": "task-manager", "schema": "Workspace, contract, and review metadata", "description": "提供运行目录、节点契约和本地合并状态。"},
+                {"to": "git-worktree", "schema": "Workspace and Git operation", "description": "执行仓库识别、工作树创建、检查、提交、合并或清理。"},
+                {"to": "drift-gate", "schema": "Bound workspace and original contract", "description": "提交待审查的任务工作树、基准拓扑、节点 ID 和审查选项。"},
+                {"to": "topology-engine", "schema": "Topology query and base blob", "description": "提供当前工作区的查询条件，或任务绑定所需的已提交拓扑。"},
+                {"to": "web-topology-api", "schema": "网页拓扑结果", "description": "返回规范仓库路径、分层节点和校验结果。"}
               ],
               "code_anchors": [
                 {"path": "internal/manager/review.go", "symbols": ["prepareWorkspace", "TopologyView", "Merge", "Cleanup"]},
@@ -309,27 +432,27 @@
             },
             {
               "id": "git-worktree",
-              "name": "Git Worktree engine",
+              "name": "Git Worktree 管理",
               "type": "process",
-              "description": "Runs Git commands against the base checkout and managed local task Worktrees.",
+              "description": "对基准工作区及受管理的任务工作树执行 Git 操作。",
               "inputs": [
-                {"from": "pr-manager", "schema": "Workspace and Git operation", "description": "Detect, create, inspect, commit, merge, or clean up."},
-                {"from": "drift-gate", "schema": "Diff request", "description": "Read task changes and inspect signature lines."},
-                {"from": "git-state", "schema": "Git object and checkout state", "description": "Refs, file snapshots, staged content, and conflicts."},
-                {"from": "topology-file", "schema": "Tracked topology document", "description": "Topology blob read from the task base commit."}
+                {"from": "pr-manager", "schema": "Workspace and Git operation", "description": "执行仓库识别、工作树创建、检查、提交、合并或清理。"},
+                {"from": "drift-gate", "schema": "Diff request", "description": "请求读取任务差异和可能涉及签名变化的行。"},
+                {"from": "git-state", "schema": "Git object and checkout state", "description": "提供分支引用、文件快照、暂存内容和冲突状态。"},
+                {"from": "topology-file", "schema": "Tracked topology document", "description": "提供任务基准提交中的拓扑文件。"}
               ],
               "transform": {
-                "summary": "Create temporary task branches, produce Git diffs, commit changes, and merge or abort locally.",
+                "summary": "创建任务分支和工作树，查看差异、提交改动并在本地合入。",
                 "constraints": [
-                  "Preview through a temporary Git index.",
-                  "Keep the base checkout clean and abort a failed merge."
+                  "使用临时 Git 索引预览改动。",
+                  "要求基准工作区干净，合并失败时回滚。"
                 ]
               },
               "outputs": [
-                {"to": "pr-manager", "schema": "Git operation result", "description": "Worktree metadata, tracked topology blobs, and merge outcome."},
-                {"to": "drift-gate", "schema": "Change set", "description": "File status, tracked paths, diff lines, and optional display patch."},
-                {"to": "git-state", "schema": "Git mutations", "description": "Register Worktrees, update refs and indexes, and create commits."},
-                {"to": "topology-file", "schema": "Merged topology file", "description": "Checked-out topology after an accepted local merge."}
+                {"to": "pr-manager", "schema": "Git operation result", "description": "返回工作树信息、已提交的拓扑内容和合并结果。"},
+                {"to": "drift-gate", "schema": "Change set", "description": "提供文件状态、跟踪路径、差异行和可选的展示补丁。"},
+                {"to": "git-state", "schema": "Git mutations", "description": "登记工作树，更新分支引用与索引，并创建提交。"},
+                {"to": "topology-file", "schema": "Merged topology file", "description": "在本地合入通过后更新工作区中的拓扑文件。"}
               ],
               "code_anchors": [
                 {"path": "internal/worktree/model.go", "symbols": ["Engine", "Workspace"]},
@@ -338,26 +461,26 @@
             },
             {
               "id": "drift-gate",
-              "name": "Anti-drift gate",
+              "name": "拓扑漂移检查",
               "type": "process",
-              "description": "Checks scope, topology validity, anchor survival, and possible signature drift.",
+              "description": "检查改动范围、拓扑格式、代码锚点和可能的签名变更。",
               "inputs": [
-                {"from": "pr-manager", "schema": "Bound workspace and original contract", "description": "Task worktree, base topology, node ID, and review options."},
-                {"from": "git-worktree", "schema": "Change set", "description": "File status, tracked paths, diff lines, and optional display patch."},
-                {"from": "topology-engine", "schema": "Validation and path semantics", "description": "Topology diagnostics and compiled anchor patterns."},
-                {"from": "topology-file", "schema": "Candidate topology document", "description": "Changed or merged topology checked before integration."}
+                {"from": "pr-manager", "schema": "Bound workspace and original contract", "description": "提交待审查的任务工作树、基准拓扑、节点 ID 和审查选项。"},
+                {"from": "git-worktree", "schema": "Change set", "description": "提供文件状态、跟踪路径、差异行和可选的展示补丁。"},
+                {"from": "topology-engine", "schema": "Validation and path semantics", "description": "返回拓扑诊断和用于匹配代码路径的锚点规则。"},
+                {"from": "topology-file", "schema": "Candidate topology document", "description": "提供准备合入、需要校验的拓扑文件。"}
               ],
               "transform": {
-                "summary": "Turn a complete change set and node contract into a structured merge decision.",
+                "summary": "将任务差异与原始契约比对，给出能否合入及其原因。",
                 "constraints": [
-                  "Use original anchors for write scope.",
-                  "A manual override applies only to the signature heuristic."
+                  "按原始代码锚点核定写入范围。",
+                  "手动确认仅适用于签名启发式检查。"
                 ]
               },
               "outputs": [
-                {"to": "pr-manager", "schema": "gate.Report", "description": "Scope, schema, anchors, signature findings, and pass state."},
-                {"to": "git-worktree", "schema": "Diff request", "description": "Read task changes and inspect signature lines."},
-                {"to": "topology-engine", "schema": "Candidate topology and anchors", "description": "Re-validate the candidate and match repository paths."}
+                {"to": "pr-manager", "schema": "gate.Report", "description": "报告范围、格式、锚点和签名检查的结果。"},
+                {"to": "git-worktree", "schema": "Diff request", "description": "请求读取任务差异和可能涉及签名变化的行。"},
+                {"to": "topology-engine", "schema": "Candidate topology and anchors", "description": "校验准备合入的拓扑，核对锚点匹配的仓库路径。"}
               ],
               "code_anchors": [
                 {"path": "internal/gate/model.go", "symbols": ["Report", "Checker"]},
@@ -366,24 +489,24 @@
             },
             {
               "id": "topology-engine",
-              "name": "Topology contract engine",
+              "name": "拓扑契约解析",
               "type": "process",
-              "description": "Loads JSON or YAML, validates the graph, matches anchors, and builds bounded views and task contracts.",
+              "description": "读取 JSON 或 YAML 拓扑，检查数据流和锚点，生成浏览视图或任务契约。",
               "inputs": [
-                {"from": "pr-manager", "schema": "Topology query and base blob", "description": "Working-tree view input or committed task-binding contract."},
-                {"from": "drift-gate", "schema": "Candidate topology and anchors", "description": "Re-validate the candidate and match repository paths."},
-                {"from": "topology-file", "schema": "JSON or YAML document", "description": "Checked-out topology for browsing and validation."}
+                {"from": "pr-manager", "schema": "Topology query and base blob", "description": "提供当前工作区的查询条件，或任务绑定所需的已提交拓扑。"},
+                {"from": "drift-gate", "schema": "Candidate topology and anchors", "description": "校验准备合入的拓扑，核对锚点匹配的仓库路径。"},
+                {"from": "topology-file", "schema": "JSON or YAML document", "description": "提供工作区当前的拓扑文件供浏览与校验。"}
               ],
               "transform": {
-                "summary": "Translate the repository topology into validated flows, views, and node context.",
+                "summary": "根据用途返回仓库拓扑、相邻节点或指定节点的代码范围。",
                 "constraints": [
-                  "Node IDs are unique and edges target existing nodes or external.",
-                  "A process needs a transform and a store cannot have children."
+                  "节点 ID 唯一，数据流只能指向现有节点或 external。",
+                  "模块须有转换说明，存储节点不能包含子节点。"
                 ]
               },
               "outputs": [
-                {"to": "pr-manager", "schema": "Topology view or node context", "description": "Validated graph, direct neighbors, and anchor whitelist."},
-                {"to": "drift-gate", "schema": "Validation and path semantics", "description": "Topology diagnostics and compiled anchor patterns."}
+                {"to": "pr-manager", "schema": "Topology view or node context", "description": "返回已校验的拓扑、直接相邻节点和允许修改的路径。"},
+                {"to": "drift-gate", "schema": "Validation and path semantics", "description": "返回拓扑诊断和用于匹配代码路径的锚点规则。"}
               ],
               "code_anchors": [
                 {"path": "internal/topology/model.go", "symbols": ["Topology", "Node", "Contract"]},
@@ -395,17 +518,17 @@
             },
             {
               "id": "topology-file",
-              "name": "Repository topology file",
+              "name": "仓库拓扑文件",
               "type": "store",
-              "description": "The project contract stored in one root topology file. Task bindings read the version committed to their base branch.",
+              "description": "存放在仓库根目录的拓扑契约。浏览读取当前文件，任务绑定读取基准分支的已提交版本。",
               "inputs": [
-                {"from": "local-pr", "schema": "Reviewed contract update", "description": "Topology changes kept in sync with implementation changes."},
-                {"from": "git-worktree", "schema": "Merged topology file", "description": "Checked-out topology after an accepted local merge."}
+                {"from": "local-pr", "schema": "Reviewed contract update", "description": "随实现改动一起更新已审查的拓扑契约。"},
+                {"from": "git-worktree", "schema": "Merged topology file", "description": "在本地合入通过后更新工作区中的拓扑文件。"}
               ],
               "outputs": [
-                {"to": "topology-engine", "schema": "JSON or YAML document", "description": "Checked-out topology for browsing and validation."},
-                {"to": "git-worktree", "schema": "Tracked topology document", "description": "Topology blob read from the task base commit."},
-                {"to": "drift-gate", "schema": "Candidate topology document", "description": "Changed or merged topology checked before integration."}
+                {"to": "topology-engine", "schema": "JSON or YAML document", "description": "提供工作区当前的拓扑文件供浏览与校验。"},
+                {"to": "git-worktree", "schema": "Tracked topology document", "description": "提供任务基准提交中的拓扑文件。"},
+                {"to": "drift-gate", "schema": "Candidate topology document", "description": "提供准备合入、需要校验的拓扑文件。"}
               ],
               "code_anchors": [
                 {"path": ".cc-topology.json"}
@@ -413,14 +536,14 @@
             },
             {
               "id": "git-state",
-              "name": "Local Git state",
+              "name": "本地 Git 状态",
               "type": "store",
-              "description": "Git-managed refs, commits, indexes, and registered Worktrees. Git owns the on-disk layout.",
+              "description": "Git 管理的分支引用、提交、索引和工作树登记信息。",
               "inputs": [
-                {"from": "git-worktree", "schema": "Git mutations", "description": "Register Worktrees, update refs and indexes, and create commits."}
+                {"from": "git-worktree", "schema": "Git mutations", "description": "登记工作树，更新分支引用与索引，并创建提交。"}
               ],
               "outputs": [
-                {"to": "git-worktree", "schema": "Git object and checkout state", "description": "Refs, file snapshots, staged content, and conflicts."}
+                {"to": "git-worktree", "schema": "Git object and checkout state", "description": "提供分支引用、文件快照、暂存内容和冲突状态。"}
               ]
             }
           ]
