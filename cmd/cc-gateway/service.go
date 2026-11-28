@@ -43,7 +43,7 @@ func (c *serviceController) Start() error {
 		listener.Close()
 		return fmt.Errorf("open recent repositories: %w", err)
 	}
-	tasks, err := manager.New(runner.CLI{Path: c.claude}, c.history)
+	tasks, err := manager.NewWithData(runner.CLI{Path: c.claude}, c.history, c.dataDir)
 	if err != nil {
 		listener.Close()
 		return err

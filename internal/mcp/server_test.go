@@ -48,7 +48,7 @@ func TestTransports(t *testing.T) {
 			}
 			defer client.Close()
 			tools, err := client.ListTools(ctx, nil)
-			if err != nil || len(tools.Tools) != 10 {
+			if err != nil || len(tools.Tools) != 11 {
 				t.Fatalf("tools: %+v, %v", tools, err)
 			}
 			call := func(name string, args map[string]any) *sdk.CallToolResult {

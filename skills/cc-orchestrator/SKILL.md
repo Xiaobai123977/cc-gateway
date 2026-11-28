@@ -18,8 +18,8 @@ description: Delegate and supervise bounded Claude Code sessions through cc-gate
 
 1. 接手带拓扑文件的仓库，先用 `topology_view(workdir, depth=1)` 浏览业务数据流，再按 `node_id` 下钻。用契约中的上下游和锚点定位工作，禁止盲目扫描全库。
 2. 为独立写节点并行调用 `task_start(node_id=...)`。网关会创建隔离 Worktree、占用节点并注入最小契约。先比较相邻节点的锚点范围，再并行安排写任务。没有拓扑时用 `isolate: true` 单独启用 Git 隔离。
-3. `task_wait` 返回 `idle` 后，调用 `task_diff(include_patch=true)` 审查文件、补丁和 `gate_report`。确认代码和验证结果后，调用 `task_merge` 合入本地基准分支。
-4. 遇到 `drift_violation`，用 `task_continue` 将门禁错误和涉及文件原样交给子代理，要求修正越界变更，或在确实改变契约时同步修改拓扑。仅在人工或主 Agent 已核对签名变化并确认契约未变时，传入 `confirm_contract_unchanged: true`。
+3. `task_wait` 返回 `idle` 后，先用 `task_verify` 跑验收。需要查看改动时，用 `task_diff` 检查文件范围和 `gate_stale`，按需读取补丁。验收通过后调用 `task_merge`，网关会重查静态契约，并在代码与验收计划一致时复用测试回执。
+4. 遇到 `gate_failed`，按 `stage` 提取静态错误或失败步骤的 `failure_digest`，用 `task_continue` 发回原子代理修复。修复后重新等待与验收，全部通过再合入。旧版的 `drift_violation` 按静态错误处理。禁止未经用户同意传入 `skip_verify: true`。仅在已核对签名变化并确认契约未变时传入 `confirm_contract_unchanged: true`。
 5. 遇到 `conflict`，基准分支已回滚。用 `task_continue` 提供冲突路径、摘要和基准分支，引导子代理在自己的 Worktree 里协调变更。重新运行验收，再审查并合入。
 6. 合入默认清理工作区。放弃未合入任务前先保留仍需使用的结果，有权丢弃时才调用 `task_cleanup(force=true)`。
 

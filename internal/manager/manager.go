@@ -80,11 +80,12 @@ type WaitResult struct {
 }
 
 type Inspection struct {
-	Task     Snapshot              `json:"task"`
-	Events   []Event               `json:"events"`
-	Contract *topology.Contract    `json:"contract,omitempty"`
-	Gate     *gate.Report          `json:"gate_report,omitempty"`
-	Conflict *worktree.MergeResult `json:"conflict,omitempty"`
+	Task         Snapshot              `json:"task"`
+	Events       []Event               `json:"events"`
+	Contract     *topology.Contract    `json:"contract,omitempty"`
+	Gate         *gate.Report          `json:"gate_report,omitempty"`
+	Verification *gate.Report          `json:"verification,omitempty"`
+	Conflict     *worktree.MergeResult `json:"conflict,omitempty"`
 }
 
 type StartRequest struct {
@@ -152,26 +153,34 @@ type task struct {
 	workspace      *worktree.Workspace
 	contract       *topology.Contract
 	report         *gate.Report
+	verification   *gate.Report
+	reviewCancel   context.CancelFunc
 	conflict       *worktree.MergeResult
 	busy           bool
 }
 
 type Manager struct {
-	mu       sync.Mutex
-	executor Executor
-	tasks    map[string]*task
-	workdirs map[string]map[*task]struct{}
-	changed  chan struct{}
-	history  *os.File
-	closing  bool
-	workers  sync.WaitGroup
-	git      worktree.Git
-	nodes    map[nodeKey]string
+	mu         sync.Mutex
+	executor   Executor
+	tasks      map[string]*task
+	workdirs   map[string]map[*task]struct{}
+	changed    chan struct{}
+	history    *os.File
+	closing    bool
+	workers    sync.WaitGroup
+	git        worktree.Git
+	nodes      map[nodeKey]string
+	verifyLogs string
 }
 
 func New(executor Executor, historyPath string) (*Manager, error) {
+	return NewWithData(executor, historyPath, filepath.Join(os.TempDir(), "cc-gateway"))
+}
+
+func NewWithData(executor Executor, historyPath, dataDir string) (*Manager, error) {
 	m := &Manager{executor: executor, tasks: make(map[string]*task),
-		workdirs: make(map[string]map[*task]struct{}), changed: make(chan struct{}), nodes: make(map[nodeKey]string)}
+		workdirs: make(map[string]map[*task]struct{}), changed: make(chan struct{}), nodes: make(map[nodeKey]string),
+		verifyLogs: filepath.Join(dataDir, "verify-logs")}
 	if historyPath != "" {
 		if err := m.loadHistory(historyPath); err != nil {
 			return nil, err
@@ -597,7 +606,7 @@ func (m *Manager) Inspect(id string, tail int) (Inspection, error) {
 	if err != nil {
 		return Inspection{}, err
 	}
-	return Inspection{Task: t.snapshot(), Events: t.events.tail(max(0, tail)), Contract: t.contract, Gate: t.report, Conflict: t.conflict}, nil
+	return Inspection{Task: t.snapshot(), Events: t.events.tail(max(0, tail)), Contract: t.contract, Gate: t.report, Verification: t.verification, Conflict: t.conflict}, nil
 }
 
 // Changes returns a broadcast channel closed on the next update. Subscribe
@@ -612,6 +621,9 @@ func (m *Manager) Close() {
 	m.mu.Lock()
 	m.closing = true
 	for _, t := range m.tasks {
+		if t.reviewCancel != nil {
+			t.reviewCancel()
+		}
 		if t.Status.Active() {
 			t.current.interrupted = true
 			t.current.cancel()

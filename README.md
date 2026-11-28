@@ -106,10 +106,31 @@ claude mcp add --transport http cc-gateway http://127.0.0.1:8765/mcp
 | 工具 | 参数 | 行为 |
 | --- | --- | --- |
 | `topology_view` | `workdir`。可选 `node_id`、`depth`、`validate` | 浏览节点、数据流和运行占用。默认校验并返回两层。 |
-| `task_diff` | `task_id`。可选 `include_patch`、`max_bytes` | 审查当前文件改动和门禁结果。补丁默认关闭，开启时默认最多 16,000 字节。 |
-| `task_merge` | `task_id`。可选 `commit_message`、`cleanup`、`confirm_contract_unchanged` | 自动提交待命隔离任务，核查门禁并串行合入本地分支，默认清理已合入的工作区。 |
+| `task_diff` | `task_id`。可选 `include_patch`、`max_bytes` | 查看当前改动、最近验收回执和 `gate_stale`。补丁默认关闭，开启时默认最多 16,000 字节。 |
+| `task_verify` | `task_id`。可选 `force_rerun`、`extra_commands`、`verify_steps` | 对待命或已中断的任务运行静态检查和测试，返回精简回执。 |
+| `task_merge` | `task_id`。可选 `commit_message`、`cleanup`、`confirm_contract_unchanged`、`force_rerun`、`skip_verify` | 验收通过后自动提交并串行合入本地分支，默认清理已合入的工作区。 |
 | `task_cleanup` | `task_id`，可选 `force` | 移除非活跃任务的工作区和分支。丢弃未合入提交或本地文件需要 `force: true`。 |
 
 `task_start(node_id=...)` 会启用隔离和节点占用检查，将目标、直属上下游和允许修改的路径附加到 Claude 的系统提示。合入会检查原始锚点范围、候选拓扑和锚点存活性，再检查常见源码签名变化。`confirm_contract_unchanged` 只覆盖签名启发式检查。门禁阻止对未声明写入关系的 store 锚点文件的提交。运行时数据访问遵循节点提示和 Claude 的权限模式。
 
 合入要求目标分支工作区干净。若发生冲突，网关回滚目标分支并保留任务工作区供修复。隔离任务的状态由 `--history` 恢复，建议在跨守护进程重启的工作流中启用历史。
+
+## 自动化验收
+
+在拓扑文档顶层或 `process` 节点中加入 `verify`。步骤可用 `argv` 直接执行，或用 `command` 交给系统 Shell。网关以当前用户身份在任务工作区运行命令。
+
+```json
+{
+  "verify": {
+    "steps": [
+      {"name": "Go 单元测试", "argv": ["go", "test", "./..."], "timeout_sec": 120}
+    ]
+  }
+}
+```
+
+验收从目标节点向祖先和文档顶层收集步骤，同名保留离目标最近的一项。`inherit_root: false` 停止继承。`workdir_rel` 指定工作区内子目录，超时默认 60 秒，最长 300 秒。`required: false` 的失败显示为警告。未声明步骤时跳过动态验收。
+
+隔离任务用基准提交里的验收计划，普通 Git 任务查看当前 `HEAD`。`task_verify` 可用 `verify_steps` 临时替换计划，或用 `extra_commands` 追加临时检查。合入时始终检查静态契约，并在代码树与计划都匹配时复用动态回执。Git 忽略文件和配置的共享链接不计入代码树指纹，依赖这些内容的测试可传 `force_rerun: true` 强制重跑。经用户同意可用 `skip_verify: true` 跳过动态验收。
+
+合入被拒绝时返回 `gate_failed` 和失败阶段，保留工作区供修复。任务详情的「门禁验收 Checks」可展开每步原始日志，日志落在数据目录的 `verify-logs`。

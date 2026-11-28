@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"cc-gateway/internal/runner"
 	"cc-gateway/internal/topology"
@@ -75,23 +76,36 @@ func (s *signatures) lines() []string {
 func (g Gate) Review(ctx context.Context, w worktree.Workspace, original *topology.Topology, id string, maxBytes int, confirmed bool) (worktree.Diff, Report, error) {
 	signatures := signatures{counts: make(map[signatureKey]int)}
 	var observe func(string)
+	var signatureTime time.Duration
 	if id != "" {
-		observe = signatures.line
+		observe = func(line string) {
+			start := time.Now()
+			signatures.line(line)
+			signatureTime += time.Since(start)
+		}
 	}
 	diff, err := g.Git.Diff(ctx, w, maxBytes, observe)
 	if err != nil {
 		return diff, Report{}, err
 	}
 	report, err := check(ctx, w, original, id, diff)
+	start := time.Now()
 	report.SignatureLines = signatures.lines()
 	report.SignatureDrift = len(report.SignatureLines) > 0 && !report.TopologyChanged
 	report.Confirmed = report.SignatureDrift && confirmed
 	report.Passed = report.Passed && (!report.SignatureDrift || confirmed)
+	if id != "" {
+		elapsed := (signatureTime + time.Since(start)).Milliseconds()
+		report.StaticChecks[3].DurationMS = &elapsed
+	}
+	report.SetStaticChecks(id != "")
 	return diff, report, err
 }
 
 func check(ctx context.Context, w worktree.Workspace, original *topology.Topology, id string, diff worktree.Diff) (Report, error) {
 	report := Report{Passed: true}
+	report.SetStaticChecks(id != "")
+	scopeStart := time.Now()
 	var scope, undeclaredStores []*regexp.Regexp
 	if id != "" {
 		if original == nil {
@@ -127,6 +141,9 @@ func check(ctx context.Context, w worktree.Workspace, original *topology.Topolog
 			report.OutOfBounds = append(report.OutOfBounds, change.Path)
 		}
 	}
+	scopeMS := time.Since(scopeStart).Milliseconds()
+	report.StaticChecks[0].DurationMS = &scopeMS
+	schemaStart := time.Now()
 	candidate := original
 	if report.TopologyChanged {
 		t, err := ReadTopology(w.Path)
@@ -137,16 +154,28 @@ func check(ctx context.Context, w worktree.Workspace, original *topology.Topolog
 			candidate = t
 		}
 	}
+	var candidateNode topology.Node
 	if candidate != nil && id != "" {
 		n, err := candidate.Node(id)
 		if err != nil {
 			report.TopologyErrors = append(report.TopologyErrors, err.Error())
 		} else {
-			report.AnchorErrors, err = checkAnchors(ctx, w, topology.Anchors(n), diff.Tracked)
-			if err != nil {
-				return report, err
-			}
+			candidateNode = n
 		}
+	}
+	schemaMS := time.Since(schemaStart).Milliseconds()
+	report.StaticChecks[1].DurationMS = &schemaMS
+	if candidateNode.ID != "" {
+		start := time.Now()
+		var err error
+		report.AnchorErrors, err = checkAnchors(ctx, w, topology.Anchors(candidateNode), diff.Tracked)
+		elapsed := time.Since(start).Milliseconds()
+		report.StaticChecks[2].DurationMS = &elapsed
+		if err != nil {
+			return report, err
+		}
+	} else {
+		report.StaticChecks[2].Status = "skipped"
 	}
 	report.Passed = len(report.OutOfBounds)+len(report.TopologyErrors)+len(report.AnchorErrors) == 0
 	return report, nil

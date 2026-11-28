@@ -6,19 +6,21 @@ const (
 )
 
 type Topology struct {
-	Nodes []Node `json:"nodes" yaml:"nodes"`
+	Nodes  []Node      `json:"nodes" yaml:"nodes"`
+	Verify *VerifySpec `json:"verify,omitempty" yaml:"verify"`
 }
 
 type Node struct {
-	ID          string     `json:"id" yaml:"id"`
-	Name        string     `json:"name" yaml:"name"`
-	Type        string     `json:"type" yaml:"type"`
-	Description string     `json:"description" yaml:"description"`
-	Inputs      []Input    `json:"inputs,omitempty" yaml:"inputs"`
-	Transform   *Transform `json:"transform,omitempty" yaml:"transform"`
-	Outputs     []Output   `json:"outputs,omitempty" yaml:"outputs"`
-	Anchors     []Anchor   `json:"code_anchors,omitempty" yaml:"code_anchors"`
-	Children    []Node     `json:"children,omitempty" yaml:"children"`
+	ID          string      `json:"id" yaml:"id"`
+	Name        string      `json:"name" yaml:"name"`
+	Type        string      `json:"type" yaml:"type"`
+	Description string      `json:"description" yaml:"description"`
+	Inputs      []Input     `json:"inputs,omitempty" yaml:"inputs"`
+	Transform   *Transform  `json:"transform,omitempty" yaml:"transform"`
+	Outputs     []Output    `json:"outputs,omitempty" yaml:"outputs"`
+	Anchors     []Anchor    `json:"code_anchors,omitempty" yaml:"code_anchors"`
+	Verify      *VerifySpec `json:"verify,omitempty" yaml:"verify"`
+	Children    []Node      `json:"children,omitempty" yaml:"children"`
 }
 
 type Input struct {

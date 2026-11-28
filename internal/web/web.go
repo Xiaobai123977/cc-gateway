@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"strconv"
 	"time"
 
 	"cc-gateway/internal/manager"
@@ -33,6 +34,23 @@ func Register(mux *http.ServeMux, tasks *manager.Manager, repos *RecentRepos) {
 	})
 	mux.HandleFunc("GET /api/events", func(w http.ResponseWriter, r *http.Request) {
 		stream(w, r, tasks)
+	})
+	mux.HandleFunc("GET /api/tasks/{id}/verify-log", func(w http.ResponseWriter, r *http.Request) {
+		step, err := strconv.Atoi(r.URL.Query().Get("step"))
+		if err != nil || step < 0 {
+			http.Error(w, "step must be a nonnegative index", http.StatusBadRequest)
+			return
+		}
+		log, err := tasks.OpenVerifyLog(r.PathValue("id"), r.URL.Query().Get("run"), step)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		defer log.Close()
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cache-Control", "no-store")
+		http.ServeContent(w, r, "verification.log", time.Time{}, log)
 	})
 	registerTopology(mux, tasks, repos)
 }

@@ -274,24 +274,59 @@ func samePath(a, b string) bool {
 	return a == b
 }
 
+func snapshotIndex(ctx context.Context, root string, links []string) (string, func(), error) {
+	dir, err := os.MkdirTemp("", "cc-diff-index-")
+	if err != nil {
+		return "", nil, err
+	}
+	index := filepath.Join(dir, "index")
+	cleanup := func() {
+		_ = os.Remove(index + ".lock")
+		_ = os.Remove(index)
+		_ = os.Remove(dir)
+	}
+	if _, err := run(ctx, root, index, "read-tree", "HEAD"); err != nil {
+		cleanup()
+		return "", nil, err
+	}
+	if _, err := run(ctx, root, index, append([]string{"add", "-A"}, exclusions(links)...)...); err != nil {
+		cleanup()
+		return "", nil, err
+	}
+	return index, cleanup, nil
+}
+
+// SnapshotFingerprint hashes the tree that would be committed using a
+// temporary index. Ignored files and configured shared links are excluded.
+func (g *Git) SnapshotFingerprint(ctx context.Context, root string, links []string) (string, error) {
+	index, cleanup, err := snapshotIndex(ctx, root, links)
+	if err != nil {
+		return "", err
+	}
+	defer cleanup()
+	data, err := run(ctx, root, index, "write-tree")
+	return line(data), err
+}
+
+func (g *Git) HeadTree(ctx context.Context, root string) (string, error) {
+	data, err := run(ctx, root, "", "rev-parse", "--verify", "HEAD^{tree}")
+	return line(data), err
+}
+
+func (g *Git) CheckoutRoot(ctx context.Context, dir string) (string, error) {
+	data, err := run(ctx, dir, "", "rev-parse", "--show-toplevel")
+	return filepath.Clean(line(data)), err
+}
+
 func (g *Git) Diff(ctx context.Context, w Workspace, maxBytes int, observe func(string)) (Diff, error) {
 	if err := w.Check(ctx); err != nil {
 		return Diff{}, err
 	}
-	dir, err := os.MkdirTemp("", "cc-diff-index-")
+	index, cleanup, err := snapshotIndex(ctx, w.Path, w.LinkedPaths)
 	if err != nil {
 		return Diff{}, err
 	}
-	defer os.Remove(dir)
-	index := filepath.Join(dir, "index")
-	defer os.Remove(index)
-	defer os.Remove(index + ".lock")
-	if _, err := run(ctx, w.Path, index, "read-tree", "HEAD"); err != nil {
-		return Diff{}, err
-	}
-	if _, err := run(ctx, w.Path, index, append([]string{"add", "-A"}, exclusions(w.LinkedPaths)...)...); err != nil {
-		return Diff{}, err
-	}
+	defer cleanup()
 	base, err := run(ctx, w.Path, "", "merge-base", baseRef(w.Repo), "HEAD")
 	if err != nil {
 		return Diff{}, err

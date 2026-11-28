@@ -2,10 +2,10 @@
 
 const byID = (id) => document.getElementById(id);
 const statusLabels = { queued: "排队", running: "运行中", idle: "待命", aborted: "已中断", failed: "失败" };
-const prLabels = { unmerged: "待合入", gate_passed: "门禁通过", drift_violation: "门禁拦截", conflict: "合入冲突", merged: "已合入" };
+const prLabels = { unmerged: "待合入", gate_passed: "门禁通过", gate_failed: "验收未通过", drift_violation: "门禁拦截", conflict: "合入冲突", merged: "已合入" };
 const eventLabels = {
   session: "会话", status: "状态", turn: "模型轮次", thinking: "思考", text: "输出",
-  tool_start: "工具开始", tool_update: "工具参数", tool_end: "工具结束", result: "最终结果", error: "错误",
+  tool_start: "工具开始", tool_update: "工具参数", tool_end: "工具结束", result: "最终结果", error: "错误", verify: "门禁验收",
 };
 const statusMessages = {
   queued: "等待启动", running: "开始运行", idle: "本轮完成", aborted: "任务已中断",
@@ -170,6 +170,7 @@ function openDetail(id, button) {
   byID("review").open = false;
   byID("review-contract").hidden = true;
   byID("review-gate").hidden = true;
+  byID("review-gate").replaceChildren();
   detail.hidden = false;
   byID("detail-empty").hidden = true;
   byID("close-detail").hidden = false;
@@ -253,24 +254,96 @@ function renderReview(data) {
   const gate = byID("review-gate");
   contract.hidden = !data.contract;
   if (data.contract) contract.replaceChildren(contractFlow(data.contract.node));
-  gate.hidden = !data.gate_report && !data.conflict;
+  const report = data.verification || data.gate_report;
+  gate.hidden = !report && !data.conflict;
   if (gate.hidden) return;
+  const openLogs = new Map([...gate.querySelectorAll("details[open]")].map((row) => [row.dataset.log, row]));
+  const header = document.createElement("div");
+  header.className = "checks-heading";
   const heading = document.createElement("strong");
-  const report = data.gate_report;
-  heading.textContent = report?.passed ? "防漂移门禁通过" : "防漂移检查";
+  heading.textContent = "门禁验收 Checks";
+  header.append(heading);
+  if (report?.cached || report?.verify_skipped) {
+    const badge = document.createElement("span");
+    badge.className = "pr-badge";
+    badge.textContent = report.cached ? "已复用缓存" : "人工跳过动态验收";
+    header.append(badge);
+  }
+  const checks = document.createElement("div");
+  for (const check of report?.static_checks || []) checks.append(checkRow(check, staticCheckLabels[check.name] || check.name));
+  (report?.verify_steps || []).forEach((step, index) => {
+    const row = checkRow(step, step.name);
+    if (!report.log_run || step.status === "pending" || step.status === "skipped") {
+      checks.append(row);
+      return;
+    }
+    const url = "/api/tasks/" + encodeURIComponent(data.task.task_id) + "/verify-log?" + new URLSearchParams({step: index, run: report.log_run});
+    const existing = openLogs.get(url);
+    if (existing && existing.dataset.status === step.status) {
+      checks.append(existing);
+      return;
+    }
+    const details = document.createElement("details");
+    details.dataset.log = url;
+    details.dataset.status = step.status;
+    const summary = document.createElement("summary");
+    summary.append(row);
+    const output = document.createElement("pre");
+    output.className = "check-log";
+    details.append(summary, output);
+    details.addEventListener("toggle", () => {
+      if (details.open && !output.dataset.loaded) readCheckLog(output, url);
+    });
+    details.open = Boolean(existing);
+    checks.append(details);
+  });
   const list = document.createElement("ul");
   const messages = [
     ...(report?.out_of_bounds_files || []).map((file) => "越界文件 · " + file),
     ...(report?.topology_errors || []), ...(report?.anchor_errors || []),
     ...(report?.signature_drift_detected ? [report.contract_unchanged_confirmed ? "签名漂移已确认" : "检测到签名漂移"] : []),
     ...(report?.signature_lines || []), ...(data.conflict?.conflicting_files || []).map((file) => "冲突文件 · " + file),
+    ...(report?.verify_error ? [report.verify_error] : []),
   ];
   for (const message of messages) {
     const item = document.createElement("li");
     item.textContent = message;
     list.append(item);
   }
-  gate.replaceChildren(heading, list);
+  gate.replaceChildren(header, checks);
+  if (list.childElementCount) gate.append(list);
+}
+
+const staticCheckLabels = { file_scope: "文件范围", topology_schema: "拓扑格式", code_anchors: "代码锚点", exported_signatures: "导出签名" };
+const checkLabels = { pending: "待运行", running: "运行中", passed: "通过", failed: "失败", warning: "警告", skipped: "跳过" };
+
+function checkRow(check, label) {
+  const row = document.createElement("span");
+  row.className = "check-row";
+  const state = document.createElement("span");
+  state.className = "check-state";
+  state.dataset.status = check.status;
+  state.textContent = checkLabels[check.status] || check.status;
+  const name = document.createElement("span");
+  name.textContent = label;
+  const duration = document.createElement("span");
+  duration.className = "mono";
+  if (check.duration_ms != null) duration.textContent = check.duration_ms + " ms";
+  row.append(state, name, duration);
+  return row;
+}
+
+async function readCheckLog(output, url) {
+  output.dataset.loaded = "true";
+  output.textContent = "正在加载日志…";
+  try {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error("Unable to load verification log");
+    output.textContent = (await response.text()) || "暂无输出";
+  } catch {
+    delete output.dataset.loaded;
+    output.textContent = "日志暂不可用";
+  }
 }
 
 function eventNode(item) {

@@ -97,6 +97,9 @@ func (t *Topology) Validate() error {
 	if len(t.Nodes) == 0 {
 		return errors.New("nodes must contain at least one node")
 	}
+	if err := t.Verify.validate(); err != nil {
+		return fmt.Errorf("root verify: %w", err)
+	}
 	ids := make(map[string]bool)
 	all := make([]*Node, 0)
 	var walk func([]Node, int) error
@@ -126,8 +129,14 @@ func (t *Topology) Validate() error {
 				if len(n.Children) != 0 {
 					return fmt.Errorf("store %q cannot have children", n.ID)
 				}
+				if n.Verify != nil {
+					return fmt.Errorf("store %q cannot declare verify", n.ID)
+				}
 			default:
 				return fmt.Errorf("node %q must be process or store", n.ID)
+			}
+			if err := n.Verify.validate(); err != nil {
+				return fmt.Errorf("node %q verify: %w", n.ID, err)
 			}
 			if n.Transform != nil {
 				if blank(n.Transform.Summary) {

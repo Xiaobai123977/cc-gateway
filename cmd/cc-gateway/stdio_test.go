@@ -66,7 +66,7 @@ func TestStdioBridge(t *testing.T) {
 	}
 	defer client.Close()
 	tools, err := client.ListTools(ctx, nil)
-	if err != nil || len(tools.Tools) != 10 {
+	if err != nil || len(tools.Tools) != 11 {
 		t.Fatalf("bridge tool list: %+v, %v", tools, err)
 	}
 	out, err := client.CallTool(ctx, &sdk.CallToolParams{Name: "task_list", Arguments: map[string]any{}})

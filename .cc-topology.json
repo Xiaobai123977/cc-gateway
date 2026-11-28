@@ -132,7 +132,7 @@
               "id": "mcp",
               "name": "MCP 服务",
               "type": "process",
-              "description": "通过 Streamable HTTP 和旧版 SSE 提供十项任务与审查工具。",
+              "description": "通过 Streamable HTTP 和旧版 SSE 提供十一项任务、验收与审查工具。",
               "inputs": [
                 {"from": "external", "schema": "MCP JSON-RPC", "description": "发现工具，或调用任务和审查工具。"},
                 {"from": "stdio", "schema": "Streamable HTTP requests", "description": "向本地 MCP 服务转发工具发现和调用请求。"},
@@ -228,7 +228,7 @@
                     {"to": "external", "schema": "任务看板内容", "description": "显示任务进度、调用记录和本地审查详情。"}
                   ],
                   "code_anchors": [
-                    {"path": "internal/web/static/app.js", "symbols": ["renderTasks", "loadDetail", "renderReview"]}
+                    {"path": "internal/web/static/app.js", "symbols": ["renderTasks", "loadDetail", "renderReview", "readCheckLog"]}
                   ]
                 },
                 {
@@ -492,7 +492,7 @@
                 {"from": "dashboard", "schema": "Topology query", "description": "指定仓库路径、节点 ID 和拓扑读取深度。"},
                 {"from": "task-manager", "schema": "Isolated start and run state", "description": "提供仓库路径、基准分支、可选节点 ID 和任务状态。"},
                 {"from": "git-worktree", "schema": "Git operation result", "description": "返回工作树信息、已提交的拓扑内容和合并结果。"},
-                {"from": "drift-gate", "schema": "gate.Report", "description": "报告范围、格式、锚点和签名检查的结果。"},
+                {"from": "drift-gate", "schema": "gate.Report", "description": "返回静态检查、动态验收、代码树指纹与缓存命中状态。"},
                 {"from": "topology-engine", "schema": "Topology view or node context", "description": "返回已校验的拓扑、直接相邻节点和允许修改的路径。"},
                 {"from": "web-topology-api", "schema": "网页拓扑查询", "description": "请求校验当前工作区的仓库拓扑，支持完整层级视图。"}
               ],
@@ -513,7 +513,9 @@
                 {"to": "web-topology-api", "schema": "网页拓扑结果", "description": "返回规范仓库路径、分层节点和校验结果。"}
               ],
               "code_anchors": [
-                {"path": "internal/manager/review.go", "symbols": ["prepareWorkspace", "TopologyView", "Merge", "Cleanup"]},
+                {"path": "internal/manager/review.go", "symbols": ["prepareWorkspace", "TopologyView", "MergeWithOptions", "Cleanup"]},
+                {"path": "internal/manager/verify.go", "symbols": ["Verify", "runGate", "OpenVerifyLog"]},
+                {"path": "internal/manager/verify_test.go"},
                 {"path": "internal/manager/review_test.go"}
               ]
             },
@@ -543,14 +545,14 @@
               ],
               "code_anchors": [
                 {"path": "internal/worktree/model.go", "symbols": ["Engine", "Workspace"]},
-                {"path": "internal/worktree/git.go", "symbols": ["Git", "Create", "Diff", "Merge", "Cleanup"]}
+                {"path": "internal/worktree/git.go", "symbols": ["Git", "Create", "Diff", "SnapshotFingerprint", "Merge", "Cleanup"]}
               ]
             },
             {
               "id": "drift-gate",
-              "name": "拓扑漂移检查",
+              "name": "合入门禁与验收",
               "type": "process",
-              "description": "检查改动范围、拓扑格式、代码锚点和可能的签名变更。",
+              "description": "先检查改动范围和拓扑契约，再在工作区运行验收计划。",
               "inputs": [
                 {"from": "pr-manager", "schema": "Bound workspace and original contract", "description": "提交待审查的任务工作树、基准拓扑、节点 ID 和审查选项。"},
                 {"from": "git-worktree", "schema": "Change set", "description": "提供文件状态、跟踪路径、差异行和可选的展示补丁。"},
@@ -558,20 +560,23 @@
                 {"from": "topology-file", "schema": "Candidate topology document", "description": "提供准备合入、需要校验的拓扑文件。"}
               ],
               "transform": {
-                "summary": "将任务差异与原始契约比对，给出能否合入及其原因。",
+                "summary": "核验契约并顺序执行测试，以代码树和计划识别可复用的通过回执。",
                 "constraints": [
                   "按原始代码锚点核定写入范围。",
-                  "手动确认仅适用于签名启发式检查。"
+                  "手动签名确认只适用于签名启发式检查。",
+                  "静态失败时跳过动态验收，必选步骤失败时终止后续步骤。"
                 ]
               },
               "outputs": [
-                {"to": "pr-manager", "schema": "gate.Report", "description": "报告范围、格式、锚点和签名检查的结果。"},
+                {"to": "pr-manager", "schema": "gate.Report", "description": "返回静态检查、动态验收、代码树指纹与缓存命中状态。"},
                 {"to": "git-worktree", "schema": "Diff request", "description": "请求读取任务差异和可能涉及签名变化的行。"},
                 {"to": "topology-engine", "schema": "Candidate topology and anchors", "description": "校验准备合入的拓扑，核对锚点匹配的仓库路径。"}
               ],
               "code_anchors": [
                 {"path": "internal/gate/model.go", "symbols": ["Report", "Checker"]},
-                {"path": "internal/gate/check.go", "symbols": ["Review", "checkAnchors"]}
+                {"path": "internal/gate/check.go", "symbols": ["Review", "checkAnchors"]},
+                {"path": "internal/gate/verify.go", "symbols": ["RunVerification", "executeStep", "failureDigest"]},
+                {"path": "internal/subprocess/tree*.go"}
               ]
             },
             {
@@ -585,7 +590,7 @@
                 {"from": "topology-file", "schema": "JSON or YAML document", "description": "提供工作区当前的拓扑文件供浏览与校验。"}
               ],
               "transform": {
-                "summary": "根据用途返回仓库拓扑、相邻节点或指定节点的代码范围。",
+                "summary": "按用途返回拓扑、节点的代码范围或从节点向根继承的验收计划。",
                 "constraints": [
                   "节点 ID 唯一，数据流只能指向现有节点或 external。",
                   "模块须有转换说明，存储节点不能包含子节点。"
@@ -598,6 +603,7 @@
               "code_anchors": [
                 {"path": "internal/topology/model.go", "symbols": ["Topology", "Node", "Contract"]},
                 {"path": "internal/topology/topology.go", "symbols": ["Read", "Validate", "View", "BuildNodeContext"]},
+                {"path": "internal/topology/verify.go", "symbols": ["VerifySpec", "ValidateVerifySteps", "ResolveVerifyPlan"]},
                 {"path": "internal/topology/topology_test.go"},
                 {"path": "schemas/topology.schema.json"},
                 {"path": "examples/topology.example.json"}

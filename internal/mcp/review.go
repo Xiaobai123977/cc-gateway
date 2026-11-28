@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 
+	"cc-gateway/internal/gate"
 	"cc-gateway/internal/manager"
+	"cc-gateway/internal/topology"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -22,10 +24,19 @@ type diffArgs struct {
 }
 
 type mergeArgs struct {
-	ID      string `json:"task_id"`
-	Message string `json:"commit_message,omitempty"`
-	Cleanup *bool  `json:"cleanup,omitempty" jsonschema:"Remove the merged worktree and branch (default true)"`
-	Confirm bool   `json:"confirm_contract_unchanged,omitempty" jsonschema:"Override only the signature-drift guard after review"`
+	ID         string `json:"task_id"`
+	Message    string `json:"commit_message,omitempty"`
+	Cleanup    *bool  `json:"cleanup,omitempty" jsonschema:"Remove the merged worktree and branch (default true)"`
+	Confirm    bool   `json:"confirm_contract_unchanged,omitempty" jsonschema:"Override only the signature-drift guard after review"`
+	SkipVerify bool   `json:"skip_verify,omitempty" jsonschema:"Skip dynamic verification only with user approval"`
+	ForceRerun bool   `json:"force_rerun,omitempty" jsonschema:"Run dynamic verification without reusing a receipt"`
+}
+
+type verifyArgs struct {
+	ID            string                `json:"task_id"`
+	ForceRerun    bool                  `json:"force_rerun,omitempty"`
+	ExtraCommands []string              `json:"extra_commands,omitempty" jsonschema:"Additional verification commands executed with the local OS shell"`
+	Steps         []topology.VerifyStep `json:"verify_steps,omitempty" jsonschema:"Override the declared verification plan for this call"`
 }
 
 type cleanupArgs struct {
@@ -62,8 +73,14 @@ func registerReview(s *sdk.Server, tasks *manager.Manager) {
 		}
 		return tasks.Diff(ctx, args.ID, maxBytes)
 	})
+	add(s, "task_verify", "Run static checks and verification commands for an idle or aborted task.", func(ctx context.Context, args verifyArgs) (gate.Report, error) {
+		return tasks.Verify(ctx, args.ID, manager.VerifyOptions{ForceRerun: args.ForceRerun, ExtraCommands: args.ExtraCommands, Steps: args.Steps})
+	})
 	add(s, "task_merge", "Commit and merge an idle isolated task into its local base branch after passing the gate.", func(ctx context.Context, args mergeArgs) (manager.ReviewMerge, error) {
-		return tasks.Merge(ctx, args.ID, args.Message, args.Cleanup == nil || *args.Cleanup, args.Confirm)
+		return tasks.MergeWithOptions(ctx, args.ID, args.Message, manager.MergeOptions{
+			Cleanup: args.Cleanup == nil || *args.Cleanup, Confirmed: args.Confirm,
+			SkipVerify: args.SkipVerify, ForceRerun: args.ForceRerun,
+		})
 	})
 	add(s, "task_cleanup", "Remove an inactive task worktree and temporary branch; force permits discarding work.", func(ctx context.Context, args cleanupArgs) (cleanupResult, error) {
 		err := tasks.Cleanup(ctx, args.ID, args.Force)

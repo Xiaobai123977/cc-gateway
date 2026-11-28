@@ -171,26 +171,37 @@ func (m *Manager) TopologyView(ctx context.Context, dir, id string, depth int, v
 
 type DiffResult struct {
 	worktree.Diff
-	Contract *topology.Contract `json:"contract,omitempty"`
-	Gate     gate.Report        `json:"gate_report"`
+	Contract  *topology.Contract `json:"contract,omitempty"`
+	Gate      gate.Report        `json:"gate_report"`
+	LastGate  *gate.Report       `json:"last_gate_report,omitempty"`
+	GateStale bool               `json:"gate_stale"`
 }
 
 type ReviewMerge struct {
 	worktree.MergeResult
-	Gate         *gate.Report `json:"gate_report,omitempty"`
-	Cleaned      bool         `json:"cleaned_up"`
-	CleanupError string       `json:"cleanup_error,omitempty"`
+	Gate          *gate.Report `json:"gate_report,omitempty"`
+	Cleaned       bool         `json:"cleaned_up"`
+	CleanupError  string       `json:"cleanup_error,omitempty"`
+	Stage         string       `json:"stage,omitempty"`
+	VerifySkipped bool         `json:"verify_skipped,omitempty"`
 }
 
 func (m *Manager) reviewTask(id string, merge bool) (*task, error) {
+	return m.claimReview(id, merge, false)
+}
+
+func (m *Manager) claimReview(id string, merge, verify bool) (*task, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	t, err := m.find(id)
 	if err != nil {
 		return nil, err
 	}
-	if m.closing || t.workspace == nil || t.Cleaned || t.busy || t.Status.Active() {
+	if m.closing || (!verify && t.workspace == nil) || t.Cleaned || t.busy || t.Status.Active() {
 		return nil, errors.New("task must have an available, inactive worktree")
+	}
+	if verify && t.Status != Idle && t.Status != Aborted {
+		return nil, errors.New("verification requires an idle or aborted task")
 	}
 	if merge && (t.Status != Idle || t.PRStatus == "merged") {
 		return nil, errors.New("merge requires an idle, unmerged task")
@@ -202,6 +213,10 @@ func (m *Manager) reviewTask(id string, merge bool) (*task, error) {
 
 func (m *Manager) finishReview(t *task) {
 	m.mu.Lock()
+	if t.reviewCancel != nil {
+		t.reviewCancel()
+		t.reviewCancel = nil
+	}
 	t.busy = false
 	m.mu.Unlock()
 	m.workers.Done()
@@ -218,13 +233,14 @@ func (m *Manager) review(ctx context.Context, t *task, maxBytes int, confirmed b
 		}
 	}
 	diff, report, err := (gate.Gate{Git: &m.git}).Review(ctx, w, original, t.NodeID, maxBytes, confirmed)
-	return DiffResult{diff, t.contract, report}, err
+	return DiffResult{Diff: diff, Contract: t.contract, Gate: report}, err
 }
 
 func (m *Manager) saveReview(t *task, status string, report *gate.Report, conflict *worktree.MergeResult) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	t.PRStatus, t.report, t.conflict = status, report, conflict
+	t.verification = nil
 	m.transition(t, "local PR: "+status)
 }
 
@@ -237,7 +253,21 @@ func (m *Manager) Diff(ctx context.Context, id string, maxBytes int) (DiffResult
 	unlock := m.git.Lock(t.workspace.Repo)
 	defer unlock()
 	out, err := m.review(ctx, t, maxBytes, false)
-	if err == nil && t.PRStatus != "merged" {
+	if err != nil {
+		return out, err
+	}
+	if t.report != nil && !t.report.CheckedAt.IsZero() {
+		tree, err := m.git.SnapshotFingerprint(ctx, t.workspace.Path, t.workspace.LinkedPaths)
+		if err != nil {
+			return out, err
+		}
+		out.LastGate = t.report
+		out.GateStale = tree != t.report.TreeHash || !out.Gate.Passed
+		if !out.GateStale {
+			out.Gate = *t.report
+		}
+	}
+	if out.LastGate == nil && t.PRStatus != "merged" {
 		status := "gate_passed"
 		if !out.Gate.Passed {
 			status = "drift_violation"
@@ -252,6 +282,18 @@ func (m *Manager) Diff(ctx context.Context, id string, maxBytes int) (DiffResult
 var errGate = errors.New("anti-drift gate rejected merge")
 
 func (m *Manager) Merge(ctx context.Context, id, message string, cleanup, confirmed bool) (ReviewMerge, error) {
+	out, err := m.MergeWithOptions(ctx, id, message, MergeOptions{Cleanup: cleanup, Confirmed: confirmed})
+	if out.Status == "gate_failed" && out.Stage == "static" {
+		out.Status = "drift_violation"
+	}
+	return out, err
+}
+
+type MergeOptions struct {
+	Cleanup, Confirmed, ForceRerun, SkipVerify bool
+}
+
+func (m *Manager) MergeWithOptions(ctx context.Context, id, message string, options MergeOptions) (ReviewMerge, error) {
 	if len(message) > 4096 || strings.ContainsRune(message, 0) {
 		return ReviewMerge{}, errors.New("invalid commit_message")
 	}
@@ -260,20 +302,48 @@ func (m *Manager) Merge(ctx context.Context, id, message string, cleanup, confir
 		return ReviewMerge{}, err
 	}
 	defer m.finishReview(t)
+	ctx = m.reviewContext(ctx, t)
 	w := *t.workspace
 	unlock := m.git.Lock(w.Repo)
 	defer unlock()
-	if err := m.git.AutoCommit(ctx, w, message); err != nil {
+	report, err := m.runGate(ctx, t, VerifyOptions{ForceRerun: options.ForceRerun}, options.Confirmed, options.SkipVerify)
+	stage := "static"
+	if report.VerifyStatus == "failed" {
+		stage = "verify"
+	}
+	if err != nil {
+		m.saveReview(t, "gate_failed", &report, nil)
 		return ReviewMerge{}, err
 	}
-	var report *gate.Report
+	if !report.Passed {
+		return m.rejectMerge(t, &report, stage), nil
+	}
+	if err := m.git.AutoCommit(ctx, w, message); err != nil {
+		m.saveReview(t, "gate_passed", &report, nil)
+		return ReviewMerge{}, err
+	}
+	headTree, err := m.git.HeadTree(ctx, w.Path)
+	if err != nil || headTree != report.TreeHash {
+		m.saveReview(t, "gate_passed", &report, nil)
+		return ReviewMerge{}, errors.Join(errors.New("committed tree differs from the reviewed tree; retry merge"), err)
+	}
 	merged, err := m.git.Merge(ctx, w, message, func() error {
-		out, err := m.review(ctx, t, 0, confirmed)
+		tree, err := m.git.HeadTree(ctx, w.Path)
+		if tree != report.TreeHash {
+			return errors.Join(errors.New("task HEAD changed after verification; retry merge"), err)
+		}
 		if err != nil {
 			return err
 		}
-		report = &out.Gate
-		if !report.Passed {
+		out, err := m.review(ctx, t, 0, options.Confirmed)
+		if err != nil {
+			return err
+		}
+		if !out.Gate.Passed {
+			report.Passed = false
+			report.StaticChecks = out.Gate.StaticChecks
+			report.OutOfBounds, report.TopologyErrors, report.AnchorErrors = out.Gate.OutOfBounds, out.Gate.TopologyErrors, out.Gate.AnchorErrors
+			report.SignatureLines, report.SignatureDrift, report.Confirmed = out.Gate.SignatureLines, out.Gate.SignatureDrift, out.Gate.Confirmed
 			return errGate
 		}
 		return nil
@@ -290,26 +360,27 @@ func (m *Manager) Merge(ctx context.Context, id, message string, cleanup, confir
 		}
 		report.Passed = false
 		report.TopologyErrors = append(report.TopologyErrors, runner.Clip("Merged topology: "+err.Error(), 512))
+		report.SetStaticChecks(t.NodeID != "")
 		return errGate
 	})
 	if errors.Is(err, errGate) {
-		m.saveReview(t, "drift_violation", report, nil)
-		return ReviewMerge{MergeResult: worktree.MergeResult{Status: "drift_violation"}, Gate: report}, nil
+		return m.rejectMerge(t, &report, "static"), nil
 	}
 	if err != nil {
+		m.saveReview(t, "gate_passed", &report, nil)
 		return ReviewMerge{}, err
 	}
-	out := ReviewMerge{MergeResult: merged, Gate: report}
+	out := ReviewMerge{MergeResult: merged, Gate: &report, VerifySkipped: report.VerifySkipped}
 	if merged.Status == "conflict" {
-		m.saveReview(t, merged.Status, report, &merged)
+		m.saveReview(t, merged.Status, &report, &merged)
 		return out, nil
 	}
 	m.mu.Lock()
 	t.MergeCommit = merged.Commit
-	t.PRStatus, t.report, t.conflict = "merged", report, nil
+	t.PRStatus, t.report, t.conflict, t.verification = "merged", &report, nil, nil
 	m.transition(t, "local PR: merged")
 	m.mu.Unlock()
-	if cleanup {
+	if options.Cleanup {
 		if err := m.git.Cleanup(context.WithoutCancel(ctx), w, false); err != nil {
 			out.CleanupError = err.Error()
 		} else {
@@ -318,6 +389,15 @@ func (m *Manager) Merge(ctx context.Context, id, message string, cleanup, confir
 		}
 	}
 	return out, nil
+}
+
+func (m *Manager) rejectMerge(t *task, report *gate.Report, stage string) ReviewMerge {
+	status := "gate_failed"
+	if stage == "static" {
+		status = "drift_violation"
+	}
+	m.saveReview(t, status, report, nil)
+	return ReviewMerge{MergeResult: worktree.MergeResult{Status: "gate_failed"}, Gate: report, Stage: stage, VerifySkipped: report.VerifySkipped}
 }
 
 func (m *Manager) markCleaned(t *task) {
