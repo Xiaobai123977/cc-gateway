@@ -13,6 +13,7 @@ type Workspace struct {
 	Path        string   `json:"worktree_path"`
 	Branch      string   `json:"branch"`
 	BaseCommit  string   `json:"base_commit"`
+	RunDir      string   `json:"run_dir"`
 	LinkedPaths []string `json:"symlink_paths,omitempty"`
 }
 
@@ -29,6 +30,7 @@ type Diff struct {
 	Deleted        int      `json:"deleted"`
 	Patch          string   `json:"patch,omitempty"`
 	PatchTruncated bool     `json:"patch_truncated,omitempty"`
+	Tracked        []string `json:"-"`
 }
 
 type MergeResult struct {
@@ -41,8 +43,8 @@ type MergeResult struct {
 type Engine interface {
 	Detect(context.Context, string, string) (Repo, error)
 	Create(context.Context, Repo, string, []string) (Workspace, error)
-	Diff(context.Context, Workspace, int) (Diff, error)
+	Diff(context.Context, Workspace, int, func(string)) (Diff, error)
 	AutoCommit(context.Context, Workspace, string) error
-	Merge(context.Context, Workspace, string, func() error) (MergeResult, error)
+	Merge(context.Context, Workspace, string, func() error, func(context.Context, string) error) (MergeResult, error)
 	Cleanup(context.Context, Workspace, bool) error
 }

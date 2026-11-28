@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"strconv"
 	"time"
 
 	"cc-gateway/internal/manager"
@@ -33,6 +34,28 @@ func Register(mux *http.ServeMux, tasks *manager.Manager) {
 	})
 	mux.HandleFunc("GET /api/events", func(w http.ResponseWriter, r *http.Request) {
 		stream(w, r, tasks)
+	})
+	mux.HandleFunc("GET /api/topology", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		query := r.URL.Query()
+		depth := 2
+		if value := query.Get("depth"); value != "" {
+			n, err := strconv.Atoi(value)
+			if err != nil || n < 1 || n > 8 {
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": "depth must be between 1 and 8"})
+				return
+			}
+			depth = n
+		}
+		view, err := tasks.TopologyView(r.Context(), query.Get("workdir"), query.Get("node_id"), depth, true)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(view)
 	})
 }
 

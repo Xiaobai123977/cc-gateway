@@ -15,7 +15,10 @@ import (
 	"sync"
 	"time"
 
+	"cc-gateway/internal/gate"
 	"cc-gateway/internal/runner"
+	"cc-gateway/internal/topology"
+	"cc-gateway/internal/worktree"
 )
 
 type Status string
@@ -46,8 +49,17 @@ type Snapshot struct {
 	Revision    uint64    `json:"revision"`
 	Round       int       `json:"round"`
 	runner.Stats
-	Error       string `json:"error_message,omitempty"`
-	FinalResult string `json:"final_result"`
+	Error        string `json:"error_message,omitempty"`
+	FinalResult  string `json:"final_result"`
+	Isolated     bool   `json:"isolated,omitempty"`
+	RepoRoot     string `json:"repo_root,omitempty"`
+	WorktreePath string `json:"worktree_path,omitempty"`
+	Branch       string `json:"branch,omitempty"`
+	BaseBranch   string `json:"base_branch,omitempty"`
+	NodeID       string `json:"node_id,omitempty"`
+	PRStatus     string `json:"pr_status,omitempty"`
+	MergeCommit  string `json:"merge_commit,omitempty"`
+	Cleaned      bool   `json:"cleaned_up,omitempty"`
 }
 
 type Event struct {
@@ -68,8 +80,11 @@ type WaitResult struct {
 }
 
 type Inspection struct {
-	Task   Snapshot `json:"task"`
-	Events []Event  `json:"events"`
+	Task     Snapshot              `json:"task"`
+	Events   []Event               `json:"events"`
+	Contract *topology.Contract    `json:"contract,omitempty"`
+	Gate     *gate.Report          `json:"gate_report,omitempty"`
+	Conflict *worktree.MergeResult `json:"conflict,omitempty"`
 }
 
 type StartRequest struct {
@@ -79,6 +94,10 @@ type StartRequest struct {
 	PermissionMode string
 	MaxTurns       *int
 	SystemPrompt   string
+	Isolate        bool
+	BaseBranch     string
+	SymlinkPaths   []string
+	NodeID         string
 }
 
 type Executor interface {
@@ -130,6 +149,11 @@ type task struct {
 	events         ring
 	actions        []action
 	activeTools    []action
+	workspace      *worktree.Workspace
+	contract       *topology.Contract
+	report         *gate.Report
+	conflict       *worktree.MergeResult
+	busy           bool
 }
 
 type Manager struct {
@@ -141,11 +165,13 @@ type Manager struct {
 	history  *os.File
 	closing  bool
 	workers  sync.WaitGroup
+	git      worktree.Git
+	nodes    map[nodeKey]string
 }
 
 func New(executor Executor, historyPath string) (*Manager, error) {
 	m := &Manager{executor: executor, tasks: make(map[string]*task),
-		workdirs: make(map[string]map[*task]struct{}), changed: make(chan struct{})}
+		workdirs: make(map[string]map[*task]struct{}), changed: make(chan struct{}), nodes: make(map[nodeKey]string)}
 	if historyPath != "" {
 		if err := m.loadHistory(historyPath); err != nil {
 			return nil, err
@@ -179,6 +205,10 @@ func validatePrompt(prompt string) error {
 }
 
 func (m *Manager) Start(req StartRequest) (Snapshot, error) {
+	return m.StartContext(context.Background(), req)
+}
+
+func (m *Manager) StartContext(ctx context.Context, req StartRequest) (Snapshot, error) {
 	if err := validatePrompt(req.Prompt); err != nil {
 		return Snapshot{}, err
 	}
@@ -218,14 +248,30 @@ func (m *Manager) Start(req StartRequest) (Snapshot, error) {
 		return Snapshot{}, err
 	}
 
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.closing {
-		return Snapshot{}, errors.New("gateway is shutting down")
-	}
 	t := &task{
 		Snapshot: Snapshot{ID: hex.EncodeToString(token[:]), Title: runner.Clip(title, 120), Workdir: path, CreatedAt: time.Now()},
 		key:      workdirKey(path), permissionMode: mode, maxTurns: maxTurns, systemPrompt: req.SystemPrompt,
+	}
+	if req.NodeID == "" && !req.Isolate && (req.BaseBranch != "" || len(req.SymlinkPaths) > 0) {
+		return Snapshot{}, errors.New("base_branch and symlink_paths require an isolated task")
+	}
+	if req.Isolate || req.NodeID != "" {
+		if err := m.prepareWorkspace(ctx, t, req); err != nil {
+			return Snapshot{}, err
+		}
+		defer m.workers.Done()
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closing {
+		if t.workspace != nil {
+			m.releaseNode(t)
+			m.mu.Unlock()
+			cleanErr := m.git.Cleanup(context.WithoutCancel(ctx), *t.workspace, true)
+			m.mu.Lock()
+			return Snapshot{}, errors.Join(errors.New("gateway is shutting down"), cleanErr)
+		}
+		return Snapshot{}, errors.New("gateway is shutting down")
 	}
 	m.tasks[t.ID] = t
 	m.begin(t, req.Prompt, Queued)
@@ -255,9 +301,18 @@ func (m *Manager) Continue(id, prompt string, maxTurns *int) (Snapshot, error) {
 	if t.Status.Active() || t.SessionID == "" {
 		return Snapshot{}, errors.New("task must be idle, aborted or failed and have a session_id")
 	}
+	if t.busy || t.Cleaned || t.PRStatus == "merged" {
+		return Snapshot{}, errors.New("task worktree is busy, cleaned up, or already merged")
+	}
 	limit, err := turns(maxTurns, t.maxTurns)
 	if err != nil {
 		return Snapshot{}, err
+	}
+	if err := m.claimNode(t); err != nil {
+		return Snapshot{}, err
+	}
+	if t.Isolated {
+		t.PRStatus, t.report, t.conflict = "unmerged", nil, nil
 	}
 	t.maxTurns = limit
 	m.begin(t, prompt, Running)
@@ -296,7 +351,11 @@ func (m *Manager) begin(t *task, prompt string, status Status) {
 		message += " (working directory is shared)"
 	}
 	m.transition(t, message)
-	req := runner.Request{Workdir: t.Workdir, Prompt: prompt, SessionID: t.SessionID,
+	dir := t.Workdir
+	if t.workspace != nil {
+		dir = t.workspace.RunDir
+	}
+	req := runner.Request{Workdir: dir, Prompt: prompt, SessionID: t.SessionID,
 		PermissionMode: t.permissionMode, MaxTurns: t.maxTurns, SystemPrompt: t.systemPrompt}
 	m.workers.Go(func() { m.execute(ctx, t, r, req) })
 }
@@ -348,6 +407,8 @@ func (m *Manager) execute(ctx context.Context, t *task, r *round, req runner.Req
 		m.begin(t, r.redirect, Running)
 		warning := t.Concurrent
 		r.redirected = &warning
+	} else {
+		m.releaseNode(t)
 	}
 }
 
@@ -536,7 +597,7 @@ func (m *Manager) Inspect(id string, tail int) (Inspection, error) {
 	if err != nil {
 		return Inspection{}, err
 	}
-	return Inspection{Task: t.snapshot(), Events: t.events.tail(max(0, tail))}, nil
+	return Inspection{Task: t.snapshot(), Events: t.events.tail(max(0, tail)), Contract: t.contract, Gate: t.report, Conflict: t.conflict}, nil
 }
 
 // Changes returns a broadcast channel closed on the next update. Subscribe

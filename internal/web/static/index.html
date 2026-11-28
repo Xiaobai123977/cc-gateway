@@ -25,6 +25,10 @@
   <header class="topbar">
     <div class="shell topbar-inner">
       <a class="brand" href="/"><span class="brand-mark"><svg class="icon" aria-hidden="true"><use href="#terminal"/></svg></span>cc-gateway</a>
+      <nav class="page-nav" aria-label="看板视图">
+        <button type="button" data-page="dashboard" aria-current="page">任务</button>
+        <button type="button" data-page="topology-page">拓扑</button>
+      </nav>
       <div class="transport">
         <span class="mono endpoint" id="endpoint"></span>
         <span class="connection" id="connection" role="status"><i></i><span>连接中</span></span>
@@ -97,6 +101,16 @@
             <div><dt>轮次</dt><dd id="detail-turns" class="mono"></dd></div>
           </dl>
           <div id="copy-status" role="status" class="sr-only"></div>
+          <details class="review" id="review" hidden>
+            <summary>本地 PR <span id="review-status" class="pr-badge"></span></summary>
+            <dl class="review-paths">
+              <div><dt>隔离目录</dt><dd id="review-path" class="mono"></dd></div>
+              <div><dt>分支</dt><dd id="review-branch" class="mono"></dd></div>
+              <div id="review-node-row"><dt>节点</dt><dd id="review-node" class="mono"></dd></div>
+            </dl>
+            <div id="review-contract" class="contract" hidden></div>
+            <div id="review-gate" class="gate" hidden></div>
+          </details>
           <section class="activity" aria-labelledby="activity-heading">
             <header class="activity-head">
               <h3 id="activity-heading">事件时间线</h3>
@@ -111,6 +125,19 @@
       </section>
     </div>
   </main>
+  <main class="shell topology-page" id="topology-page" hidden>
+    <div class="topology-head">
+      <h1>拓扑图谱</h1>
+      <form id="topology-form" class="topology-form">
+        <label for="topology-path">仓库目录</label>
+        <input id="topology-path" list="topology-repos" autocomplete="off" required>
+        <datalist id="topology-repos"></datalist>
+        <button type="submit" class="control-button">加载</button>
+      </form>
+    </div>
+    <p id="topology-status" role="status"></p>
+    <div id="topology-tree" class="topology-tree"></div>
+  </main>
   <template id="task-template">
     <li>
       <button class="task" type="button" aria-pressed="false">
@@ -119,6 +146,7 @@
         <span class="task-progress"><span class="task-phase"></span><span class="task-warning" hidden>目录并发</span></span>
         <span class="task-duration mono"></span><span class="task-turns mono"></span>
         <svg class="icon row-arrow" aria-hidden="true"><use href="#chevron"/></svg>
+        <span class="task-review" hidden><span class="pr-badge">Isolated</span><span class="task-pr pr-badge"></span><span class="task-binding mono"></span></span>
       </button>
     </li>
   </template>

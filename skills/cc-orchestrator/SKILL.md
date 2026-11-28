@@ -1,6 +1,6 @@
 ---
 name: cc-orchestrator
-description: Delegate and supervise bounded Claude Code sessions through cc-gateway MCP. Use for independent implementation, review, or verification tasks with clear working directories and deliverables, including resuming or redirecting those sessions.
+description: Delegate and supervise bounded Claude Code sessions through cc-gateway MCP. Use for topology-driven task delegation and isolated local Git reviews, including resuming, redirecting, reviewing, or merging those tasks.
 ---
 
 # 通过 cc-gateway 编排 Claude Code
@@ -13,3 +13,12 @@ description: Delegate and supervise bounded Claude Code sessions through cc-gate
 4. 在 `idle` 时检查最终摘要和实际产物。有验收遗漏时，在同一个任务上用 `task_continue` 补充收尾要求。对于可恢复且已有会话 ID 的 `aborted` 或 `failed` 任务，也可根据诊断继续。每次续跑后重新等待该轮结束。
 
 用 `max_turns` 限制探索成本。聚焦的检查可先给 4 到 8 轮，范围清晰的实现通常从默认的 15 轮开始。达到上限后先查看已完成的工作，再细化需求与剩余预算。用 `system_prompt` 写贯穿整个会话的边界，例如「只修改 `internal/runner/` 和对应测试，保留公共 API，不提交或推送。完成后报告修改文件、测试命令和未验证项」。用每轮 `prompt` 写具体目标、必要背景和验收条件。
+
+## 按拓扑派发并审查本地改动
+
+1. 接手带拓扑文件的仓库，先用 `topology_view(workdir, depth=1)` 浏览业务数据流，再按 `node_id` 下钻。用契约中的上下游和锚点定位工作，禁止盲目扫描全库。
+2. 为独立写节点并行调用 `task_start(node_id=...)`。网关会创建隔离 Worktree、占用节点并注入最小契约。先比较相邻节点的锚点范围，再并行安排写任务。没有拓扑时用 `isolate: true` 单独启用 Git 隔离。
+3. `task_wait` 返回 `idle` 后，调用 `task_diff(include_patch=true)` 审查文件、补丁和 `gate_report`。确认代码和验证结果后，调用 `task_merge` 合入本地基准分支。
+4. 遇到 `drift_violation`，用 `task_continue` 将门禁错误和涉及文件原样交给子代理，要求修正越界变更，或在确实改变契约时同步修改拓扑。仅在人工或主 Agent 已核对签名变化并确认契约未变时，传入 `confirm_contract_unchanged: true`。
+5. 遇到 `conflict`，基准分支已回滚。用 `task_continue` 提供冲突路径、摘要和基准分支，引导子代理在自己的 Worktree 里协调变更。重新运行验收，再审查并合入。
+6. 合入默认清理工作区。放弃未合入任务前先保留仍需使用的结果，有权丢弃时才调用 `task_cleanup(force=true)`。

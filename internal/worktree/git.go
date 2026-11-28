@@ -1,0 +1,620 @@
+package worktree
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"cc-gateway/internal/topology"
+)
+
+type Git struct{ locks sync.Map }
+
+func (g *Git) Lock(repo Repo) func() {
+	key := repo.Root
+	if runtime.GOOS == "windows" {
+		key = strings.ToLower(key)
+	}
+	value, _ := g.locks.LoadOrStore(key, &sync.Mutex{})
+	lock := value.(*sync.Mutex)
+	lock.Lock()
+	return lock.Unlock
+}
+
+func command(ctx context.Context, dir, index string, args ...string) *exec.Cmd {
+	args = append([]string{"-c", "core.hooksPath=" + os.DevNull, "-c", "core.fsmonitor=false", "-c", "merge.autoStash=false", "-c", "rerere.enabled=false"}, args...)
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = dir
+	for _, entry := range cmd.Environ() {
+		key, _, _ := strings.Cut(entry, "=")
+		switch strings.ToUpper(key) {
+		case "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS":
+		default:
+			cmd.Env = append(cmd.Env, entry)
+		}
+	}
+	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
+	if index != "" {
+		cmd.Env = append(cmd.Env, "GIT_INDEX_FILE="+index)
+	}
+	return cmd
+}
+
+func run(ctx context.Context, dir, index string, args ...string) ([]byte, error) {
+	var stderr capped
+	stderr.limit = 2000
+	cmd := command(ctx, dir, index, args...)
+	cmd.Stderr = &stderr
+	data, err := cmd.Output()
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.data.String()))
+	}
+	return data, nil
+}
+
+func line(data []byte) string {
+	return strings.TrimSuffix(strings.TrimSuffix(string(data), "\n"), "\r")
+}
+func fields(data []byte) []string {
+	if len(data) == 0 {
+		return nil
+	}
+	return strings.Split(strings.TrimSuffix(string(data), "\x00"), "\x00")
+}
+func baseRef(repo Repo) string { return "refs/heads/" + repo.BaseBranch }
+
+func (g *Git) Detect(ctx context.Context, dir, base string) (Repo, error) {
+	info, err := run(ctx, dir, "", "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir")
+	if err != nil {
+		return Repo{}, err
+	}
+	lines := strings.Split(strings.TrimRight(string(info), "\r\n"), "\n")
+	if len(lines) != 2 {
+		return Repo{}, errors.New("cannot resolve repository root")
+	}
+	root, common := strings.TrimSuffix(lines[0], "\r"), strings.TrimSuffix(lines[1], "\r")
+	// The first registered worktree is the main worktree. --porcelain -z
+	// preserves names with whitespace and is independent of Git quoting.
+	list, err := run(ctx, root, "", "worktree", "list", "--porcelain", "-z")
+	if err != nil {
+		return Repo{}, err
+	}
+	if len(list) == 0 || !strings.HasPrefix(string(list), "worktree ") {
+		return Repo{}, errors.New("cannot resolve main worktree")
+	}
+	main := strings.TrimPrefix(fields(list)[0], "worktree ")
+	main, err = filepath.EvalSymlinks(filepath.Clean(main))
+	if err != nil {
+		return Repo{}, err
+	}
+	if common == "" {
+		return Repo{}, errors.New("repository has no Git directory")
+	}
+	if base == "" {
+		b, err := run(ctx, main, "", "symbolic-ref", "--quiet", "--short", "HEAD")
+		if err != nil {
+			return Repo{}, errors.New("main worktree is detached; specify base_branch")
+		}
+		base = line(b)
+	}
+	repo := Repo{Root: main, BaseBranch: base}
+	if _, err := run(ctx, main, "", "show-ref", "--verify", "--", baseRef(repo)); err != nil {
+		return Repo{}, fmt.Errorf("base_branch %q must be an existing local branch: %w", base, err)
+	}
+	return repo, nil
+}
+
+// ReadFile reads an immutable commit's tracked topology blob.
+func (g *Git) ReadFile(ctx context.Context, repo Repo, ref, name string) ([]byte, error) {
+	if ref == "" {
+		ref = baseRef(repo)
+	}
+	tree, err := run(ctx, repo.Root, "", "ls-tree", "-z", ref, "--", name)
+	if err != nil {
+		return nil, err
+	}
+	if len(tree) == 0 {
+		return nil, os.ErrNotExist
+	}
+	if !bytes.HasPrefix(tree, []byte("100644 blob ")) && !bytes.HasPrefix(tree, []byte("100755 blob ")) {
+		return nil, fmt.Errorf("%s must be a regular tracked file", name)
+	}
+	var result capped
+	result.limit = topology.SizeLimit + 1
+	if err := stream(ctx, repo.Root, "", &result, "show", ref+":"+name); err != nil {
+		return nil, err
+	}
+	return result.data.Bytes(), nil
+}
+
+var taskID = regexp.MustCompile(`^[a-f0-9]{16}$`)
+
+func (g *Git) Create(ctx context.Context, repo Repo, id string, links []string) (Workspace, error) {
+	if !taskID.MatchString(id) {
+		return Workspace{}, errors.New("invalid task ID")
+	}
+	commit, err := run(ctx, repo.Root, "", "rev-parse", "--verify", baseRef(repo)+"^{commit}")
+	if err != nil {
+		return Workspace{}, err
+	}
+	parent, err := os.MkdirTemp("", "cc-gateway-"+id+"-")
+	if err != nil {
+		return Workspace{}, err
+	}
+	absolute, err := filepath.EvalSymlinks(parent)
+	if err != nil {
+		_ = os.Remove(parent)
+		return Workspace{}, err
+	}
+	parent = absolute
+	w := Workspace{Repo: repo, ID: id, Path: filepath.Join(parent, "checkout"), Branch: "cc-task/" + id, BaseCommit: line(commit)}
+	if err := ctx.Err(); err != nil {
+		_ = os.Remove(parent)
+		return Workspace{}, err
+	}
+	// Let Git finish registering the worktree before responding to cancellation.
+	mutation, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+	defer cancel()
+	if _, err := run(mutation, repo.Root, "", "worktree", "add", "-b", w.Branch, "--", w.Path, w.BaseCommit); err != nil {
+		_ = os.Remove(parent)
+		return Workspace{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return Workspace{}, errors.Join(err, g.Cleanup(context.WithoutCancel(ctx), w, true))
+	}
+	for _, name := range links {
+		if slices.Contains(w.LinkedPaths, name) {
+			continue
+		}
+		if err := link(w, name); err != nil {
+			cleanErr := g.Cleanup(context.WithoutCancel(ctx), w, true)
+			return Workspace{}, errors.Join(err, cleanErr)
+		}
+		w.LinkedPaths = append(w.LinkedPaths, name)
+	}
+	return w, nil
+}
+
+func within(root, name string) bool {
+	rel, err := filepath.Rel(root, name)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))
+}
+
+func link(w Workspace, name string) error {
+	if !topology.ValidateRelative(name) || topology.IsFile(name) {
+		return fmt.Errorf("invalid symlink path %q", name)
+	}
+	for _, linked := range w.LinkedPaths {
+		if strings.HasPrefix(name, linked+"/") || strings.HasPrefix(linked, name+"/") {
+			return fmt.Errorf("overlapping symlink paths %q and %q", linked, name)
+		}
+	}
+	source, err := filepath.EvalSymlinks(filepath.Join(w.Root, filepath.FromSlash(name)))
+	if err != nil {
+		return fmt.Errorf("resolve symlink source %q: %w", name, err)
+	}
+	if !within(w.Root, source) || samePath(w.Root, source) {
+		return fmt.Errorf("symlink source %q must resolve inside the base checkout", name)
+	}
+	for current := filepath.Dir(source); within(w.Root, current) && current != w.Root; current = filepath.Dir(current) {
+		if strings.EqualFold(filepath.Base(current), ".git") {
+			return errors.New("cannot link Git metadata")
+		}
+	}
+	if strings.EqualFold(filepath.Base(source), ".git") {
+		return errors.New("cannot link Git metadata")
+	}
+	dst := filepath.Join(w.Path, filepath.FromSlash(name))
+	if _, err := os.Lstat(dst); !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("symlink path %q already exists in the task worktree", name)
+	}
+	parent := w.Path
+	for _, part := range strings.Split(name, "/")[:strings.Count(name, "/")] {
+		parent = filepath.Join(parent, part)
+		info, err := os.Lstat(parent)
+		if errors.Is(err, os.ErrNotExist) {
+			err = os.Mkdir(parent, 0700)
+		} else if err == nil && (!info.IsDir() || info.Mode()&os.ModeSymlink != 0) {
+			return fmt.Errorf("unsafe symlink parent %q", parent)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if err := os.Symlink(source, dst); err != nil {
+		return fmt.Errorf("create symlink %q: %w", name, err)
+	}
+	return nil
+}
+
+func exclusions(links []string) []string {
+	args := []string{"--", "."}
+	for _, name := range links {
+		args = append(args, ":(exclude,top,literal)"+name)
+	}
+	return args
+}
+
+func (w Workspace) Check(ctx context.Context) error {
+	ref, err := run(ctx, w.Path, "", "symbolic-ref", "--quiet", "HEAD")
+	if err != nil || line(ref) != "refs/heads/"+w.Branch {
+		return errors.New("task worktree is missing or is on a different branch")
+	}
+	root, err := run(ctx, w.Path, "", "rev-parse", "--show-toplevel")
+	if err != nil || !samePath(line(root), w.Path) {
+		return errors.New("task worktree root changed")
+	}
+	return nil
+}
+
+func samePath(a, b string) bool {
+	a, b = filepath.Clean(a), filepath.Clean(b)
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
+}
+
+func (g *Git) Diff(ctx context.Context, w Workspace, maxBytes int, observe func(string)) (Diff, error) {
+	if err := w.Check(ctx); err != nil {
+		return Diff{}, err
+	}
+	dir, err := os.MkdirTemp("", "cc-diff-index-")
+	if err != nil {
+		return Diff{}, err
+	}
+	defer os.Remove(dir)
+	index := filepath.Join(dir, "index")
+	defer os.Remove(index)
+	defer os.Remove(index + ".lock")
+	if _, err := run(ctx, w.Path, index, "read-tree", "HEAD"); err != nil {
+		return Diff{}, err
+	}
+	if _, err := run(ctx, w.Path, index, append([]string{"add", "-A"}, exclusions(w.LinkedPaths)...)...); err != nil {
+		return Diff{}, err
+	}
+	base, err := run(ctx, w.Path, "", "merge-base", baseRef(w.Repo), "HEAD")
+	if err != nil {
+		return Diff{}, err
+	}
+	args := []string{"diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color", "--ignore-submodules=none"}
+	raw, err := run(ctx, w.Path, index, append(slices.Clone(args), "--numstat", "-z", line(base), "--")...)
+	if err != nil {
+		return Diff{}, err
+	}
+	out := Diff{Files: make([]Change, 0)}
+	for _, entry := range fields(raw) {
+		parts := strings.SplitN(entry, "\t", 3)
+		if len(parts) != 3 {
+			return Diff{}, errors.New("invalid Git numstat record")
+		}
+		add, _ := strconv.Atoi(parts[0])
+		deleted, _ := strconv.Atoi(parts[1])
+		out.Files = append(out.Files, Change{Path: parts[2], Added: add, Deleted: deleted, Binary: parts[0] == "-"})
+		out.Added += add
+		out.Deleted += deleted
+	}
+	if observe != nil {
+		tracked, err := run(ctx, w.Path, index, "ls-files", "--cached", "-z")
+		if err != nil {
+			return Diff{}, err
+		}
+		out.Tracked = fields(tracked)
+		pathspec := exclusions([]string{topology.JSONFile, topology.YAMLFile})
+		signatures := append(slices.Clone(args), "--unified=0", line(base))
+		if err := diffLines(ctx, w.Path, index, observe, append(signatures, pathspec...)...); err != nil {
+			return Diff{}, err
+		}
+	}
+	if maxBytes > 0 {
+		out.Patch, out.PatchTruncated, err = patch(ctx, w.Path, index, maxBytes, append(args, "--patch", line(base), "--")...)
+	}
+	return out, err
+}
+
+type capped struct {
+	data      bytes.Buffer
+	limit     int
+	truncated bool
+}
+
+func (c *capped) Write(p []byte) (int, error) {
+	n := min(len(p), c.limit-c.data.Len())
+	c.truncated = c.truncated || n < len(p)
+	_, _ = c.data.Write(p[:n])
+	return len(p), nil
+}
+
+func stream(ctx context.Context, dir, index string, output io.Writer, args ...string) error {
+	cmd := command(ctx, dir, index, args...)
+	cmd.Stdout = output
+	var stderr capped
+	stderr.limit = 2000
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("git %s: %w: %s", args[0], err, stderr.data.String())
+	}
+	return nil
+}
+
+func patch(ctx context.Context, dir, index string, limit int, args ...string) (string, bool, error) {
+	out := &capped{limit: limit}
+	err := stream(ctx, dir, index, out, args...)
+	data := out.data.Bytes()
+	if out.truncated {
+		var i int
+		for i = len(data); i > 0 && len(data)-i < utf8.UTFMax && !utf8.Valid(data[i-1:]); i-- {
+			if utf8.RuneStart(data[i-1]) {
+				data = data[:i-1]
+				break
+			}
+		}
+	}
+	return strings.ToValidUTF8(string(data), "?"), out.truncated, err
+}
+
+func diffLines(ctx context.Context, dir, index string, observe func(string), args ...string) error {
+	reader, writer := io.Pipe()
+	done := make(chan error, 1)
+	go func() { err := stream(ctx, dir, index, writer, args...); writer.CloseWithError(err); done <- err }()
+	defer reader.Close()
+	lines := bufio.NewReaderSize(reader, 8192)
+	var skipped bool
+	for {
+		data, prefix, err := lines.ReadLine()
+		if err != nil {
+			break
+		}
+		if !skipped {
+			observe(string(data))
+		}
+		skipped = prefix
+	}
+	return <-done
+}
+
+func (g *Git) AutoCommit(ctx context.Context, w Workspace, message string) error {
+	if err := w.Check(ctx); err != nil {
+		return err
+	}
+	if _, err := run(ctx, w.Path, "", append([]string{"add", "-A"}, exclusions(w.LinkedPaths)...)...); err != nil {
+		return err
+	}
+	staged, err := run(ctx, w.Path, "", "diff", "--cached", "--name-only", "-z", "--")
+	if err != nil || len(staged) == 0 {
+		return err
+	}
+	for _, name := range fields(staged) {
+		for _, link := range w.LinkedPaths {
+			if name == link || strings.HasPrefix(name, link+"/") {
+				return fmt.Errorf("linked path %q is staged; unstage it before merging", name)
+			}
+		}
+	}
+	if message == "" {
+		message = "cc-gateway: task " + w.ID
+	}
+	_, err = run(ctx, w.Path, "", "commit", "-m", message)
+	return err
+}
+
+// Merge expects the caller to hold the repository lock through commit, gate and merge.
+func (g *Git) Merge(ctx context.Context, w Workspace, message string, verify func() error, validateMerged func(context.Context, string) error) (MergeResult, error) {
+	if err := w.Check(ctx); err != nil {
+		return MergeResult{}, err
+	}
+	target, err := run(ctx, w.Path, "", "rev-parse", "--verify", "HEAD")
+	if err != nil {
+		return MergeResult{}, err
+	}
+	base, err := run(ctx, w.Root, "", "rev-parse", "--verify", baseRef(w.Repo))
+	if err != nil {
+		return MergeResult{}, err
+	}
+	dir, cleanup, err := g.mergeCheckout(ctx, w.Repo)
+	if err != nil {
+		return MergeResult{}, err
+	}
+	defer cleanup()
+	if err := cleanCheckout(ctx, dir); err != nil {
+		return MergeResult{}, err
+	}
+	if verify != nil {
+		if err := verify(); err != nil {
+			return MergeResult{}, err
+		}
+	}
+	for _, check := range []struct {
+		dir, ref string
+		want     []byte
+	}{{w.Path, "HEAD", target}, {dir, "HEAD", base}} {
+		current, err := run(ctx, check.dir, "", "rev-parse", "--verify", check.ref)
+		if err != nil || !bytes.Equal(check.want, current) {
+			return MergeResult{}, errors.New("task or base HEAD moved during review; retry merge")
+		}
+	}
+	if err := cleanCheckout(ctx, dir); err != nil {
+		return MergeResult{}, err
+	}
+	dirty, err := run(ctx, w.Path, "", append([]string{"status", "--porcelain=v1", "-z", "--untracked-files=all"}, exclusions(w.LinkedPaths)...)...)
+	if err != nil {
+		return MergeResult{}, err
+	}
+	if len(dirty) > 0 {
+		return MergeResult{}, errors.New("task worktree changed during review; retry merge")
+	}
+	if err := ctx.Err(); err != nil {
+		return MergeResult{}, err
+	}
+	// Once the merge starts, always obtain its result or abort before returning.
+	mutation, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+	defer cancel()
+	if message == "" {
+		message = "Merge cc-gateway task " + w.ID
+	}
+	abort := func(cause error) error {
+		rollback, stop := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer stop()
+		if _, err := run(rollback, dir, "", "merge", "--abort"); err != nil {
+			return fmt.Errorf("rollback failed: %v; %v", cause, err)
+		}
+		return cause
+	}
+	if _, err := run(mutation, dir, "", "merge", "--no-ff", "--no-commit", "--no-overwrite-ignore", "--", line(target)); err != nil {
+		rollback, stop := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer stop()
+		conflicts, _ := run(rollback, dir, "", "diff", "--name-only", "--diff-filter=U", "-z", "--")
+		_, inProgress := run(rollback, dir, "", "rev-parse", "--verify", "MERGE_HEAD")
+		if inProgress != nil {
+			return MergeResult{}, err
+		}
+		summary, _, _ := patch(rollback, dir, "", 6000, "diff", "--cc", "--no-ext-diff", "--no-textconv", "--")
+		if abortErr := abort(nil); abortErr != nil {
+			return MergeResult{}, errors.Join(err, abortErr)
+		}
+		if len(conflicts) == 0 {
+			return MergeResult{}, err
+		}
+		return MergeResult{Status: "conflict", ConflictingFiles: fields(conflicts), ConflictSummary: summary}, nil
+	}
+	// Git reports already-integrated branches as a successful no-op.
+	if _, err := run(mutation, dir, "", "rev-parse", "--verify", "MERGE_HEAD"); err == nil {
+		if validateMerged != nil {
+			if err := validateMerged(mutation, dir); err != nil {
+				return MergeResult{}, abort(err)
+			}
+		}
+		if _, err := run(mutation, dir, "", "commit", "--no-edit", "-m", message); err != nil {
+			return MergeResult{}, abort(err)
+		}
+	} else if _, err := run(mutation, dir, "", "merge-base", "--is-ancestor", line(target), "HEAD"); err != nil {
+		return MergeResult{}, abort(err)
+	}
+	head, err := run(mutation, dir, "", "rev-parse", "--verify", "HEAD")
+	return MergeResult{Status: "merged", Commit: line(head)}, err
+}
+
+func cleanCheckout(ctx context.Context, dir string) error {
+	dirty, err := run(ctx, dir, "", "status", "--porcelain=v1", "-z", "--untracked-files=all")
+	if err != nil {
+		return err
+	}
+	if len(dirty) > 0 {
+		return errors.New("base branch checkout must be clean before merging")
+	}
+	for _, marker := range []string{"MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer"} {
+		data, err := run(ctx, dir, "", "rev-parse", "--path-format=absolute", "--git-path", marker)
+		if err != nil {
+			return err
+		}
+		if _, err := os.Stat(line(data)); !errors.Is(err, os.ErrNotExist) {
+			return errors.New("base checkout has a Git operation in progress")
+		}
+	}
+	return nil
+}
+
+func (g *Git) mergeCheckout(ctx context.Context, repo Repo) (string, func(), error) {
+	data, err := run(ctx, repo.Root, "", "worktree", "list", "--porcelain", "-z")
+	if err != nil {
+		return "", nil, err
+	}
+	var dir string
+	for _, entry := range fields(data) {
+		if p, ok := strings.CutPrefix(entry, "worktree "); ok {
+			dir = p
+		}
+		if entry == "branch "+baseRef(repo) {
+			return filepath.Clean(dir), func() {}, nil
+		}
+	}
+	dir, err = os.MkdirTemp("", "cc-gateway-merge-")
+	if err != nil {
+		return "", nil, err
+	}
+	if _, err := run(ctx, repo.Root, "", "worktree", "add", "--", dir, repo.BaseBranch); err != nil {
+		_ = os.Remove(dir)
+		return "", nil, err
+	}
+	return dir, func() {
+		clean, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		_, _ = run(clean, repo.Root, "", "worktree", "remove", "--", dir)
+	}, nil
+}
+
+func (g *Git) Cleanup(ctx context.Context, w Workspace, force bool) error {
+	if !taskID.MatchString(w.ID) || w.Branch != "cc-task/"+w.ID ||
+		filepath.Base(w.Path) != "checkout" || !strings.HasPrefix(filepath.Base(filepath.Dir(w.Path)), "cc-gateway-"+w.ID+"-") {
+		return errors.New("invalid managed worktree identity")
+	}
+	if !force {
+		branch := "refs/heads/" + w.Branch
+		if _, exists := run(ctx, w.Root, "", "show-ref", "--verify", "--", branch); exists == nil {
+			if _, err := run(ctx, w.Root, "", "merge-base", "--is-ancestor", branch, baseRef(w.Repo)); err != nil {
+				return errors.New("task branch contains unmerged commits; use force to discard them")
+			}
+		}
+	}
+	list, err := run(ctx, w.Root, "", "worktree", "list", "--porcelain", "-z")
+	if err != nil {
+		return err
+	}
+	for _, field := range fields(list) {
+		name, ok := strings.CutPrefix(field, "worktree ")
+		if !ok || !samePath(name, w.Path) {
+			continue
+		}
+		args := []string{"worktree", "remove"}
+		// Shared links were injected by the gateway. Git considers these
+		// untracked, so inspect all other content before force-removing.
+		if !force {
+			dirty, err := run(ctx, w.Path, "", append([]string{"status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=matching"}, exclusions(w.LinkedPaths)...)...)
+			if err != nil {
+				return err
+			}
+			if len(dirty) > 0 {
+				return errors.New("worktree has local files or edits; use force to discard them")
+			}
+		}
+		if force || len(w.LinkedPaths) > 0 {
+			args = append(args, "--force")
+		}
+		if _, err := run(ctx, w.Root, "", append(args, "--", w.Path)...); err != nil {
+			return err
+		}
+		break
+	}
+	_, err = run(ctx, w.Root, "", "show-ref", "--verify", "--", "refs/heads/"+w.Branch)
+	if err == nil {
+		_, err = run(ctx, w.Root, "", "branch", "-D", "--", w.Branch)
+	} else {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && (exit.ExitCode() == 1 || exit.ExitCode() == 128) {
+			err = nil
+		}
+	}
+	if err == nil {
+		_ = os.Remove(filepath.Dir(w.Path))
+	}
+	return err
+}
+
+var _ Engine = (*Git)(nil)

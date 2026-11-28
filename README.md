@@ -62,3 +62,20 @@ claude mcp add --transport http cc-gateway http://127.0.0.1:8765/mcp
 同一实际工作目录的活跃任务会标记 `concurrent_workdir_warning`，两边的任务均可执行。MCP 响应提供结构化 JSON，也包含 JSON 文本以兼容旧客户端。最终结果是最多 4096 字节的摘要，工具记录和事件片段也有长度限制。等待绑定调用时的轮次，纠偏时旧的等待会收到 `aborted`。
 
 主 Agent 可直接加载 [cc-orchestrator Skill](skills/cc-orchestrator/SKILL.md)。单元测试使用模拟 JSON 流和子进程，无需 Claude 凭据。
+
+## Git 隔离与拓扑
+
+隔离任务需要本机 Git 及有效的 Git 提交身份。给 `task_start` 传入 `isolate: true`，网关会基于当前主工作区分支或显式的 `base_branch` 在系统临时目录创建 `cc-task/<task_id>`。`symlink_paths` 可映射主工作区内未纳入任务分支的路径，例如 `.env` 或 `node_modules`。链接指向共享内容，适合仅供读取的依赖。Windows 创建链接需要相应的系统权限。
+
+将拓扑文件作为 `.cc-topology.json` 或 `.cc-topology.yaml` 提交到基准分支根目录。可从 [拓扑示例](examples/topology.example.json) 起步，编辑器可加载 [JSON Schema](schemas/topology.schema.json)。锚点使用相对仓库根目录的斜杠路径。`*` 和 `?` 匹配单个路径段，`**` 跨目录，目录路径可以以 `/` 结尾。
+
+| 工具 | 参数 | 行为 |
+| --- | --- | --- |
+| `topology_view` | `workdir`。可选 `node_id`、`depth`、`validate` | 浏览节点、数据流和运行占用。默认校验并返回两层。 |
+| `task_diff` | `task_id`。可选 `include_patch`、`max_bytes` | 审查当前文件改动和门禁结果。补丁默认关闭，开启时默认最多 16,000 字节。 |
+| `task_merge` | `task_id`。可选 `commit_message`、`cleanup`、`confirm_contract_unchanged` | 自动提交待命隔离任务，核查门禁并串行合入本地分支，默认清理已合入的工作区。 |
+| `task_cleanup` | `task_id`，可选 `force` | 移除非活跃任务的工作区和分支。丢弃未合入提交或本地文件需要 `force: true`。 |
+
+`task_start(node_id=...)` 会启用隔离和节点占用检查，将目标、直属上下游和允许修改的路径附加到 Claude 的系统提示。合入会检查原始锚点范围、候选拓扑和锚点存活性，再检查常见源码签名变化。`confirm_contract_unchanged` 只覆盖签名启发式检查。门禁阻止对未声明写入关系的 store 锚点文件的提交。运行时数据访问遵循节点提示和 Claude 的权限模式。
+
+合入要求目标分支工作区干净。若发生冲突，网关回滚目标分支并保留任务工作区供修复。隔离任务的状态由 `--history` 恢复，建议在跨守护进程重启的工作流中启用历史。

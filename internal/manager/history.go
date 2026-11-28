@@ -9,15 +9,23 @@ import (
 	"log/slog"
 	"os"
 	"time"
+
+	"cc-gateway/internal/gate"
+	"cc-gateway/internal/topology"
+	"cc-gateway/internal/worktree"
 )
 
 type historyRecord struct {
-	ID             string    `json:"task_id"`
-	Event          Event     `json:"event"`
-	Task           *Snapshot `json:"task,omitempty"`
-	PermissionMode string    `json:"permission_mode,omitempty"`
-	MaxTurns       int       `json:"max_turns,omitempty"`
-	SystemPrompt   string    `json:"system_prompt,omitempty"`
+	ID             string                `json:"task_id"`
+	Event          Event                 `json:"event"`
+	Task           *Snapshot             `json:"task,omitempty"`
+	PermissionMode string                `json:"permission_mode,omitempty"`
+	MaxTurns       int                   `json:"max_turns,omitempty"`
+	SystemPrompt   string                `json:"system_prompt,omitempty"`
+	Workspace      *worktree.Workspace   `json:"workspace,omitempty"`
+	Contract       *topology.Contract    `json:"contract,omitempty"`
+	Report         *gate.Report          `json:"gate_report,omitempty"`
+	Conflict       *worktree.MergeResult `json:"conflict,omitempty"`
 }
 
 func (m *Manager) loadHistory(path string) error {
@@ -79,6 +87,10 @@ func (m *Manager) replayHistory(f *os.File) error {
 			t.Snapshot = *record.Task
 			t.permissionMode, t.maxTurns, t.systemPrompt = record.PermissionMode, record.MaxTurns, record.SystemPrompt
 			t.key = workdirKey(t.Workdir)
+			t.workspace, t.contract, t.report, t.conflict = record.Workspace, record.Contract, record.Report, record.Conflict
+			if t.workspace != nil {
+				t.key = workdirKey(t.workspace.RunDir)
+			}
 		}
 		t.Revision = record.Event.Sequence
 		t.events.add(record.Event)
@@ -94,6 +106,7 @@ func (m *Manager) persist(t *task, event Event, saveSnapshot bool) {
 		s := t.snapshot()
 		record.Task = &s
 		record.PermissionMode, record.MaxTurns, record.SystemPrompt = t.permissionMode, t.maxTurns, t.systemPrompt
+		record.Workspace, record.Contract, record.Report, record.Conflict = t.workspace, t.contract, t.report, t.conflict
 	}
 	if err := json.NewEncoder(m.history).Encode(record); err != nil {
 		slog.Error("write history", "error", err)

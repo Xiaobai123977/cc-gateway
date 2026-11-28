@@ -19,5 +19,5 @@ type Report struct {
 }
 
 type Checker interface {
-	Check(context.Context, worktree.Workspace, *topology.Topology, string, worktree.Diff, bool) (Report, error)
+	Review(context.Context, worktree.Workspace, *topology.Topology, string, int, bool) (worktree.Diff, Report, error)
 }

@@ -12,15 +12,19 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-const Version = "0.1.0"
+const Version = "0.2.0"
 
 type startArgs struct {
-	Workdir        string `json:"workdir" jsonschema:"Existing local directory for the Claude process"`
-	Prompt         string `json:"prompt" jsonschema:"Task and expected deliverables"`
-	Title          string `json:"title,omitempty"`
-	PermissionMode string `json:"permission_mode,omitempty" jsonschema:"Claude Code permission mode (default acceptEdits)"`
-	MaxTurns       *int   `json:"max_turns,omitempty" jsonschema:"Turn budget (default 15)"`
-	SystemPrompt   string `json:"system_prompt,omitempty" jsonschema:"Additional system instructions for this task"`
+	Workdir        string   `json:"workdir" jsonschema:"Existing local directory for the Claude process"`
+	Prompt         string   `json:"prompt" jsonschema:"Task and expected deliverables"`
+	Title          string   `json:"title,omitempty"`
+	PermissionMode string   `json:"permission_mode,omitempty" jsonschema:"Claude Code permission mode (default acceptEdits)"`
+	MaxTurns       *int     `json:"max_turns,omitempty" jsonschema:"Turn budget (default 15)"`
+	SystemPrompt   string   `json:"system_prompt,omitempty" jsonschema:"Additional system instructions for this task"`
+	Isolate        bool     `json:"isolate,omitempty" jsonschema:"Create a Git worktree"`
+	BaseBranch     string   `json:"base_branch,omitempty" jsonschema:"Existing local base branch"`
+	SymlinkPaths   []string `json:"symlink_paths,omitempty" jsonschema:"Untracked paths to share from the main worktree"`
+	NodeID         string   `json:"node_id,omitempty" jsonschema:"Bind a topology node and force Git isolation"`
 }
 
 type continueArgs struct {
@@ -49,10 +53,14 @@ type listArgs struct {
 }
 
 type started struct {
-	ID         string         `json:"task_id"`
-	Status     manager.Status `json:"status"`
-	Workdir    string         `json:"workdir"`
-	Concurrent bool           `json:"concurrent_workdir_warning"`
+	ID           string         `json:"task_id"`
+	Status       manager.Status `json:"status"`
+	Workdir      string         `json:"workdir"`
+	Concurrent   bool           `json:"concurrent_workdir_warning"`
+	Isolated     bool           `json:"isolated,omitempty"`
+	WorktreePath string         `json:"worktree_path,omitempty"`
+	Branch       string         `json:"branch,omitempty"`
+	NodeID       string         `json:"node_id,omitempty"`
 }
 
 type continued struct {
@@ -71,6 +79,10 @@ type listItem struct {
 	CurrentTool string         `json:"current_tool"`
 	ElapsedSec  int64          `json:"elapsed_sec"`
 	Turns       int            `json:"turns"`
+	Isolated    bool           `json:"isolated,omitempty"`
+	NodeID      string         `json:"node_id,omitempty"`
+	Branch      string         `json:"branch,omitempty"`
+	PRStatus    string         `json:"pr_status,omitempty"`
 }
 
 type listed struct {
@@ -89,12 +101,13 @@ func Register(mux *http.ServeMux, tasks *manager.Manager) {
 
 func newServer(tasks *manager.Manager) *sdk.Server {
 	s := sdk.NewServer(&sdk.Implementation{Name: "cc-gateway", Version: Version}, nil)
-	add(s, "task_start", "Start a Claude Code task asynchronously. A shared working directory sets concurrent_workdir_warning.", func(_ context.Context, args startArgs) (started, error) {
-		t, err := tasks.Start(manager.StartRequest{
+	add(s, "task_start", "Start a Claude Code task asynchronously, optionally in an isolated Git worktree.", func(ctx context.Context, args startArgs) (started, error) {
+		t, err := tasks.StartContext(ctx, manager.StartRequest{
 			Workdir: args.Workdir, Prompt: args.Prompt, Title: args.Title,
 			PermissionMode: args.PermissionMode, MaxTurns: args.MaxTurns, SystemPrompt: args.SystemPrompt,
+			Isolate: args.Isolate, BaseBranch: args.BaseBranch, SymlinkPaths: args.SymlinkPaths, NodeID: args.NodeID,
 		})
-		return started{t.ID, t.Status, t.Workdir, t.Concurrent}, err
+		return started{t.ID, t.Status, t.Workdir, t.Concurrent, t.Isolated, t.WorktreePath, t.Branch, t.NodeID}, err
 	})
 	add(s, "task_continue", "Resume a finished task with a captured session ID.", func(_ context.Context, args continueArgs) (continued, error) {
 		t, err := tasks.Continue(args.ID, args.Prompt, args.MaxTurns)
@@ -110,7 +123,7 @@ func newServer(tasks *manager.Manager) *sdk.Server {
 		out := listed{Tasks: make([]listItem, 0, len(snapshots))}
 		for _, t := range snapshots {
 			out.Tasks = append(out.Tasks, listItem{
-				t.ID, t.Title, t.Workdir, t.Status, t.Phase, t.CurrentTool, t.ElapsedSec, t.Turns,
+				t.ID, t.Title, t.Workdir, t.Status, t.Phase, t.CurrentTool, t.ElapsedSec, t.Turns, t.Isolated, t.NodeID, t.Branch, t.PRStatus,
 			})
 		}
 		return out, nil
@@ -151,6 +164,7 @@ func newServer(tasks *manager.Manager) *sdk.Server {
 	add(s, "task_interrupt", "Stop an active round. If supplied, resume its session with redirect_prompt after the process exits.", func(ctx context.Context, args interruptArgs) (manager.InterruptResult, error) {
 		return tasks.Interrupt(ctx, args.ID, args.RedirectPrompt)
 	})
+	registerReview(s, tasks)
 	return s
 }
 

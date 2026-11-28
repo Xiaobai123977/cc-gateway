@@ -2,6 +2,7 @@
 
 const byID = (id) => document.getElementById(id);
 const statusLabels = { queued: "排队", running: "运行中", idle: "待命", aborted: "已中断", failed: "失败" };
+const prLabels = { unmerged: "待合入", gate_passed: "门禁通过", drift_violation: "门禁拦截", conflict: "合入冲突", merged: "已合入" };
 const eventLabels = {
   session: "会话", status: "状态", turn: "模型轮次", thinking: "思考", text: "输出",
   tool_start: "工具开始", tool_update: "工具参数", tool_end: "工具结束", result: "最终结果", error: "错误",
@@ -76,6 +77,9 @@ function createRow(id) {
     row[name] = node.querySelector(".task-" + name);
   }
   row.badge = node.querySelector(".badge");
+  row.review = node.querySelector(".task-review");
+  row.pr = node.querySelector(".task-pr");
+  row.binding = node.querySelector(".task-binding");
   row.button.addEventListener("click", () => openDetail(id, row.button));
   rows.set(id, row);
   return row;
@@ -93,6 +97,9 @@ function updateRow(row, task) {
   row.turns.textContent = task.turns;
   row.turns.setAttribute("aria-label", task.turns + " 轮");
   updateBadge(row.badge, task);
+  row.review.hidden = !task.isolated;
+  row.binding.textContent = [task.node_id, task.branch].filter(Boolean).join(" · ");
+  updatePRBadge(row.pr, task);
 }
 
 function matching(task, search) {
@@ -160,6 +167,9 @@ function openDetail(id, button) {
   byID("empty-event").textContent = "正在读取事件…";
   byID("empty-event").hidden = false;
   events.replaceChildren();
+  byID("review").open = false;
+  byID("review-contract").hidden = true;
+  byID("review-gate").hidden = true;
   detail.hidden = false;
   byID("detail-empty").hidden = true;
   byID("close-detail").hidden = false;
@@ -203,6 +213,64 @@ function showMetadata(task) {
   sessionID = newSession;
   byID("session").textContent = sessionID || "尚未获取";
   copy.disabled = !sessionID;
+  byID("review").hidden = !task.isolated;
+  updatePRBadge(byID("review-status"), task);
+  byID("review-path").textContent = task.worktree_path || "";
+  byID("review-branch").textContent = task.branch && task.base_branch ? task.branch + " → " + task.base_branch : "";
+  byID("review-node-row").hidden = !task.node_id;
+  byID("review-node").textContent = task.node_id || "";
+}
+
+function updatePRBadge(badge, task) {
+  badge.dataset.state = task.pr_status || "";
+  badge.textContent = prLabels[task.pr_status] || "";
+  badge.hidden = !task.pr_status;
+}
+
+function labelValue(list, label, values) {
+  if (!values.length) return;
+  const term = document.createElement("dt");
+  term.textContent = label;
+  list.append(term);
+  for (const value of values) {
+    const desc = document.createElement("dd");
+    desc.textContent = value;
+    list.append(desc);
+  }
+}
+
+function contractFlow(node) {
+  const flow = document.createElement("dl");
+  flow.className = "topology-flow";
+  labelValue(flow, "输入", (node.inputs || []).map((edge) => edge.from + " → " + edge.schema + " · " + edge.description));
+  labelValue(flow, "转换", node.transform ? [node.transform.summary, ...(node.transform.constraints || [])] : []);
+  labelValue(flow, "输出", (node.outputs || []).map((edge) => edge.schema + " → " + edge.to + " · " + edge.description));
+  return flow;
+}
+
+function renderReview(data) {
+  const contract = byID("review-contract");
+  const gate = byID("review-gate");
+  contract.hidden = !data.contract;
+  if (data.contract) contract.replaceChildren(contractFlow(data.contract.node));
+  gate.hidden = !data.gate_report && !data.conflict;
+  if (gate.hidden) return;
+  const heading = document.createElement("strong");
+  const report = data.gate_report;
+  heading.textContent = report?.passed ? "防漂移门禁通过" : "防漂移检查";
+  const list = document.createElement("ul");
+  const messages = [
+    ...(report?.out_of_bounds_files || []).map((file) => "越界文件 · " + file),
+    ...(report?.topology_errors || []), ...(report?.anchor_errors || []),
+    ...(report?.signature_drift_detected ? [report.contract_unchanged_confirmed ? "签名漂移已确认" : "检测到签名漂移"] : []),
+    ...(report?.signature_lines || []), ...(data.conflict?.conflicting_files || []).map((file) => "冲突文件 · " + file),
+  ];
+  for (const message of messages) {
+    const item = document.createElement("li");
+    item.textContent = message;
+    list.append(item);
+  }
+  gate.replaceChildren(heading, list);
 }
 
 function eventNode(item) {
@@ -243,6 +311,7 @@ async function loadDetail() {
     if (pending !== request) return;
 
     showMetadata(data.task);
+    renderReview(data);
     const follow = log.scrollHeight - log.scrollTop - log.clientHeight < 44;
     const first = data.events[0]?.sequence;
     while (events.firstElementChild && Number(events.firstElementChild.dataset.sequence) < first) {
@@ -328,5 +397,127 @@ source.addEventListener("tasks", (event) => {
   observedAt = performance.now();
   renderTasks();
   loadDetail();
+  updateTopologyOccupancy();
 });
 setInterval(() => { updateTimers(); loadDetail(); }, 1000);
+
+const pageButtons = [...document.querySelectorAll("[data-page]")];
+const topologyPath = byID("topology-path");
+const topologyTree = byID("topology-tree");
+const topologyStatus = byID("topology-status");
+let topologyRoot = "";
+let topologyRequest;
+
+for (const button of pageButtons) {
+  button.addEventListener("click", () => {
+    for (const tab of pageButtons) {
+      const chosen = tab === button;
+      if (chosen) tab.setAttribute("aria-current", "page");
+      else tab.removeAttribute("aria-current");
+      byID(tab.dataset.page).hidden = !chosen;
+    }
+    if (button.dataset.page !== "topology-page") return;
+    const repos = [...new Set(tasks.map((task) => task.repo_root || task.workdir))];
+    byID("topology-repos").replaceChildren(...repos.map((repo) => {
+      const option = document.createElement("option");
+      option.value = repo;
+      return option;
+    }));
+    if (!topologyPath.value && repos.length) {
+      topologyPath.value = repos[0];
+      loadTopology();
+    }
+  });
+}
+
+async function fetchTopology(dir, id, signal) {
+  const query = new URLSearchParams({ workdir: dir, depth: "2" });
+  if (id) query.set("node_id", id);
+  const response = await fetch("/api/topology?" + query, { signal });
+  const data = await response.json();
+  if (!response.ok || !data.valid) throw new Error(data.error || data.validation_errors?.join(" · ") || "无法读取拓扑");
+  return data;
+}
+
+function topologyNode(node) {
+  const element = document.createElement("details");
+  element.className = "topology-node";
+  const header = document.createElement("summary");
+  const name = document.createElement("strong");
+  name.textContent = node.name;
+  const id = document.createElement("span");
+  id.className = "topology-node-id mono";
+  id.textContent = " · " + node.id + " · " + node.type;
+  const occupied = document.createElement("span");
+  occupied.className = "topology-node-occupied";
+  occupied.dataset.node = node.id;
+  occupied.textContent = " · 执行中";
+  occupied.hidden = !node.occupied;
+  header.append(name, id, occupied);
+
+  const desc = document.createElement("p");
+  desc.textContent = node.description;
+  const flow = contractFlow(node);
+  labelValue(flow, "上游节点", (node.upstream || []).map((peer) => peer.name));
+  labelValue(flow, "下游节点", (node.downstream || []).map((peer) => peer.name));
+  element.append(header, desc, flow);
+  if (node.has_children) {
+    const children = document.createElement("div");
+    children.className = "topology-children";
+    if (node.children?.length) children.append(...node.children.map(topologyNode));
+    else {
+      const more = document.createElement("button");
+      more.type = "button";
+      more.className = "control-button";
+      more.textContent = "加载子节点";
+      more.addEventListener("click", async () => {
+        more.disabled = true;
+        try {
+          const branch = await fetchTopology(topologyRoot, node.id, topologyRequest.signal);
+          children.replaceChildren(...(branch.nodes[0]?.children || []).map(topologyNode));
+        } catch {
+          more.disabled = false;
+          more.textContent = "重试加载子节点";
+        }
+      });
+      children.append(more);
+    }
+    element.append(children);
+  }
+  return element;
+}
+
+function updateTopologyOccupancy() {
+  if (!topologyRoot) return;
+  const key = (dir) => /^[a-z]:/i.test(dir) ? dir.replaceAll("\\", "/").toLowerCase() : dir;
+  const activeNodes = new Set(tasks.filter((task) => active(task) && task.repo_root &&
+    key(task.repo_root) === key(topologyRoot)).map((task) => task.node_id));
+  for (const node of topologyTree.querySelectorAll("[data-node]")) node.hidden = !activeNodes.has(node.dataset.node);
+}
+
+async function loadTopology() {
+  topologyRequest?.abort();
+  const request = new AbortController();
+  topologyRequest = request;
+  topologyRoot = "";
+  topologyTree.replaceChildren();
+  topologyStatus.textContent = "正在读取拓扑…";
+  try {
+    const result = await fetchTopology(topologyPath.value.trim(), "", request.signal);
+    if (request !== topologyRequest) return;
+    topologyRoot = result.repo_root;
+    topologyStatus.textContent = result.repo_root;
+    for (const root of result.nodes) {
+      const element = topologyNode(root);
+      element.open = true;
+      topologyTree.append(element);
+    }
+  } catch (error) {
+    if (request === topologyRequest) topologyStatus.textContent = error.message;
+  }
+}
+
+byID("topology-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  loadTopology();
+});
