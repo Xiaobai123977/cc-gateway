@@ -16,7 +16,7 @@
    ```powershell
    $skillDir = Join-Path $HOME '.agents/skills/cc-orchestrator'
    New-Item -ItemType Directory -Force -Path $skillDir | Out-Null
-   Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/Xiaobai123977/cc-gateway/v0.4.0/skills/cc-orchestrator/SKILL.md' -OutFile (Join-Path $skillDir 'SKILL.md')
+   Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/Xiaobai123977/cc-gateway/v0.5.0/skills/cc-orchestrator/SKILL.md' -OutFile (Join-Path $skillDir 'SKILL.md')
    ```
 
 重启 Codex 后，可先发一句「请用 cc-gateway 的 `task_list` 查看当前任务」。安装了 Skill 后，可在任务提示里输入 `$cc-orchestrator` 来使用它。注册其他客户端见 [MCP 接入](#mcp-接入)。
