@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>cc-gateway</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/"><span class="brand-icon" aria-hidden="true">&gt;_</span>cc-gateway</a>
+      <div class="connection" id="connection" role="status"><span></span>连接中</div>
+    </div>
+  </header>
+  <main>
+    <div class="page-title"><h1>任务监控</h1><span class="mono" id="endpoint"></span></div>
+    <section class="metrics" aria-label="任务概览">
+      <div class="metric metric-running"><span class="metric-label">运行中</span><strong id="running">0</strong></div>
+      <div class="metric metric-idle"><span class="metric-label">待命 / 已完成</span><strong id="idle">0</strong></div>
+      <div class="metric metric-error"><span class="metric-label">异常 / 已中断</span><strong id="problem">0</strong></div>
+      <div class="metric"><span class="metric-label">总任务</span><strong id="total">0</strong></div>
+    </section>
+    <section aria-labelledby="task-heading">
+      <div class="section-heading">
+        <h2 id="task-heading">任务列表</h2>
+        <div class="filters" role="group" aria-label="筛选任务">
+          <button type="button" data-filter="all" aria-pressed="true">全部</button>
+          <button type="button" data-filter="active" aria-pressed="false">活跃</button>
+          <button type="button" data-filter="idle" aria-pressed="false">待命</button>
+        </div>
+      </div>
+      <div id="tasks" class="tasks"></div>
+      <div id="empty" class="empty" hidden></div>
+    </section>
+  </main>
+  <dialog id="detail" aria-labelledby="detail-title">
+    <div class="drawer-head">
+      <div><div id="detail-badge" class="badge"></div><h2 id="detail-title"></h2><p id="detail-path" class="mono"></p></div>
+      <form method="dialog"><button class="icon-button close" aria-label="关闭详情" title="关闭详情" type="submit">&times;</button></form>
+    </div>
+    <div class="drawer-meta">
+      <div><span>会话 ID</span><code id="session"></code></div>
+      <button type="button" class="copy" id="copy" disabled>复制</button>
+      <span id="copy-status" role="status" class="sr-only"></span>
+    </div>
+    <div class="stream-head"><h3>实时事件</h3><span class="mono" id="event-count"></span></div>
+    <div class="event-log" id="event-log" tabindex="0" aria-label="任务事件">
+      <p class="empty-event">等待事件</p>
+      <ol id="events"></ol>
+    </div>
+  </dialog>
+  <template id="task-template">
+    <button class="task" type="button">
+      <span class="task-top"><strong class="task-title"></strong><span class="badge"></span></span>
+      <span class="task-path mono"></span>
+      <span class="task-phase"></span>
+      <span class="task-warning" hidden>工作目录并发</span>
+      <span class="task-bottom"><span class="task-id mono"></span><span class="task-timing mono"></span></span>
+    </button>
+  </template>
+</body>
+</html>

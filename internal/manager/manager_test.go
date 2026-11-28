@@ -1,0 +1,228 @@
+package manager
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"cc-gateway/internal/runner"
+)
+
+type mockRun struct {
+	req       runner.Request
+	events    chan runner.Event
+	exit      chan error
+	cancelled chan struct{}
+}
+
+type mockRunner chan *mockRun
+
+func (mock mockRunner) Run(ctx context.Context, req runner.Request, emit func(runner.Event)) error {
+	r := &mockRun{req: req, events: make(chan runner.Event), exit: make(chan error, 1), cancelled: make(chan struct{})}
+	select {
+	case mock <- r:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	for {
+		select {
+		case event := <-r.events:
+			emit(event)
+		case err := <-r.exit:
+			return err
+		case <-ctx.Done():
+			emit(runner.Event{Kind: runner.Session, SessionID: "session-on-stop"})
+			close(r.cancelled)
+			return ctx.Err()
+		}
+	}
+}
+
+func fixture(t *testing.T, history string) (*Manager, mockRunner, context.Context) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	t.Cleanup(cancel)
+	executor := make(mockRunner, 4)
+	m, err := New(executor, history)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Close)
+	return m, executor, ctx
+}
+
+func nextRun(t *testing.T, ctx context.Context, executor mockRunner) *mockRun {
+	t.Helper()
+	select {
+	case r := <-executor:
+		return r
+	case <-ctx.Done():
+		t.Fatal("runner did not start")
+		return nil
+	}
+}
+
+func emitEvents(t *testing.T, ctx context.Context, r *mockRun, events ...runner.Event) {
+	t.Helper()
+	for _, event := range events {
+		select {
+		case r.events <- event:
+		case <-ctx.Done():
+			t.Fatal("runner did not receive event")
+		}
+	}
+}
+
+func startTask(t *testing.T, m *Manager, dir string) Snapshot {
+	t.Helper()
+	task, err := m.Start(StartRequest{Workdir: dir, Prompt: "Do work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if task.Status != Queued || task.ID == "" {
+		t.Fatalf("bad start: %+v", task)
+	}
+	return task
+}
+
+func TestLifecycleAndWorkdirWarning(t *testing.T) {
+	m, executor, ctx := fixture(t, "")
+	dir := t.TempDir()
+	first := startTask(t, m, dir)
+	a := nextRun(t, ctx, executor)
+	if first.Concurrent || a.req.Workdir != first.Workdir || a.req.MaxTurns != 15 || a.req.PermissionMode != "acceptEdits" {
+		t.Fatalf("bad state: %+v, request %+v", first, a.req)
+	}
+	second := startTask(t, m, dir+string(os.PathSeparator)+".")
+	b := nextRun(t, ctx, executor)
+	if !second.Concurrent || len(m.List("active")) != 2 || len(m.List("idle")) != 0 {
+		t.Fatalf("concurrent start: %+v", second)
+	}
+	emitEvents(t, ctx, a, runner.Event{Kind: runner.Session, SessionID: "saved"},
+		runner.Event{Kind: runner.Result, Summary: "done", Stats: runner.Stats{Turns: 2}})
+	a.exit <- nil
+	b.exit <- errors.New("unexpected exit")
+	done, err := m.Wait(ctx, first.ID, time.Second)
+	if err != nil || done.Status != Idle || done.FinalResult != "done" || done.Turns != 2 || !done.Concurrent {
+		t.Fatalf("success: %+v, %v", done, err)
+	}
+	failed, err := m.Wait(ctx, second.ID, time.Second)
+	if err != nil || failed.Status != Failed || failed.Error != "unexpected exit" {
+		t.Fatalf("failure: %+v, %v", failed, err)
+	}
+	if _, err := m.Continue(second.ID, "resume", nil); err == nil {
+		t.Fatal("resumed task without session")
+	}
+	limit := 8
+	resumed, err := m.Continue(first.ID, "follow-up", &limit)
+	if err != nil || resumed.Status != Running || resumed.Round != 2 || resumed.Concurrent || resumed.FinalResult != "" {
+		t.Fatalf("continue: %+v, %v", resumed, err)
+	}
+	c := nextRun(t, ctx, executor)
+	if c.req.SessionID != "saved" || c.req.MaxTurns != 8 || c.req.Prompt != "follow-up" {
+		t.Fatalf("resume: %+v", c.req)
+	}
+	if _, err := m.Continue(first.ID, "overlap", nil); err == nil {
+		t.Fatal("resumed running task")
+	}
+}
+
+func TestWaitTimeoutAndWake(t *testing.T) {
+	m, executor, ctx := fixture(t, "")
+	task := startTask(t, m, t.TempDir())
+	r := nextRun(t, ctx, executor)
+	for i := 1; i <= 4; i++ {
+		label := fmt.Sprintf("Tool %d", i)
+		emitEvents(t, ctx, r, runner.Event{Kind: runner.ToolStart, ToolID: label, Tool: label},
+			runner.Event{Kind: runner.ToolUpdate, ToolID: label, Tool: label + " args"})
+	}
+	emitEvents(t, ctx, r, runner.Event{Kind: runner.ToolEnd, ToolID: "Tool 4"})
+	progress, err := m.Wait(ctx, task.ID, 30*time.Millisecond)
+	if err != nil || !progress.TimedOut || progress.Status != Running || progress.Phase != "tool_use" ||
+		progress.CurrentTool != "Tool 3 args" || len(progress.RecentActions) != 3 || progress.RecentActions[0] != "Tool 2 args" {
+		t.Fatalf("progress: %+v, %v", progress, err)
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := m.Wait(cancelled, task.ID, time.Minute); err != context.Canceled {
+		t.Fatalf("cancel: %v", err)
+	}
+	go func() {
+		r.events <- runner.Event{Kind: runner.Result, Summary: "done"}
+		r.exit <- nil
+	}()
+	done, err := m.Wait(ctx, task.ID, time.Minute)
+	if err != nil || done.TimedOut || done.Status != Idle || done.FinalResult != "done" {
+		t.Fatalf("wakeup: %+v, %v", done, err)
+	}
+}
+
+func TestInterruptAndRedirect(t *testing.T) {
+	m, executor, ctx := fixture(t, "")
+	task := startTask(t, m, t.TempDir())
+	a := nextRun(t, ctx, executor)
+	m.mu.Lock()
+	old := m.tasks[task.ID].current
+	m.mu.Unlock()
+	out, err := m.Interrupt(ctx, task.ID, "new scope")
+	if err != nil || !out.Redirected || out.Status != Running || out.SessionID != "session-on-stop" {
+		t.Fatalf("redirect: %+v, %v", out, err)
+	}
+	select {
+	case <-a.cancelled:
+	default:
+		t.Fatal("first process was not interrupted")
+	}
+	<-old.done
+	if old.final.Status != Aborted {
+		t.Fatalf("old round: %+v", old.final)
+	}
+	b := nextRun(t, ctx, executor)
+	if b.req.Prompt != "new scope" || b.req.SessionID != "session-on-stop" {
+		t.Fatalf("redirect process: %+v", b.req)
+	}
+	out, err = m.Interrupt(ctx, task.ID, "")
+	if err != nil || out.Status != Aborted || out.Redirected {
+		t.Fatalf("interrupt: %+v, %v", out, err)
+	}
+	if _, err := m.Interrupt(ctx, task.ID, "again"); err == nil {
+		t.Fatal("interrupted terminal task")
+	}
+}
+
+func TestHistoryAndRing(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history.jsonl")
+	m, executor, ctx := fixture(t, path)
+	task := startTask(t, m, t.TempDir())
+	r := nextRun(t, ctx, executor)
+	emitEvents(t, ctx, r, runner.Event{Kind: runner.Session, SessionID: "saved"})
+	for i := 0; i < EventLimit+5; i++ {
+		emitEvents(t, ctx, r, runner.Event{Kind: runner.Text, Summary: fmt.Sprint(i)})
+	}
+	emitEvents(t, ctx, r, runner.Event{Kind: runner.Result, Summary: "terminal", Failed: true})
+	r.exit <- nil
+	wait, err := m.Wait(ctx, task.ID, time.Second)
+	if err != nil || wait.Status != Failed || wait.Error != "terminal" {
+		t.Fatalf("result: %+v, %v", wait, err)
+	}
+	m.Close()
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.WriteString("{partial")
+	f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened, _, _ := fixture(t, path)
+	view, err := reopened.Inspect(task.ID, EventLimit+1)
+	if err != nil || len(view.Events) != EventLimit || view.Task.SessionID != "saved" ||
+		view.Task.Status != Failed || view.Events[EventLimit-1].Sequence != view.Task.Revision || view.Events[0].Sequence <= 1 {
+		t.Fatalf("restored: %+v, events %d, %v", view.Task, len(view.Events), err)
+	}
+}

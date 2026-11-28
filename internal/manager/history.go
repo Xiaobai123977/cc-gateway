@@ -1,0 +1,103 @@
+package manager
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"time"
+)
+
+type historyRecord struct {
+	ID             string    `json:"task_id"`
+	Event          Event     `json:"event"`
+	Task           *Snapshot `json:"task,omitempty"`
+	PermissionMode string    `json:"permission_mode,omitempty"`
+	MaxTurns       int       `json:"max_turns,omitempty"`
+	SystemPrompt   string    `json:"system_prompt,omitempty"`
+}
+
+func (m *Manager) loadHistory(path string) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return fmt.Errorf("open history: %w", err)
+	}
+	if err := m.replayHistory(f); err != nil {
+		f.Close()
+		return fmt.Errorf("read history: %w", err)
+	}
+	if _, err := f.Seek(0, io.SeekEnd); err != nil {
+		f.Close()
+		return fmt.Errorf("seek to end of history: %w", err)
+	}
+	m.history = f
+	for _, t := range m.tasks {
+		if t.Status.Active() {
+			t.Status, t.Phase, t.CurrentTool = Failed, "", ""
+			t.FinishedAt = time.Now()
+			t.Error = "Gateway exited before this round finished"
+			m.transition(t, t.Error)
+		}
+	}
+	return nil
+}
+
+func (m *Manager) replayHistory(f *os.File) error {
+	reader := bufio.NewReader(f)
+	var offset int64
+	for {
+		line, err := reader.ReadBytes('\n')
+		if errors.Is(err, io.EOF) {
+			if len(line) > 0 {
+				return f.Truncate(offset)
+			}
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		var record historyRecord
+		if err := json.Unmarshal(line, &record); err != nil {
+			return fmt.Errorf("invalid JSON at byte %d: %w", offset, err)
+		}
+		offset += int64(len(line))
+		t := m.tasks[record.ID]
+		if t == nil {
+			if record.Task == nil || record.ID == "" || record.Task.ID != record.ID {
+				return fmt.Errorf("missing initial task record for %q", record.ID)
+			}
+			t = &task{}
+			m.tasks[record.ID] = t
+		}
+		if record.Task != nil {
+			if t.Round != record.Task.Round {
+				t.actions = nil
+			}
+			t.Snapshot = *record.Task
+			t.permissionMode, t.maxTurns, t.systemPrompt = record.PermissionMode, record.MaxTurns, record.SystemPrompt
+			t.key = workdirKey(t.Workdir)
+		}
+		t.Revision = record.Event.Sequence
+		t.events.add(record.Event)
+	}
+}
+
+func (m *Manager) persist(t *task, event Event, saveSnapshot bool) {
+	if m.history == nil {
+		return
+	}
+	record := historyRecord{ID: t.ID, Event: event}
+	if saveSnapshot {
+		s := t.snapshot()
+		record.Task = &s
+		record.PermissionMode, record.MaxTurns, record.SystemPrompt = t.permissionMode, t.maxTurns, t.systemPrompt
+	}
+	if err := json.NewEncoder(m.history).Encode(record); err != nil {
+		slog.Error("write history", "error", err)
+		_ = m.history.Close()
+		m.history = nil
+	}
+}

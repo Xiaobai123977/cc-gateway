@@ -1,0 +1,64 @@
+# cc-gateway
+
+用 Go 构建的本地 Claude Code 任务网关。主 Agent 通过 MCP 异步调度 Claude Code CLI，内嵌的只读仪表盘显示状态、工具调用和实时输出。
+
+## 编译与启动
+
+需要 Go 1.25 或更新版本。真实任务使用本机已安装、已授权的 Claude Code CLI 及其现有认证和权限配置。
+
+```powershell
+go test ./...
+go build ./...
+go build -trimpath -o bin/cc-gateway.exe ./cmd/cc-gateway
+.\bin\cc-gateway.exe
+```
+
+macOS / Linux 使用 `go build -trimpath -o bin/cc-gateway ./cmd/cc-gateway`，然后运行 `./bin/cc-gateway`。二进制已内嵌看板资源。
+
+- 浏览器仪表盘默认位于 [127.0.0.1:8765](http://127.0.0.1:8765/)。
+- `--addr 127.0.0.1:9000` 修改监听地址。网关使用当前用户权限运行 Claude Code，提供无认证的本地 MCP 接口，适用于可信客户端。默认监听回环地址。
+- `--claude <路径>` 指定 Claude 原生可执行文件。Windows 自动识别当前 npm 包中的原生 `claude.exe`。如果使用其他包装脚本，请指定其对应的原生可执行文件。
+- `--history ./history.jsonl` 保存任务元数据、会话 ID 和事件摘要。默认只保存在内存。启用后，重启会加载每个任务最近 200 条事件，并将意外退出时未完成的轮次置为 `failed`。一个历史文件供一个守护进程使用，其中可能包含工作目录、工具参数、输出片段和追加的系统提示。
+- 通过 Ctrl+C 停止服务。Unix 向子进程组发送 SIGINT，Windows 通过 Claude 的流式输入发送中断请求。宽限期后仍未退出的 Claude 进程会被强制停止。
+
+## MCP 接入
+
+| 传输 | 入口 |
+| --- | --- |
+| Streamable HTTP | `http://127.0.0.1:8765/mcp` |
+| 旧版 HTTP + SSE | `http://127.0.0.1:8765/sse` |
+| stdio | 同一个二进制的 `mcp-stdio` 子命令，守护进程需先启动 |
+
+Claude Code 接入 Streamable HTTP 的示例。
+
+```sh
+claude mcp add --transport http cc-gateway http://127.0.0.1:8765/mcp
+```
+
+支持 `mcpServers` 配置的 stdio 客户端示例。
+
+```json
+{
+  "mcpServers": {
+    "cc-gateway": {
+      "command": "D:/CC/bin/cc-gateway.exe",
+      "args": ["mcp-stdio", "--addr", "127.0.0.1:8765"]
+    }
+  }
+}
+```
+
+## 工具与状态
+
+| 工具 | 参数 | 行为 |
+| --- | --- | --- |
+| `task_start` | `workdir`, `prompt`。可选 `title`, `permission_mode`, `max_turns`, `system_prompt` | 异步启动并返回任务 ID。默认 `acceptEdits` 和 15 轮。 |
+| `task_continue` | `task_id`, `prompt`。可选 `max_turns` | 对已有会话的 `idle`、`aborted` 或 `failed` 任务开启新一轮，默认沿用上一轮预算。 |
+| `task_list` | 可选 `status_filter` | 返回任务摘要。支持 `all`、`active`、`idle`。 |
+| `task_wait` | `task_id`。可选 `timeout_sec` | 等待当前轮完成，默认 25 秒，最长 55 秒。超时返回进度和最近三次工具调用。 |
+| `task_inspect` | `task_id`。可选 `tail` | 查询最近的结构化事件，默认 20 条，最多 200 条。 |
+| `task_interrupt` | `task_id`。可选 `redirect_prompt` | 先等待旧进程退出。有会话 ID 时可用纠偏提示恢复。 |
+
+同一实际工作目录的活跃任务会标记 `concurrent_workdir_warning`，两边的任务均可执行。MCP 响应提供结构化 JSON，也包含 JSON 文本以兼容旧客户端。最终结果是最多 4096 字节的摘要，工具记录和事件片段也有长度限制。等待绑定调用时的轮次，纠偏时旧的等待会收到 `aborted`。
+
+主 Agent 可直接加载 [cc-orchestrator Skill](skills/cc-orchestrator/SKILL.md)。单元测试使用模拟 JSON 流和子进程，无需 Claude 凭据。

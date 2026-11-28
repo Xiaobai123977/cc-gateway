@@ -1,0 +1,569 @@
+package manager
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"cc-gateway/internal/runner"
+)
+
+type Status string
+
+const (
+	Queued  Status = "queued"
+	Running Status = "running"
+	Idle    Status = "idle"
+	Aborted Status = "aborted"
+	Failed  Status = "failed"
+)
+
+func (s Status) Active() bool { return s == Queued || s == Running }
+
+type Snapshot struct {
+	ID          string    `json:"task_id"`
+	Title       string    `json:"title"`
+	Workdir     string    `json:"workdir"`
+	Status      Status    `json:"status"`
+	Phase       string    `json:"phase"`
+	CurrentTool string    `json:"current_tool"`
+	SessionID   string    `json:"session_id,omitempty"`
+	Concurrent  bool      `json:"concurrent_workdir_warning"`
+	CreatedAt   time.Time `json:"created_at"`
+	StartedAt   time.Time `json:"started_at,omitzero"`
+	FinishedAt  time.Time `json:"finished_at,omitzero"`
+	ElapsedSec  int64     `json:"elapsed_sec"`
+	Revision    uint64    `json:"revision"`
+	Round       int       `json:"round"`
+	runner.Stats
+	Error       string `json:"error_message,omitempty"`
+	FinalResult string `json:"final_result"`
+}
+
+type Event struct {
+	Sequence uint64      `json:"sequence"`
+	Time     time.Time   `json:"time"`
+	Round    int         `json:"round"`
+	Kind     runner.Kind `json:"kind"`
+	Summary  string      `json:"summary"`
+	Tool     string      `json:"tool,omitempty"`
+	Failed   bool        `json:"failed,omitempty"`
+}
+
+type WaitResult struct {
+	Snapshot
+	RecentActions []string `json:"recent_actions"`
+	TimedOut      bool     `json:"timed_out"`
+	Hint          string   `json:"hint,omitempty"`
+}
+
+type Inspection struct {
+	Task   Snapshot `json:"task"`
+	Events []Event  `json:"events"`
+}
+
+type StartRequest struct {
+	Workdir        string
+	Prompt         string
+	Title          string
+	PermissionMode string
+	MaxTurns       *int
+	SystemPrompt   string
+}
+
+type Executor interface {
+	Run(context.Context, runner.Request, func(runner.Event)) error
+}
+
+const EventLimit = 200
+
+type ring struct {
+	items      [EventLimit]Event
+	next, size int
+}
+
+func (r *ring) add(event Event) {
+	r.items[r.next] = event
+	r.next = (r.next + 1) % len(r.items)
+	r.size = min(r.size+1, len(r.items))
+}
+
+func (r *ring) tail(n int) []Event {
+	n = min(n, r.size)
+	out := make([]Event, n)
+	for i := range out {
+		out[i] = r.items[(len(r.items)+r.next-n+i)%len(r.items)]
+	}
+	return out
+}
+
+type action struct{ id, label string }
+
+type round struct {
+	cancel       context.CancelFunc
+	done         chan struct{}
+	final        WaitResult
+	redirect     string
+	redirected   *bool
+	interrupted  bool
+	resultSeen   bool
+	resultFailed bool
+}
+
+type task struct {
+	Snapshot
+	permissionMode string
+	systemPrompt   string
+	maxTurns       int
+	key            string
+	current        *round
+	events         ring
+	actions        []action
+	activeTools    []action
+}
+
+type Manager struct {
+	mu       sync.Mutex
+	executor Executor
+	tasks    map[string]*task
+	workdirs map[string]map[*task]struct{}
+	changed  chan struct{}
+	history  *os.File
+	closing  bool
+	workers  sync.WaitGroup
+}
+
+func New(executor Executor, historyPath string) (*Manager, error) {
+	m := &Manager{executor: executor, tasks: make(map[string]*task),
+		workdirs: make(map[string]map[*task]struct{}), changed: make(chan struct{})}
+	if historyPath != "" {
+		if err := m.loadHistory(historyPath); err != nil {
+			return nil, err
+		}
+	}
+	return m, nil
+}
+
+func workdirKey(path string) string {
+	if runtime.GOOS == "windows" {
+		return strings.ToLower(path)
+	}
+	return path
+}
+
+func turns(value *int, fallback int) (int, error) {
+	if value == nil {
+		return fallback, nil
+	}
+	if *value <= 0 || *value > 1000 {
+		return 0, errors.New("max_turns must be between 1 and 1000")
+	}
+	return *value, nil
+}
+
+func validatePrompt(prompt string) error {
+	if strings.TrimSpace(prompt) == "" || len(prompt) > 256<<10 {
+		return errors.New("prompt must be non-empty and at most 256 KiB")
+	}
+	return nil
+}
+
+func (m *Manager) Start(req StartRequest) (Snapshot, error) {
+	if err := validatePrompt(req.Prompt); err != nil {
+		return Snapshot{}, err
+	}
+	if strings.TrimSpace(req.Workdir) == "" || len(req.Workdir) > 4096 {
+		return Snapshot{}, errors.New("workdir must name an existing directory")
+	}
+	path, err := filepath.Abs(req.Workdir)
+	if err == nil {
+		path, err = filepath.EvalSymlinks(path)
+	}
+	if err != nil {
+		return Snapshot{}, fmt.Errorf("resolve workdir: %w", err)
+	}
+	if info, err := os.Stat(path); err != nil || !info.IsDir() {
+		return Snapshot{}, errors.New("workdir must name an existing directory")
+	}
+	mode := req.PermissionMode
+	if mode == "" {
+		mode = "acceptEdits"
+	}
+	if strings.TrimSpace(mode) != mode || len(mode) > 64 || strings.HasPrefix(mode, "-") || strings.ContainsRune(mode, 0) {
+		return Snapshot{}, errors.New("invalid permission_mode")
+	}
+	if len(req.SystemPrompt) > 16<<10 || strings.ContainsRune(req.SystemPrompt, 0) {
+		return Snapshot{}, errors.New("system_prompt must fit in 16 KiB and contain no NUL characters")
+	}
+	maxTurns, err := turns(req.MaxTurns, 15)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	title := strings.TrimSpace(req.Title)
+	if title == "" {
+		title = filepath.Base(path)
+	}
+	var token [8]byte
+	if _, err := rand.Read(token[:]); err != nil {
+		return Snapshot{}, err
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closing {
+		return Snapshot{}, errors.New("gateway is shutting down")
+	}
+	t := &task{
+		Snapshot: Snapshot{ID: hex.EncodeToString(token[:]), Title: runner.Clip(title, 120), Workdir: path, CreatedAt: time.Now()},
+		key:      workdirKey(path), permissionMode: mode, maxTurns: maxTurns, systemPrompt: req.SystemPrompt,
+	}
+	m.tasks[t.ID] = t
+	m.begin(t, req.Prompt, Queued)
+	return t.Snapshot, nil
+}
+
+func (m *Manager) find(id string) (*task, error) {
+	if t := m.tasks[id]; t != nil {
+		return t, nil
+	}
+	return nil, errors.New("task not found")
+}
+
+func (m *Manager) Continue(id, prompt string, maxTurns *int) (Snapshot, error) {
+	if err := validatePrompt(prompt); err != nil {
+		return Snapshot{}, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closing {
+		return Snapshot{}, errors.New("gateway is shutting down")
+	}
+	t, err := m.find(id)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	if t.Status.Active() || t.SessionID == "" {
+		return Snapshot{}, errors.New("task must be idle, aborted or failed and have a session_id")
+	}
+	limit, err := turns(maxTurns, t.maxTurns)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	t.maxTurns = limit
+	m.begin(t, prompt, Running)
+	return t.Snapshot, nil
+}
+
+func (m *Manager) begin(t *task, prompt string, status Status) {
+	ctx, cancel := context.WithCancel(context.Background())
+	r := &round{cancel: cancel, done: make(chan struct{})}
+	t.current = r
+	t.Round++
+	t.Status, t.Phase = status, ""
+	t.StartedAt, t.FinishedAt = time.Time{}, time.Time{}
+	t.CurrentTool, t.Error, t.FinalResult = "", "", ""
+	t.Stats = runner.Stats{}
+	t.actions, t.activeTools = nil, nil
+	if status == Running {
+		t.Phase, t.StartedAt = "thinking", time.Now()
+	}
+	peers := m.workdirs[t.key]
+	t.Concurrent = len(peers) > 0
+	if t.Concurrent {
+		for peer := range peers {
+			if !peer.Concurrent {
+				peer.Concurrent = true
+				m.transition(peer, "Another task is active in this working directory")
+			}
+		}
+	} else {
+		peers = make(map[*task]struct{})
+		m.workdirs[t.key] = peers
+	}
+	peers[t] = struct{}{}
+	message := string(status)
+	if t.Concurrent {
+		message += " (working directory is shared)"
+	}
+	m.transition(t, message)
+	req := runner.Request{Workdir: t.Workdir, Prompt: prompt, SessionID: t.SessionID,
+		PermissionMode: t.permissionMode, MaxTurns: t.maxTurns, SystemPrompt: t.systemPrompt}
+	m.workers.Go(func() { m.execute(ctx, t, r, req) })
+}
+
+func (m *Manager) execute(ctx context.Context, t *task, r *round, req runner.Request) {
+	defer r.cancel()
+	m.mu.Lock()
+	if t.Status == Queued && !r.interrupted {
+		t.Status, t.Phase, t.StartedAt = Running, "thinking", time.Now()
+		m.transition(t, "running")
+	}
+	m.mu.Unlock()
+
+	var err error
+	if ctx.Err() == nil {
+		err = m.executor.Run(ctx, req, func(e runner.Event) { m.onEvent(t, r, e) })
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t.Status, t.Phase, t.CurrentTool = Idle, "", ""
+	t.FinishedAt = time.Now()
+	switch {
+	case r.interrupted:
+		t.Status = Aborted
+	case r.resultFailed:
+		t.Status, t.Error = Failed, runner.Clip(t.FinalResult, 512)
+		if t.Error == "" {
+			t.Error = "Claude returned an error result"
+		}
+	case err != nil:
+		t.Status, t.Error = Failed, runner.Clip(err.Error(), 512)
+	case !r.resultSeen:
+		t.Status, t.Error = Failed, "Claude exited without a result"
+	}
+	peers := m.workdirs[t.key]
+	delete(peers, t)
+	if len(peers) == 0 {
+		delete(m.workdirs, t.key)
+	}
+	message := string(t.Status)
+	if t.Error != "" {
+		message += ": " + t.Error
+	}
+	m.transition(t, message)
+	r.final = t.waitResult(false)
+	close(r.done)
+	if r.redirect != "" && t.SessionID != "" && !m.closing {
+		m.begin(t, r.redirect, Running)
+		warning := t.Concurrent
+		r.redirected = &warning
+	}
+}
+
+func (m *Manager) onEvent(t *task, r *round, e runner.Event) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	switch e.Kind {
+	case runner.Session:
+		t.SessionID = e.SessionID
+	case runner.Turn:
+		t.Turns = e.Stats.Turns
+	case runner.ToolStart:
+		item := action{id: e.ToolID, label: e.Tool}
+		t.activeTools = append(t.activeTools, item)
+		if len(t.actions) == 3 {
+			t.actions = t.actions[1:]
+		}
+		t.actions = append(t.actions, item)
+	case runner.ToolUpdate:
+		for _, list := range [][]action{t.actions, t.activeTools} {
+			for i := range list {
+				if list[i].id == e.ToolID {
+					list[i].label = e.Tool
+				}
+			}
+		}
+	case runner.ToolEnd:
+		for i, item := range t.activeTools {
+			if item.id == e.ToolID {
+				t.activeTools = append(t.activeTools[:i], t.activeTools[i+1:]...)
+				break
+			}
+		}
+	case runner.Result:
+		r.resultSeen, r.resultFailed = true, e.Failed
+		t.Stats, t.FinalResult = e.Stats, runner.Clip(e.Summary, runner.ResultLimit)
+	}
+	if t.Status == Running {
+		t.Phase, t.CurrentTool = "thinking", ""
+		if n := len(t.activeTools); n > 0 {
+			t.Phase, t.CurrentTool = "tool_use", t.activeTools[n-1].label
+		}
+	}
+	m.record(t, Event{Kind: e.Kind, Summary: e.Summary, Tool: e.Tool, Failed: e.Failed}, e.Kind == runner.Session || e.Kind == runner.Result)
+}
+
+func (m *Manager) transition(t *task, message string) {
+	m.record(t, Event{Kind: "status", Summary: message}, true)
+}
+
+func (m *Manager) record(t *task, event Event, saveSnapshot bool) {
+	t.Revision++
+	event.Sequence, event.Round, event.Time = t.Revision, t.Round, time.Now()
+	t.events.add(event)
+	m.persist(t, event, saveSnapshot)
+	close(m.changed)
+	m.changed = make(chan struct{})
+}
+
+func (t *task) snapshot() Snapshot {
+	s := t.Snapshot
+	if !s.StartedAt.IsZero() {
+		end := s.FinishedAt
+		if end.IsZero() {
+			end = time.Now()
+		}
+		s.ElapsedSec = max(0, int64(end.Sub(s.StartedAt)/time.Second))
+	}
+	return s
+}
+
+func (t *task) waitResult(timedOut bool) WaitResult {
+	result := WaitResult{Snapshot: t.snapshot(), TimedOut: timedOut, RecentActions: make([]string, 0, len(t.actions))}
+	for _, item := range t.actions {
+		result.RecentActions = append(result.RecentActions, item.label)
+	}
+	if timedOut {
+		result.Hint = "Call task_wait again, or task_interrupt to stop or redirect the task."
+	}
+	return result
+}
+
+func (m *Manager) Wait(ctx context.Context, id string, timeout time.Duration) (WaitResult, error) {
+	m.mu.Lock()
+	t, err := m.find(id)
+	if err != nil {
+		m.mu.Unlock()
+		return WaitResult{}, err
+	}
+	if !t.Status.Active() {
+		out := t.waitResult(false)
+		m.mu.Unlock()
+		return out, nil
+	}
+	r := t.current
+	m.mu.Unlock()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return WaitResult{}, ctx.Err()
+	case <-r.done:
+		return r.final, nil
+	case <-timer.C:
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		select {
+		case <-r.done:
+			return r.final, nil
+		default:
+			return t.waitResult(true), nil
+		}
+	}
+}
+
+type InterruptResult struct {
+	ID         string `json:"task_id"`
+	SessionID  string `json:"session_id,omitempty"`
+	Status     Status `json:"status"`
+	Redirected bool   `json:"redirected"`
+	Concurrent bool   `json:"concurrent_workdir_warning"`
+	Hint       string `json:"hint,omitempty"`
+}
+
+func (m *Manager) Interrupt(ctx context.Context, id, redirect string) (InterruptResult, error) {
+	if redirect != "" {
+		if err := validatePrompt(redirect); err != nil {
+			return InterruptResult{}, err
+		}
+	}
+	m.mu.Lock()
+	t, err := m.find(id)
+	if err != nil {
+		m.mu.Unlock()
+		return InterruptResult{}, err
+	}
+	if m.closing || !t.Status.Active() || t.current.interrupted {
+		m.mu.Unlock()
+		return InterruptResult{}, errors.New("task is not available to interrupt")
+	}
+	r := t.current
+	r.interrupted, r.redirect = true, redirect
+	m.transition(t, "interruption requested")
+	r.cancel()
+	m.mu.Unlock()
+	select {
+	case <-ctx.Done():
+		return InterruptResult{}, ctx.Err()
+	case <-r.done:
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		s := r.final.Snapshot
+		out := InterruptResult{ID: s.ID, SessionID: s.SessionID, Status: Aborted, Concurrent: s.Concurrent}
+		if r.redirected != nil {
+			out.Redirected, out.Status, out.Concurrent = true, Running, *r.redirected
+		} else if redirect != "" && s.SessionID == "" {
+			out.Hint = "Claude did not emit a session_id, so the task could not be redirected."
+		}
+		return out, nil
+	}
+}
+
+func (m *Manager) List(filter string) []Snapshot {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]Snapshot, 0, len(m.tasks))
+	for _, t := range m.tasks {
+		if filter == "active" && !t.Status.Active() || filter == "idle" && t.Status != Idle {
+			continue
+		}
+		out = append(out, t.snapshot())
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].ID < out[j].ID
+		}
+		return out[i].CreatedAt.After(out[j].CreatedAt)
+	})
+	return out
+}
+
+func (m *Manager) Inspect(id string, tail int) (Inspection, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t, err := m.find(id)
+	if err != nil {
+		return Inspection{}, err
+	}
+	return Inspection{Task: t.snapshot(), Events: t.events.tail(max(0, tail))}, nil
+}
+
+// Changes returns a broadcast channel closed on the next update. Subscribe
+// before reading a snapshot so an update cannot fall between both operations.
+func (m *Manager) Changes() <-chan struct{} {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.changed
+}
+
+func (m *Manager) Close() {
+	m.mu.Lock()
+	m.closing = true
+	for _, t := range m.tasks {
+		if t.Status.Active() {
+			t.current.interrupted = true
+			t.current.cancel()
+		}
+	}
+	m.mu.Unlock()
+	m.workers.Wait()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.history != nil {
+		if err := m.history.Close(); err != nil {
+			slog.Error("close history", "error", err)
+		}
+		m.history = nil
+	}
+}
