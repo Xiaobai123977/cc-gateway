@@ -2,6 +2,25 @@
 
 用 Go 构建的本地 Claude Code 任务网关。主 Agent 通过 MCP 异步调度 Claude Code CLI。内嵌仪表盘可查看任务进展、审阅仓库拓扑和整理批注。
 
+## 快速开始
+
+1. **启动网关。** 下载 [Windows x64 绿色版](https://github.com/Xiaobai123977/cc-gateway/releases/latest/download/cc-gateway.exe)，双击 `cc-gateway.exe`。启动后会打开[本地仪表盘](http://127.0.0.1:8765/)。只试用托盘和仪表盘，到这里就可以了。
+2. **让 Codex 调用网关。** 保持网关运行，在 PowerShell 执行下面的命令。实际派发任务前，确保本机已安装并登录 Claude Code。
+
+   ```powershell
+   codex mcp add cc-gateway --url http://127.0.0.1:8765/mcp
+   ```
+
+3. **安装编排 Skill（可选）。** MCP 提供工具。[cc-orchestrator](skills/cc-orchestrator/SKILL.md) 给 Codex 提供使用这些工具的工作流程。
+
+   ```powershell
+   $skillDir = Join-Path $HOME '.agents/skills/cc-orchestrator'
+   New-Item -ItemType Directory -Force -Path $skillDir | Out-Null
+   Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/Xiaobai123977/cc-gateway/v0.4.0/skills/cc-orchestrator/SKILL.md' -OutFile (Join-Path $skillDir 'SKILL.md')
+   ```
+
+重启 Codex 后，可先发一句「请用 cc-gateway 的 `task_list` 查看当前任务」。安装了 Skill 后，可在任务提示里输入 `$cc-orchestrator` 来使用它。注册其他客户端见 [MCP 接入](#mcp-接入)。
+
 ## 编译与启动
 
 需要 Go 1.25 或更新版本。真实任务使用本机已安装、已授权的 Claude Code CLI 及其现有认证和权限配置。
