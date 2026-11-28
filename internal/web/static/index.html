@@ -3,63 +3,162 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>cc-gateway</title>
+  <meta name="theme-color" content="#090909">
+  <title>cc-gateway · 任务监控</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/style.css">
   <script defer src="/app.js"></script>
 </head>
 <body>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="terminal" viewBox="0 0 24 24"><path d="m4 17 6-6-6-6m8 14h8"/></symbol>
+    <symbol id="search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></symbol>
+    <symbol id="copy-icon" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="m20 6-11 11-5-5"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m18 6-12 12M6 6l12 12"/></symbol>
+    <symbol id="back" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7m7 7H5"/></symbol>
+    <symbol id="chevron" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+    <symbol id="list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></symbol>
+    <symbol id="panel" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/></symbol>
+    <symbol id="folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.6-.8l-.6-.8A2 2 0 0 0 8.3 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
+  </svg>
   <header class="topbar">
-    <div class="topbar-inner">
-      <a class="brand" href="/"><span class="brand-icon" aria-hidden="true">&gt;_</span>cc-gateway</a>
-      <div class="connection" id="connection" role="status"><span></span>连接中</div>
+    <div class="shell topbar-inner">
+      <a class="brand" href="/"><span class="brand-mark"><svg class="icon" aria-hidden="true"><use href="#terminal"/></svg></span>cc-gateway</a>
+      <div class="transport">
+        <span class="mono endpoint" id="endpoint"></span>
+        <span class="connection" id="connection" role="status"><i></i><span>连接中</span></span>
+      </div>
     </div>
   </header>
-  <main>
-    <div class="page-title"><h1>任务监控</h1><span class="mono" id="endpoint"></span></div>
-    <section class="metrics" aria-label="任务概览">
-      <div class="metric metric-running"><span class="metric-label">运行中</span><strong id="running">0</strong></div>
-      <div class="metric metric-idle"><span class="metric-label">待命 / 已完成</span><strong id="idle">0</strong></div>
-      <div class="metric metric-error"><span class="metric-label">异常 / 已中断</span><strong id="problem">0</strong></div>
-      <div class="metric"><span class="metric-label">总任务</span><strong id="total">0</strong></div>
+  <main class="shell" id="dashboard">
+    <section class="overview" aria-labelledby="overview-heading">
+      <h1 id="overview-heading">任务监控</h1>
+      <dl class="metrics">
+        <div class="metric"><dt>总任务</dt><dd id="total">–</dd></div>
+        <div class="metric"><dt><i class="dot running"></i>运行中</dt><dd id="running">–</dd></div>
+        <div class="metric"><dt><i class="dot idle"></i><span class="metric-full">待命 / 已完成</span><span class="metric-short">待命</span></dt><dd id="idle">–</dd></div>
+        <div class="metric"><dt><i class="dot failed"></i><span class="metric-full">异常 / 已中断</span><span class="metric-short">异常</span></dt><dd id="problem">–</dd></div>
+      </dl>
     </section>
-    <section aria-labelledby="task-heading">
-      <div class="section-heading">
-        <h2 id="task-heading">任务列表</h2>
+    <div class="workspace">
+      <section class="queue" aria-labelledby="queue-heading">
+        <header class="section-head">
+          <h2 id="queue-heading">任务列表 <span class="section-count mono" id="queue-count"></span></h2>
+          <div class="search">
+            <svg class="icon" aria-hidden="true"><use href="#search"/></svg>
+            <input id="query" type="search" placeholder="搜索任务" aria-label="按任务名、路径或 ID 搜索">
+            <button id="clear-query" class="icon-button" type="button" aria-label="清除搜索" title="清除搜索" hidden>
+              <svg class="icon" aria-hidden="true"><use href="#close"/></svg>
+            </button>
+          </div>
+        </header>
         <div class="filters" role="group" aria-label="筛选任务">
           <button type="button" data-filter="all" aria-pressed="true">全部</button>
           <button type="button" data-filter="active" aria-pressed="false">活跃</button>
           <button type="button" data-filter="idle" aria-pressed="false">待命</button>
+          <button type="button" data-filter="problem" aria-pressed="false">异常</button>
         </div>
-      </div>
-      <div id="tasks" class="tasks"></div>
-      <div id="empty" class="empty" hidden></div>
-    </section>
+        <div class="queue-columns" aria-hidden="true">
+          <span>任务 / 工作目录</span><span>状态</span><span>当前阶段</span><span>耗时</span><span>轮次</span>
+        </div>
+        <ul id="tasks" class="tasks" aria-label="任务"></ul>
+        <div id="empty" class="empty" role="status">
+          <span class="empty-mark"><svg class="icon" aria-hidden="true"><use href="#list"/></svg></span>
+          <strong id="empty-title">正在连接网关</strong>
+        </div>
+      </section>
+      <section class="inspector" aria-labelledby="inspector-heading">
+        <header class="section-head inspector-head">
+          <button type="button" id="close-detail" class="icon-button" title="关闭详情" aria-label="关闭详情" hidden>
+            <svg class="icon desktop-icon" aria-hidden="true"><use href="#close"/></svg>
+            <svg class="icon mobile-icon" aria-hidden="true"><use href="#back"/></svg>
+          </button>
+          <h2 id="inspector-heading">任务详情</h2>
+        </header>
+        <div id="detail-empty" class="empty">
+          <span class="empty-mark"><svg class="icon" aria-hidden="true"><use href="#panel"/></svg></span>
+          <strong>尚未选中任务</strong>
+        </div>
+        <div id="detail" hidden>
+          <div class="detail-overview">
+            <div class="detail-title-line"><h3 id="detail-title" tabindex="-1"></h3><span id="detail-badge" class="badge"></span></div>
+            <p class="detail-path mono"><svg class="icon" aria-hidden="true"><use href="#folder"/></svg><span id="detail-path"></span></p>
+            <p id="detail-warning" class="detail-warning" hidden>此工作目录有并发任务</p>
+          </div>
+          <dl class="metadata">
+            <div><dt>任务 ID</dt><dd class="mono" id="detail-id"></dd></div>
+            <div class="session-row"><dt>会话 ID</dt><dd class="mono" id="session"></dd>
+              <button type="button" id="copy" class="icon-button" title="复制会话 ID" aria-label="复制会话 ID" disabled>
+                <svg class="icon" aria-hidden="true"><use href="#copy-icon"/></svg>
+              </button>
+            </div>
+            <div><dt>耗时</dt><dd id="detail-duration" class="mono"></dd></div>
+            <div><dt>轮次</dt><dd id="detail-turns" class="mono"></dd></div>
+          </dl>
+          <div id="copy-status" role="status" class="sr-only"></div>
+          <section class="activity" aria-labelledby="activity-heading">
+            <header class="activity-head">
+              <h3 id="activity-heading">事件时间线</h3>
+              <span id="event-count" class="mono"></span>
+            </header>
+            <div id="event-log" tabindex="0" aria-label="任务事件">
+              <p id="empty-event">正在读取事件…</p>
+              <ol id="events"></ol>
+            </div>
+          </section>
+        </div>
+      </section>
+    </div>
   </main>
-  <dialog id="detail" aria-labelledby="detail-title">
-    <div class="drawer-head">
-      <div><div id="detail-badge" class="badge"></div><h2 id="detail-title"></h2><p id="detail-path" class="mono"></p></div>
-      <form method="dialog"><button class="icon-button close" aria-label="关闭详情" title="关闭详情" type="submit">&times;</button></form>
-    </div>
-    <div class="drawer-meta">
-      <div><span>会话 ID</span><code id="session"></code></div>
-      <button type="button" class="copy" id="copy" disabled>复制</button>
-      <span id="copy-status" role="status" class="sr-only"></span>
-    </div>
-    <div class="stream-head"><h3>实时事件</h3><span class="mono" id="event-count"></span></div>
-    <div class="event-log" id="event-log" tabindex="0" aria-label="任务事件">
-      <p class="empty-event">等待事件</p>
-      <ol id="events"></ol>
-    </div>
-  </dialog>
   <template id="task-template">
-    <button class="task" type="button">
-      <span class="task-top"><strong class="task-title"></strong><span class="badge"></span></span>
-      <span class="task-path mono"></span>
-      <span class="task-phase"></span>
-      <span class="task-warning" hidden>工作目录并发</span>
-      <span class="task-bottom"><span class="task-id mono"></span><span class="task-timing mono"></span></span>
-    </button>
+    <li>
+      <button class="task" type="button" aria-pressed="false">
+        <span class="task-name"><strong class="task-title"></strong><span class="task-path mono"></span><span class="task-id mono"></span></span>
+        <span class="badge"></span>
+        <span class="task-progress"><span class="task-phase"></span><span class="task-warning" hidden>目录并发</span></span>
+        <span class="task-duration mono"></span><span class="task-turns mono"></span>
+        <svg class="icon row-arrow" aria-hidden="true"><use href="#chevron"/></svg>
+      </button>
+    </li>
   </template>
+  <!-- Lucide icons (https://lucide.dev/license).
+
+  ISC License
+  Copyright (c) 2026 Lucide Icons and Contributors
+
+  Permission to use, copy, modify, and/or distribute this software for any
+  purpose with or without fee is hereby granted, provided that the above
+  copyright notice and this permission notice appear in all copies.
+
+  THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+  WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+  MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+  ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+  WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+  ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+  OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+  The MIT License (for Feather-derived icons)
+  Copyright (c) 2013-present Cole Bemis
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+  THE SOFTWARE.
+  -->
 </body>
 </html>
