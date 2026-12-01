@@ -57,3 +57,37 @@ func TestVerifyValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestVerifyScopesAndExecutionDeduplication(t *testing.T) {
+	optional := false
+	timeout := 30
+	tree := &Topology{
+		Verify: &VerifySpec{Steps: []VerifyStep{
+			{Name: "same command", Argv: []string{"go", "test", "./pkg"}, WorkdirRel: ".", TimeoutSec: &timeout},
+			{Name: "in another directory", Argv: []string{"go", "test", "./pkg"}, WorkdirRel: "tools"},
+			{Name: "full suite", Argv: []string{"go", "test", "./..."}},
+			{Name: "different literal argument", Argv: []string{"go", "test", "./pkg "}},
+		}},
+		Nodes: []Node{
+			{ID: "leaf", Verify: &VerifySpec{Steps: []VerifyStep{{Name: "focused", Argv: []string{"go", "test", "./pkg"}, Required: &optional}}}},
+			{ID: "no-checks"},
+		},
+	}
+	local, err := tree.ResolveVerifyPlanForScope("leaf", VerifyLocal)
+	if err != nil || len(local) != 1 || local[0].Name != "focused" || local[0].IsRequired() {
+		t.Fatalf("local plan: %+v, %v", local, err)
+	}
+	full, err := tree.ResolveVerifyPlanForScope("leaf", "")
+	if err != nil || len(full) != 4 || full[0].Name != "focused" || !full[0].IsRequired() || full[0].Timeout() != timeout ||
+		full[1].Name != "in another directory" || full[2].Name != "full suite" || full[3].Name != "different literal argument" {
+		t.Fatalf("full plan: %+v, %v", full, err)
+	}
+	for _, id := range []string{"", "no-checks"} {
+		if plan, err := tree.ResolveVerifyPlanForScope(id, VerifyLocal); err != nil || len(plan) != 0 {
+			t.Fatalf("local scope for %q must not fall back: %+v, %v", id, plan, err)
+		}
+	}
+	if _, err := tree.ResolveVerifyPlanForScope("leaf", "invalid"); err == nil {
+		t.Fatal("accepted an invalid scope")
+	}
+}

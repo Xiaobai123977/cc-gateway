@@ -15,7 +15,7 @@ const topologyPage = (() => {
   };
   const windowsPath = (path) => /^[a-z]:|^\\\\/i.test(path);
   const repoKey = (path) => windowsPath(path) ? path.replaceAll("\\", "/").toLowerCase() : path;
-  const edgeKey = (from, to, schema) => JSON.stringify([from, to, schema]);
+  const edgeKey = (from, to, schema, kind) => JSON.stringify(kind === "wiring" ? [from, to, schema, kind] : [from, to, schema]);
   const noteKey = ({ kind, key }) => kind + ":" + key;
   const storageKey = (type, ...parts) => "cc-gateway.topology." + type + "." + JSON.stringify(parts);
   const path = id("path");
@@ -24,7 +24,13 @@ const topologyPage = (() => {
   const basketToggle = id("basket-toggle");
   const feedback = id("feedback");
   const lineageToggle = id("lineage");
+  const wiringToggle = id("wiring");
   const labelForStatus = { queued: "排队", running: "运行中" };
+  const lintGroups = [
+    ["数据流", ["hierarchy-edge-missing", "hierarchy-edge-phantom", "edge-asymmetry", "dead-end-process"]],
+    ["锚点与验收", ["noisy-anchor", "missing-local-verify"]],
+    ["文案", ["historical-drift-copy", "non_as_is_history", "implementation_trivia"]],
+  ];
   let graph;
   let workdir = "";
   let level = "";
@@ -37,22 +43,28 @@ const topologyPage = (() => {
   let feedbackTimer;
   const canvas = new TopologyCanvas(id("canvas"), id("zoom"), { select, drill, save: savePositions });
 
-  function buildGraph(roots) {
+  function buildGraph(roots, lintWarnings = []) {
     const nodes = new Map();
     const edges = new Map();
     const incident = new Map();
     const writers = new Map();
     const index = (items, parent) => {
       for (const node of items) {
-        nodes.set(node.id, { ...node, parent, children: node.children || [], warnings: [] });
+        nodes.set(node.id, { ...node, parent, children: node.children || [], warnings: [], lintWarnings: [] });
         index(node.children || [], node.id);
       }
     };
     index(roots, "");
+    for (const warning of lintWarnings) {
+      for (const key of new Set([warning.node_id, warning.edge?.from, warning.edge?.to, warning.derived_from?.from, warning.derived_from?.to])) {
+        nodes.get(key)?.lintWarnings.push(warning);
+      }
+    }
     const addFlow = (from, to, flow) => {
-      const key = edgeKey(from, to, flow.schema);
+      const kind = flow.kind || "data";
+      const key = edgeKey(from, to, flow.schema, kind);
       if (!edges.has(key)) {
-        edges.set(key, { key, from, to, schema: flow.schema, descriptions: new Set() });
+        edges.set(key, { key, from, to, schema: flow.schema, kind, descriptions: new Set() });
         for (const endpoint of new Set([from, to])) {
           if (!incident.has(endpoint)) incident.set(endpoint, []);
           incident.get(endpoint).push(key);
@@ -64,7 +76,7 @@ const topologyPage = (() => {
       for (const flow of node.inputs || []) addFlow(flow.from, node.id, flow);
       for (const flow of node.outputs || []) {
         addFlow(node.id, flow.to, flow);
-        if (node.type === "process" && nodes.get(flow.to)?.type === "store") {
+        if (flow.kind !== "wiring" && node.type === "process" && nodes.get(flow.to)?.type === "store") {
           if (!writers.has(flow.to)) writers.set(flow.to, new Set());
           writers.get(flow.to).add(node.id);
         }
@@ -85,7 +97,7 @@ const topologyPage = (() => {
     const local = new Set(layer.map((node) => node.id));
     const nodes = layer.map((node) => ({
       key: node.id, id: node.id, name: node.name, type: node.type, count: node.children?.length || 0,
-      warning: graph.nodes.get(node.id).warnings.join("；"), width: 210, height: 64,
+      warning: graph.nodes.get(node.id).warnings.join("；"), verify: Boolean(node.verify?.steps?.length), width: 210, height: 64,
     }));
     const known = new Set(local);
     const peer = (key, side) => {
@@ -99,8 +111,7 @@ const topologyPage = (() => {
       return boundary;
     };
     const keys = new Set(layer.flatMap((node) => graph.incident.get(node.id) || []));
-    const edges = [...keys].map((key) => {
-      const flow = graph.edges.get(key);
+    const edges = [...keys].map((key) => graph.edges.get(key)).filter((flow) => wiringToggle.checked || flow.kind !== "wiring").map((flow) => {
       return { ...flow, source: peer(flow.from, "left"), target: peer(flow.to, "right") };
     });
     return { nodes, edges };
@@ -158,11 +169,19 @@ const topologyPage = (() => {
       if (request !== currentRequest) return;
       if (!response.ok || !data.valid) throw new Error(data.error || data.validation_errors?.join(" · ") || "无法读取拓扑");
       const sameRepo = repoKey(workdir) === repoKey(data.repo_root);
-      graph = buildGraph(data.nodes);
+      graph = buildGraph(data.nodes, data.lint_warnings);
       workdir = data.repo_root;
       path.value = workdir;
       notes = readStorage(storageKey("notes", repoKey(workdir)), []);
       if (!Array.isArray(notes)) notes = [];
+      const previousEdgeKeys = new Map();
+      for (const edge of graph.edges.values()) {
+        if (edge.kind !== "wiring") continue;
+        const previous = edgeKey(edge.from, edge.to, edge.schema);
+        if (!graph.edges.has(previous)) previousEdgeKeys.set(previous, edge.key);
+      }
+      notes = notes.map((note) => note.kind === "edge" && previousEdgeKeys.has(note.key) ?
+        { ...note, key: previousEdgeKeys.get(note.key) } : note);
       workbench.hidden = false;
       showBasket(false);
       updateTasks(taskSnapshot);
@@ -282,6 +301,31 @@ const topologyPage = (() => {
     return item;
   }
 
+  const direction = (edge) => edge.from + " → " + edge.to;
+  const flowHeading = (peer, flow) => peer + " · " + flow.schema + (flow.kind === "wiring" ? " · 装配" : "");
+
+  function lintDiagnostics(warnings) {
+    const item = (warning) => {
+      const heading = warning.code === "hierarchy-edge-missing" ? "建议补边 " + direction(warning.edge) :
+        [...new Set([warning.field, warning.edge && direction(warning.edge), warning.excerpt])].filter(Boolean).join(" · ");
+      const box = element("div", undefined, "topology-contract-item");
+      const label = element("strong", heading, "topology-warning-text");
+      label.title = warning.code;
+      box.append(label, contractText(warning.message));
+      if (warning.derived_from) box.append(contractText("依据 " + direction(warning.derived_from)));
+      if (warning.code === "hierarchy-edge-missing") {
+        const copyEdge = button("复制补边建议", "control-button topology-copy-diagnostic");
+        copyEdge.addEventListener("click", () => {
+          const source = graph.nodes.get(warning.edge.from);
+          copy(`${coordinate({kind: "node", key: source.id})} 建议补写数据边 ${direction(warning.edge)}。依据 ${direction(warning.derived_from)}。`);
+        });
+        box.append(copyEdge);
+      }
+      return box;
+    };
+    return lintGroups.map(([name, codes]) => contractSection(name + "诊断", warnings.filter((warning) => codes.includes(warning.code)).map(item)));
+  }
+
   function nodeContract(node) {
     const { inputs = [], outputs = [], code_anchors: anchors = [], transform, warnings } = node;
     const tasks = element("div", undefined, "topology-active-tasks");
@@ -289,10 +333,12 @@ const topologyPage = (() => {
     return [
       contractSection("说明", [contractText(node.description)]),
       contractSection("诊断", warnings.map((message) => element("p", message, "topology-warning-text"))),
-      contractSection("输入", inputs.map((flow) => flowContract(flow.from + " · " + flow.schema, [flow.description]))),
+      ...lintDiagnostics(node.lintWarnings),
+      contractSection("输入", inputs.map((flow) => flowContract(flowHeading(flow.from, flow), [flow.description]))),
       contractSection("转换", transform ? [contractText(transform.summary)] : []),
       contractSection("约束", (transform?.constraints || []).map(contractText)),
-      contractSection("输出", outputs.map((flow) => flowContract(flow.to + " · " + flow.schema, [flow.description]))),
+      contractSection("输出", outputs.map((flow) => flowContract(flowHeading(flow.to, flow), [flow.description]))),
+      contractSection("局部验收", (node.verify?.steps || []).map((step) => contractText(step.name))),
       contractSection("代码锚点", anchors.map((anchor) => flowContract(anchor.path, [...(anchor.symbols || []), ...(anchor.note ? [anchor.note] : [])]))),
       tasks,
     ].filter(Boolean);
@@ -305,7 +351,7 @@ const topologyPage = (() => {
     const isNode = selected.kind === "node";
     const node = isNode ? graph.nodes.get(selected.key) : null;
     const edge = isNode ? null : graph.edges.get(selected.key);
-    id("selection-kind").textContent = node ? (node.type === "store" ? "数据存储" : "模块") : "数据流";
+    id("selection-kind").textContent = node ? (node.type === "store" ? "数据存储" : "模块") : (edge.kind === "wiring" ? "启动装配" : "数据流");
     id("selection-name").textContent = node?.name ?? edge.schema;
     id("selection-id").textContent = node?.id ?? (edge.from + " → " + edge.to);
     id("lineage-row").hidden = !isNode;
@@ -388,6 +434,7 @@ const topologyPage = (() => {
     } else {
       const edge = graph.edges.get(note.key);
       if (!edge) return notify("当前拓扑中找不到该数据流");
+      if (edge.kind === "wiring") wiringToggle.checked = true;
       const levels = [graph.nodes.get(edge.from)?.parent, graph.nodes.get(edge.to)?.parent];
       renderLevel(levels.includes(note.level) ? note.level : levels.find((value) => value !== undefined), note);
     }
@@ -421,6 +468,10 @@ const topologyPage = (() => {
     if (writeStorage(storageKey("layout", repoKey(workdir), level), null)) renderLevel(level, selected);
   });
   lineageToggle.addEventListener("change", mark);
+  wiringToggle.addEventListener("change", () => {
+    const hideSelection = selected?.kind === "edge" && graph.edges.get(selected.key)?.kind === "wiring" && !wiringToggle.checked;
+    renderLevel(level, hideSelection ? null : selected);
+  });
   id("copy").addEventListener("click", () => copy(coordinate(selected)));
   basketToggle.addEventListener("click", () => showBasket(basket.hidden));
   id("basket-close").addEventListener("click", () => {

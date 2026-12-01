@@ -8,10 +8,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"cc-gateway/internal/gate"
 	"cc-gateway/internal/manager"
 	"cc-gateway/internal/runner"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -157,7 +159,7 @@ func TestLocalPRThroughMCP(t *testing.T) {
 	}
 	var topology manager.TopologyView
 	call("topology_view", map[string]any{"workdir": dir}, &topology)
-	if topology.Valid == nil || !*topology.Valid || len(topology.Nodes) != 1 {
+	if topology.Valid == nil || !*topology.Valid || len(topology.Nodes) != 1 || len(topology.LintWarnings) != 0 {
 		t.Fatalf("topology: %+v", topology)
 	}
 	var start started
@@ -179,15 +181,44 @@ func TestLocalPRThroughMCP(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(start.WorktreePath, "example.txt"), []byte("updated\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(start.WorktreePath, ".cc-topology.yaml"), []byte(
+		"nodes:\n  - id: example\n    type: store\n    name: Example\n    description: Legacy data with a 720 byte buffer\n    code_anchors:\n      - path: example.txt\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	var diff manager.DiffResult
 	call("task_diff", map[string]any{"task_id": start.ID, "include_patch": true}, &diff)
-	if !diff.Gate.Passed || !strings.Contains(diff.Patch, "+updated") {
+	warnings := diff.Gate.LintWarnings
+	if !diff.Gate.Passed || !strings.Contains(diff.Patch, "+updated") || len(warnings) != 2 ||
+		warnings[0].Code != "non_as_is_history" || warnings[0].NodeID != "example" ||
+		warnings[0].Field != "description" || warnings[0].Excerpt != "Legacy" ||
+		warnings[1].Code != "implementation_trivia" || warnings[1].Excerpt != "720 byte" {
 		t.Fatalf("diff: %+v", diff)
+	}
+	var verified gate.Report
+	call("task_verify", map[string]any{"task_id": start.ID, "scope": "local"}, &verified)
+	if !verified.Passed || verified.Scope != "local" || verified.VerifyStatus != "skipped" ||
+		verified.VerifyNote == "" || len(verified.VerifySteps) != 0 {
+		t.Fatalf("empty local verify: %+v", verified)
+	}
+	verified = gate.Report{}
+	call("task_verify", id, &verified)
+	if !verified.Passed || verified.Scope != "full" || !slices.Equal(verified.LintWarnings, warnings) {
+		t.Fatalf("verify: %+v", verified)
+	}
+	call("task_diff", id, &diff)
+	if diff.GateStale || !slices.Equal(diff.Gate.LintWarnings, warnings) {
+		t.Fatalf("diff with verification receipt: %+v", diff)
 	}
 	var merged manager.ReviewMerge
 	call("task_merge", id, &merged)
-	if merged.Status != "merged" || !merged.Cleaned || git("rev-parse", "HEAD") != merged.Commit {
+	if merged.Status != "merged" || !merged.Cleaned || git("rev-parse", "HEAD") != merged.Commit ||
+		merged.Gate == nil || !merged.Gate.Passed || !slices.Equal(merged.Gate.LintWarnings, warnings) {
 		t.Fatalf("merge: %+v", merged)
+	}
+	var mergedTopology manager.TopologyView
+	call("topology_view", map[string]any{"workdir": dir, "node_id": "example"}, &mergedTopology)
+	if mergedTopology.Valid == nil || !*mergedTopology.Valid || !slices.Equal(mergedTopology.LintWarnings, warnings) {
+		t.Fatalf("merged topology: %+v", mergedTopology)
 	}
 	var cleaned cleanupResult
 	call("task_cleanup", id, &cleaned)

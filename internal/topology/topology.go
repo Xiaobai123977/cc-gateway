@@ -100,10 +100,15 @@ func (t *Topology) Validate() error {
 	if err := t.Verify.validate(); err != nil {
 		return fmt.Errorf("root verify: %w", err)
 	}
+	for i, auxiliary := range t.AuxiliaryPaths {
+		if _, err := CompilePath(auxiliary); err != nil {
+			return fmt.Errorf("auxiliary_paths[%d]: %w", i, err)
+		}
+	}
 	ids := make(map[string]bool)
 	all := make([]*Node, 0)
-	var walk func([]Node, int) error
-	walk = func(list []Node, depth int) error {
+	var walk func([]Node, int, string) error
+	walk = func(list []Node, depth int, storeAncestor string) error {
 		for i := range list {
 			n := &list[i]
 			if depth > MaxDepth || len(all) >= 4096 {
@@ -122,15 +127,15 @@ func (t *Topology) Validate() error {
 			}
 			switch n.Type {
 			case "process":
+				if storeAncestor != "" {
+					return fmt.Errorf("store node %q cannot contain process descendant %q", storeAncestor, n.ID)
+				}
 				if n.Transform == nil || blank(n.Transform.Summary) {
 					return fmt.Errorf("process %q requires transform.summary", n.ID)
 				}
 			case "store":
-				if len(n.Children) != 0 {
-					return fmt.Errorf("store %q cannot have children", n.ID)
-				}
-				if n.Verify != nil {
-					return fmt.Errorf("store %q cannot declare verify", n.ID)
+				if n.Verify != nil && len(n.Children) > 0 {
+					return fmt.Errorf("store group %q cannot declare verify", n.ID)
 				}
 			default:
 				return fmt.Errorf("node %q must be process or store", n.ID)
@@ -158,32 +163,39 @@ func (t *Topology) Validate() error {
 					}
 				}
 			}
-			if err := walk(n.Children, depth+1); err != nil {
+			nextStore := storeAncestor
+			if n.Type == "store" {
+				nextStore = n.ID
+			}
+			if err := walk(n.Children, depth+1, nextStore); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
-	if err := walk(t.Nodes, 1); err != nil {
+	if err := walk(t.Nodes, 1, ""); err != nil {
 		return err
 	}
 	for _, n := range all {
-		check := func(peer, schema, description string) error {
+		check := func(peer, schema, description, kind string) error {
 			if peer != "external" && !ids[peer] {
 				return fmt.Errorf("node %q references unknown node %q", n.ID, peer)
 			}
 			if blank(schema) || blank(description) {
 				return fmt.Errorf("edge %q / %q requires schema and description", n.ID, peer)
 			}
+			if kind != "" && kind != EdgeData && kind != EdgeWiring {
+				return fmt.Errorf("edge %q / %q has invalid kind %q", n.ID, peer, kind)
+			}
 			return nil
 		}
 		for _, edge := range n.Inputs {
-			if err := check(edge.From, edge.Schema, edge.Description); err != nil {
+			if err := check(edge.From, edge.Schema, edge.Description, edge.Kind); err != nil {
 				return err
 			}
 		}
 		for _, edge := range n.Outputs {
-			if err := check(edge.To, edge.Schema, edge.Description); err != nil {
+			if err := check(edge.To, edge.Schema, edge.Description, edge.Kind); err != nil {
 				return err
 			}
 		}
@@ -254,10 +266,14 @@ func (t *Topology) adjacency() adjacency {
 	}
 	for _, n := range t.index() {
 		for _, e := range n.Inputs {
-			edge(e.From, n.ID)
+			if edgeKind(e.Kind) == EdgeData {
+				edge(e.From, n.ID)
+			}
 		}
 		for _, e := range n.Outputs {
-			edge(n.ID, e.To)
+			if edgeKind(e.Kind) == EdgeData {
+				edge(n.ID, e.To)
+			}
 		}
 	}
 	for _, ids := range a.upstream {
@@ -324,14 +340,16 @@ func (t *Topology) UndeclaredStores(selected Node) []Anchor {
 	nodes := t.index()
 	writers := make(map[string]bool)
 	declared := make(map[string]bool)
-	if selected.Type == "store" {
-		declared[selected.ID] = true
-	}
 	var visit func(Node)
 	visit = func(n Node) {
 		writers[n.ID] = true
+		if selected.Type == "store" {
+			declared[n.ID] = true
+		}
 		for _, edge := range n.Outputs {
-			declared[edge.To] = true
+			if edgeKind(edge.Kind) == EdgeData {
+				declared[edge.To] = true
+			}
 		}
 		for _, child := range n.Children {
 			visit(child)
@@ -343,7 +361,7 @@ func (t *Topology) UndeclaredStores(selected Node) []Anchor {
 		if n.Type != "store" || declared[n.ID] {
 			continue
 		}
-		if slices.ContainsFunc(n.Inputs, func(input Input) bool { return writers[input.From] }) {
+		if slices.ContainsFunc(n.Inputs, func(input Input) bool { return edgeKind(input.Kind) == EdgeData && writers[input.From] }) {
 			continue
 		}
 		out = append(out, n.Anchors...)

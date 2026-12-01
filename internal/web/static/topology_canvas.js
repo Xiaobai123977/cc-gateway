@@ -165,7 +165,7 @@ const TopologyCanvas = (() => {
       this.element.classList.remove("is-dragging");
       this.nodes = new Map(nodes.map((node) => [node.key, node]));
       this.edges = new Map(edges.map((edge) => [edge.key, edge]));
-      const defaults = layout(nodes, edges);
+      const defaults = layout(nodes, edges.filter((edge) => edge.kind !== "wiring"));
       this.positions = Object.create(null);
       for (const node of nodes) {
         if (node.side) continue;
@@ -217,8 +217,13 @@ const TopologyCanvas = (() => {
       if (store) group.append(icon("database", 12, 12, 19, "graph-store-icon"));
       group.append(
         svg("text", { x: inset, y: 23, class: "graph-node-title" }, shorten(node.name, store ? 21 : 25)),
-        svg("text", { x: inset, y: 46, class: "graph-node-id" }, shorten(node.id, node.count ? 15 : 23)),
+        svg("text", { x: inset, y: 46, class: "graph-node-id" }, shorten(node.id, node.count || node.verify ? 15 : 23)),
       );
+      if (node.verify) {
+        const check = icon("check", 117, 35, 15, "graph-verify");
+        check.append(svg("title", {}, "已配置局部验收"));
+        group.append(check);
+      }
       node.activeMark = svg("circle", { cx: 195, cy: 19, r: 4, class: "graph-active" });
       node.noteMark = noteMark(204, 0);
       group.append(node.activeMark, node.noteMark);
@@ -241,7 +246,8 @@ const TopologyCanvas = (() => {
     }
 
     drawEdge(edge) {
-      const group = svg("g", { class: "graph-edge", "data-graph-edge": edge.key, role: "button", tabindex: 0, "aria-label": edge.from + " → " + edge.to + " · " + edge.schema });
+      const wiring = edge.kind === "wiring";
+      const group = svg("g", { class: wiring ? "graph-edge graph-wiring" : "graph-edge", "data-graph-edge": edge.key, role: "button", tabindex: 0, "aria-label": edge.from + " → " + edge.to + " · " + edge.schema + (wiring ? " · 装配" : "") });
       edge.element = group;
       edge.line = svg("path", { class: "graph-wire", "marker-end": "url(#graph-arrow)" });
       edge.hit = svg("path", { class: "graph-hit" });
@@ -321,8 +327,9 @@ const TopologyCanvas = (() => {
     mark(selection, highlighted, counts, active) {
       const nodeId = selection?.kind === "node" ? selection.key : null;
       const edgeId = selection?.kind === "edge" ? selection.key : null;
-      const upstream = nodeId && highlighted ? lineage(nodeId, this.edges.values(), true) : null;
-      const downstream = upstream ? lineage(nodeId, this.edges.values(), false) : null;
+      const dataEdges = nodeId && highlighted ? [...this.edges.values()].filter((edge) => edge.kind !== "wiring") : null;
+      const upstream = dataEdges ? lineage(nodeId, dataEdges, true) : null;
+      const downstream = dataEdges ? lineage(nodeId, dataEdges, false) : null;
       const paint = (item, selected, groups, count) => {
         const up = upstream?.[groups].has(item.key);
         const down = downstream?.[groups].has(item.key);

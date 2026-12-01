@@ -1,51 +1,67 @@
 {
+  "auxiliary_paths": ["go.sum"],
   "nodes": [
     {
       "id": "gateway",
-      "name": "Task gateway",
+      "name": "任务网关",
       "type": "process",
-      "description": "Runs and tracks delegated tasks.",
+      "description": "接收任务请求，调度执行并汇总任务状态。",
       "inputs": [
         {
           "from": "external",
           "schema": "TaskRequest",
-          "description": "Caller instructions"
+          "description": "调用方提供的任务目标和执行条件。"
+        },
+        {
+          "from": "history",
+          "schema": "TaskSnapshot",
+          "description": "从本地记录恢复任务状态。"
         }
       ],
       "transform": {
-        "summary": "Translate task contracts into monitored runs.",
+        "summary": "为任务分配标识，将执行请求交给执行器，并向调用方返回状态。",
         "constraints": [
-          "Persist stable task identifiers."
+          "同一任务的标识在执行、查询与恢复时保持一致。"
         ]
       },
       "outputs": [
         {
           "to": "external",
           "schema": "TaskSummary",
-          "description": "Task status and result"
+          "description": "返回任务标识、状态和当前可用结果。"
+        },
+        {
+          "to": "runner",
+          "schema": "TaskRequest",
+          "description": "提供任务标识、工作目录和执行提示。"
         }
       ],
       "children": [
         {
           "id": "runner",
-          "name": "Claude runner",
+          "name": "Claude 执行器",
           "type": "process",
-          "description": "Owns headless session execution.",
+          "description": "在指定工作目录执行 Claude Code 会话。",
           "inputs": [
             {
               "from": "gateway",
               "schema": "TaskRequest",
-              "description": "Bound work request"
+              "description": "提供任务标识、工作目录和执行提示。"
+            },
+            {
+              "from": "parser",
+              "schema": "TaskEvent",
+              "description": "提供解析后的事件类型和会话标识。"
             }
           ],
           "transform": {
-            "summary": "Turn streamed CLI frames into task events."
+            "summary": "将 CLI 输出交给解析器，并记录结构化任务事件。"
           },
           "outputs": [
             {
               "to": "history",
               "schema": "TaskEvent",
-              "description": "Events recorded in the task history"
+              "description": "按任务标识写入待保存的事件。"
             }
           ],
           "code_anchors": [
@@ -59,24 +75,24 @@
           "children": [
             {
               "id": "parser",
-              "name": "Stream parser",
+              "name": "流式输出解析器",
               "type": "process",
-              "description": "Parses newline-delimited CLI events.",
+              "description": "解析 Claude Code 输出的逐行 JSON。",
               "inputs": [
                 {
                   "from": "external",
                   "schema": "StreamJSON",
-                  "description": "CLI frames"
+                  "description": "Claude Code 输出的 JSON 事件。"
                 }
               ],
               "transform": {
-                "summary": "Extract the structured event and session ID."
+                "summary": "提取事件类型、会话标识和可用结果。"
               },
               "outputs": [
                 {
                   "to": "runner",
                   "schema": "TaskEvent",
-                  "description": "Parsed CLI frame"
+                  "description": "提供解析后的事件类型和会话标识。"
                 }
               ],
               "code_anchors": [
@@ -92,21 +108,21 @@
         },
         {
           "id": "history",
-          "name": "Task history",
+          "name": "任务历史",
           "type": "store",
-          "description": "Stores task events on local disk.",
+          "description": "保存本地任务事件和可恢复的任务状态。",
           "inputs": [
             {
               "from": "runner",
               "schema": "TaskEvent",
-              "description": "Event to persist"
+              "description": "按任务标识写入待保存的事件。"
             }
           ],
           "outputs": [
             {
               "to": "gateway",
               "schema": "TaskSnapshot",
-              "description": "Recovered tasks"
+              "description": "从本地记录恢复任务状态。"
             }
           ],
           "code_anchors": [

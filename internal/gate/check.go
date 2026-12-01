@@ -122,6 +122,13 @@ func check(ctx context.Context, w worktree.Workspace, original *topology.Topolog
 			}
 			scope = append(scope, re)
 		}
+		for _, auxiliary := range original.AuxiliaryPaths {
+			re, err := topology.CompilePath(auxiliary)
+			if err != nil {
+				return report, err
+			}
+			scope = append(scope, re)
+		}
 		for _, anchor := range original.UndeclaredStores(n) {
 			re, err := topology.CompilePath(anchor.Path)
 			if err != nil {
@@ -165,6 +172,13 @@ func check(ctx context.Context, w worktree.Workspace, original *topology.Topolog
 	}
 	schemaMS := time.Since(schemaStart).Milliseconds()
 	report.StaticChecks[1].DurationMS = &schemaMS
+	if candidate == nil && !report.TopologyChanged {
+		// An unbound review can inspect an existing topology without making it mandatory.
+		if t, err := ReadTopology(w.Path); err == nil {
+			candidate = t
+		}
+	}
+	report.LintWarnings = topology.Lint(candidate)
 	if candidateNode.ID != "" {
 		start := time.Now()
 		var err error

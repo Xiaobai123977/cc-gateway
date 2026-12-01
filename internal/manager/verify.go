@@ -16,12 +16,18 @@ import (
 )
 
 type VerifyOptions struct {
+	Scope         string
 	ForceRerun    bool
 	ExtraCommands []string
 	Steps         []topology.VerifyStep
 }
 
 func (m *Manager) Verify(ctx context.Context, id string, options VerifyOptions) (gate.Report, error) {
+	scope, err := topology.NormalizeVerifyScope(options.Scope)
+	if err != nil {
+		return gate.Report{}, err
+	}
+	options.Scope = scope
 	t, err := m.claimReview(id, false, true)
 	if err != nil {
 		return gate.Report{}, err
@@ -92,21 +98,28 @@ func (m *Manager) runGate(ctx context.Context, t *task, options VerifyOptions, c
 		if checkRoot != "" {
 			rootToCheck = checkRoot
 		}
-		if _, err := gate.ReadTopology(rootToCheck); err != nil && (!errors.Is(err, topology.ErrMissing) || tree != nil) {
+		candidate, err := gate.ReadTopology(rootToCheck)
+		if err == nil {
+			report.LintWarnings = topology.Lint(candidate)
+		} else if !errors.Is(err, topology.ErrMissing) || tree != nil {
 			report.Passed = false
 			report.TopologyErrors = []string{runner.Clip(err.Error(), 512)}
 		}
 	}
+	report.Scope = options.Scope
 	report.SetStaticChecks(t.NodeID != "")
 	plan := options.Steps
 	if plan == nil {
-		plan, err = tree.ResolveVerifyPlan(t.NodeID)
+		plan, err = tree.ResolveVerifyPlanForScope(t.NodeID, options.Scope)
 		if err != nil && report.Passed {
 			return report, err
 		}
 	}
 	for i, command := range options.ExtraCommands {
 		plan = append(plan, topology.VerifyStep{Name: fmt.Sprintf("Extra command %d", i+1), Command: command})
+	}
+	if options.Scope == topology.VerifyLocal && len(plan) == 0 {
+		report.VerifyNote = "当前绑定节点没有局部验收步骤。"
 	}
 	if err := topology.ValidateVerifySteps(plan); err != nil {
 		return report, err
