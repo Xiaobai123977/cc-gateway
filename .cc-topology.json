@@ -80,7 +80,7 @@
           "id": "entrypoint",
           "name": "网关命令入口",
           "kind": "service",
-          "summary": "解析运行模式与服务配置，建立退出上下文。",
+          "summary": "解析运行模式与服务配置，按平台监听退出信号。",
           "code_anchors": [
             {
               "path": "cmd/cc-gateway/main.go",
@@ -88,6 +88,10 @@
                 "run",
                 "localRequests"
               ]
+            },
+            {
+              "path": "cmd/cc-gateway/signals_*.go",
+              "symbols": ["shutdownSignals"]
             }
           ]
         },
@@ -103,7 +107,7 @@
               "name": "HTTP 服务启停",
               "kind": "service",
               "summary": "启动 HTTP 服务，取消旧连接和运行中的任务，重启时复用监听配置。",
-              "description": "创建监听器、任务管理器和 HTTP 路由，在重启或退出时清理上一轮服务。",
+              "description": "创建监听器、任务管理器和 HTTP 路由，在重启或退出时清理上一轮服务。前台模式可用 --open 打开仪表盘。",
               "constraints": [
                 "上一轮服务停止后才启动下一轮。"
               ],
@@ -120,6 +124,10 @@
                 },
                 {
                   "path": "cmd/cc-gateway/service_test.go"
+                },
+                {
+                  "path": "internal/tray/open_other.go",
+                  "symbols": ["OpenURL"]
                 }
               ]
             },
@@ -134,7 +142,19 @@
               ],
               "code_anchors": [
                 {
-                  "path": "internal/tray/**"
+                  "path": "internal/tray/tray_windows.go"
+                },
+                {
+                  "path": "internal/tray/clipboard_windows.go"
+                },
+                {
+                  "path": "internal/tray/tray_windows_test.go"
+                },
+                {
+                  "path": "internal/tray/model*.go"
+                },
+                {
+                  "path": "internal/tray/icon.ico"
                 },
                 {
                   "path": "cmd/cc-gateway/icon_windows_amd64.syso"

@@ -195,10 +195,10 @@ Windows 客户端把 `command` 换成 `cc-gateway.exe` 的绝对路径，比如 
 | 工具 | 参数 | 行为 |
 | --- | --- | --- |
 | `topology_view` | `workdir`。可选 `node_id`、`depth`、`validate` | 浏览节点树、动态图例、当前层投影及节点占用。默认校验并返回两层节点。 |
-| `task_diff` | `task_id`。可选 `include_patch`、`max_bytes` | 查看当前改动、最近验收回执和 `gate_stale`。补丁默认关闭，开启时默认最多 16,000 字节。 |
-| `task_verify` | `task_id`。可选 `force_rerun`、`extra_commands`、`verify_steps` | 对待命或已中断的任务运行静态检查和测试，返回精简回执。 |
-| `task_merge` | `task_id`。可选 `commit_message`、`cleanup`、`confirm_contract_unchanged`、`force_rerun`、`skip_verify` | 验收通过后自动提交并串行合入本地分支，默认清理已合入的工作区。 |
-| `task_cleanup` | `task_id`，可选 `force` | 移除非活跃任务的工作区和分支。丢弃未合入提交或本地文件需要 `force: true`。 |
+| `task_diff` | `task_id`。可选 `include_patch`、`max_bytes` | 看当前改动、最近一次验收回执和 `gate_stale`。补丁默认不返回，要的话默认上限 16,000 字节。 |
+| `task_verify` | `task_id`。可选 `force_rerun`、`extra_commands`、`verify_steps` | 给待命或已中断的任务跑静态检查和测试，返回精简回执。 |
+| `task_merge` | `task_id`。可选 `commit_message`、`cleanup`、`confirm_contract_unchanged`、`force_rerun`、`skip_verify` | 验收过了就自动提交，再串行合进本地分支，默认清理合完的工作区。 |
+| `task_cleanup` | `task_id`，可选 `force` | 删掉非活跃任务的工作区和分支。要丢未合入的提交或本地文件，得传 `force: true`。 |
 
 `task_start(node_id=...)` 会启用隔离和节点占用检查，将目标、子树相关的真实连线和允许修改的路径附加到 Claude 的系统提示。合入检查原始节点子树的锚点范围、候选拓扑结构和锚点存活性。常见源码签名变化显示在 `advisories` 中，兼容参数 `confirm_contract_unchanged` 可记录确认。
 
