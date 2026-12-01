@@ -1,0 +1,21 @@
+{
+  "upload_type": "software",
+  "title": "cc-gateway: Topology-Driven Dispatch and Gated Local Merges for Stateless Coding Agents",
+  "description": "<p>cc-gateway lets coding agents work concurrently on one Git repository. Each topology-bound task receives an isolated worktree. A local pull request checks the original write scope, topology and code anchors. Required acceptance steps run by default. The gateway serializes merges per repository and aborts conflicts before they advance the base branch.</p><p>At dispatch, BuildNodeContext projects the selected subtree, incident edges, neighboring nodes and allowed paths from the base commit. A new agent can identify the files and interfaces it owns without replaying the parent conversation. Reviewers can act on three non-blocking diagnostics: <code>flow_dead_end</code> for a possible missing data flow, <code>unclaimed_sibling_file</code> for an uncovered companion file, and <code>missing_dynamic_probe</code> for missing probe evidence or an explanation. Each connection is declared once in the top-level edge list. The engine derives higher-level views from those edges, and the merge gate validates the combined topology before commit.</p><p>The gateway and dashboard ship in one executable per platform. Commercial use of the project's protected source, design documents or release artifacts requires prior written permission from the relevant rights holders. Third-party components retain their own licenses. See the <a href=\"https://github.com/Xiaobai123977/cc-gateway/blob/v0.8.1/README.md\">terms in the release README</a>.</p>",
+  "creators": [
+    {
+      "name": "从, 宸",
+      "orcid": "0009-0007-1810-4771"
+    }
+  ],
+  "keywords": [
+    "multi-agent software engineering",
+    "stateless coding agents",
+    "topology-driven orchestration",
+    "local pull request",
+    "git worktree isolation",
+    "merge gates"
+  ],
+  "access_right": "open",
+  "license": "other-closed"
+}
