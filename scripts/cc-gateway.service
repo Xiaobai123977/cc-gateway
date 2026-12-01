@@ -1,0 +1,21 @@
+[Unit]
+Description=cc-gateway local Claude Code gateway
+Documentation=https://github.com/Xiaobai123977/cc-gateway
+After=network.target
+
+[Service]
+Type=simple
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.local/bin/cc-gateway --no-tray
+Restart=on-failure
+RestartSec=2
+
+# If Claude Code is not on the default service PATH, replace the ExecStart
+# line above with an absolute --claude path, for example:
+# ExecStart=%h/.local/bin/cc-gateway --no-tray --claude /absolute/path/to/claude
+#
+# To keep task metadata across restarts, add --history (replace the line):
+# ExecStart=%h/.local/bin/cc-gateway --no-tray --history %h/.local/share/cc-gateway/history.jsonl
+
+[Install]
+WantedBy=default.target
