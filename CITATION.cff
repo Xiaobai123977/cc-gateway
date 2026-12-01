@@ -7,6 +7,7 @@ authors:
     given-names: "宸"
     orcid: "https://orcid.org/0009-0007-1810-4771"
 version: "v0.8.1"
+doi: "10.5281/zenodo.24718047"
 date-released: "2026-12-01"
 repository-code: "https://github.com/Xiaobai123977/cc-gateway"
 license-url: "https://github.com/Xiaobai123977/cc-gateway/blob/v0.8.1/README.md"

@@ -41,7 +41,7 @@ cc-gateway lets coding agents edit one repository concurrently. Each change that
 
 ## 软件引用 / Software citation
 
-研究中请引用实际使用版本的 Zenodo DOI。 / Cite the Zenodo DOI for the release you used.
+研究中请引用实际使用版本的 Zenodo DOI。 / Cite the Zenodo DOI for the release you used. [v0.8.1 · 10.5281/zenodo.24718047](https://doi.org/10.5281/zenodo.24718047)
 
 ```bibtex
 @misc{ccgateway,
@@ -49,7 +49,7 @@ cc-gateway lets coding agents edit one repository concurrently. Each change that
   title        = {{cc-gateway}: Topology-Driven Dispatch and Gated Local Merges for Stateless Coding Agents},
   year         = {2026},
   howpublished = {Zenodo, software release v0.8.1},
-  doi          = {TODO_ZENODO_DOI},
-  url          = {https://doi.org/TODO_ZENODO_DOI}
+  doi          = {10.5281/zenodo.24718047},
+  url          = {https://doi.org/10.5281/zenodo.24718047}
 }
 ```
