@@ -1,29 +1,12 @@
 package topology
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 )
 
 const MaxVerifySteps = 24
-
-const (
-	VerifyLocal = "local"
-	VerifyFull  = "full"
-)
-
-func NormalizeVerifyScope(scope string) (string, error) {
-	switch scope {
-	case "", VerifyFull:
-		return VerifyFull, nil
-	case VerifyLocal:
-		return VerifyLocal, nil
-	default:
-		return "", fmt.Errorf("scope must be local or full, got %q", scope)
-	}
-}
 
 type VerifySpec struct {
 	InheritRoot *bool        `json:"inherit_root,omitempty" yaml:"inherit_root"`
@@ -93,26 +76,8 @@ func ValidateVerifySteps(steps []VerifyStep) error {
 // ResolveVerifyPlan visits the selected node and then its ancestors. An
 // unbound task uses the document plan and a sole top-level node's plan.
 func (t *Topology) ResolveVerifyPlan(nodeID string) ([]VerifyStep, error) {
-	return t.ResolveVerifyPlanForScope(nodeID, VerifyFull)
-}
-
-func (t *Topology) ResolveVerifyPlanForScope(nodeID, scope string) ([]VerifyStep, error) {
-	scope, err := NormalizeVerifyScope(scope)
-	if err != nil {
-		return nil, err
-	}
 	if t == nil {
 		return nil, nil
-	}
-	if scope == VerifyLocal {
-		if nodeID == "" {
-			return nil, nil
-		}
-		node, err := t.Node(nodeID)
-		if err != nil || node.Verify == nil {
-			return nil, err
-		}
-		return node.Verify.Steps, ValidateVerifySteps(node.Verify.Steps)
 	}
 	var path []*VerifySpec
 	if nodeID == "" {
@@ -135,8 +100,7 @@ func (t *Topology) ResolveVerifyPlanForScope(nodeID, scope string) ([]VerifyStep
 		}
 	}
 	path = append(path, t.Verify)
-	seenNames := make(map[string]bool)
-	executions := make(map[string]int)
+	seen := make(map[string]bool)
 	var out []VerifyStep
 	for _, spec := range path {
 		if spec == nil {
@@ -144,41 +108,14 @@ func (t *Topology) ResolveVerifyPlanForScope(nodeID, scope string) ([]VerifyStep
 		}
 		for _, step := range spec.Steps {
 			name := strings.TrimSpace(step.Name)
-			key := step.executionKey()
-			if previous, ok := executions[key]; ok {
-				// A shared command still needs to satisfy the inherited gate.
-				if step.IsRequired() {
-					out[previous].Required = nil
-					if step.Timeout() < out[previous].Timeout() {
-						out[previous].TimeoutSec = step.TimeoutSec
-					}
-				}
-				seenNames[name] = true
-				continue
+			if !seen[name] {
+				seen[name] = true
+				out = append(out, step)
 			}
-			if seenNames[name] {
-				continue
-			}
-			seenNames[name] = true
-			executions[key] = len(out)
-			out = append(out, step)
 		}
 		if spec.InheritRoot != nil && !*spec.InheritRoot {
 			break
 		}
 	}
 	return out, ValidateVerifySteps(out)
-}
-
-func (s VerifyStep) executionKey() string {
-	dir := s.WorkdirRel
-	if dir == "." {
-		dir = ""
-	}
-	// Arguments and shell text are literal. Inherited environment is common to the whole plan.
-	key, _ := json.Marshal(struct {
-		Argv         []string
-		Command, Dir string
-	}{s.Argv, s.Command, dir})
-	return string(key)
 }

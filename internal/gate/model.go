@@ -27,10 +27,6 @@ type Report struct {
 	VerifyError     string       `json:"verify_error,omitempty"`
 	VerifySteps     []StepResult `json:"verify_steps"`
 	LogRun          string       `json:"log_run,omitempty"`
-	Scope           string       `json:"scope,omitempty"`
-	VerifyNote      string       `json:"verify_note,omitempty"`
-
-	LintWarnings []topology.LintWarning `json:"lint_warnings,omitempty"`
 }
 
 type Check struct {

@@ -50,8 +50,8 @@ func (r *Report) SetStaticChecks(bound bool) {
 	}
 }
 
-func (r Report) Matches(tree, plan, scope string) bool {
-	return tree != "" && scope != "" && r.TreeHash == tree && r.PlanHash == plan && r.Scope == scope
+func (r Report) Matches(tree, plan string) bool {
+	return tree != "" && r.TreeHash == tree && r.PlanHash == plan
 }
 
 // RunVerification completes the dynamic stage and publishes immutable
@@ -67,7 +67,7 @@ func RunVerification(ctx context.Context, report Report, plan []topology.VerifyS
 	if !report.Passed || skip || len(plan) == 0 {
 		return report, nil
 	}
-	if !force && prior != nil && prior.Passed && prior.VerifyStatus == "passed" && prior.Matches(report.TreeHash, report.PlanHash, report.Scope) {
+	if !force && prior != nil && prior.Passed && prior.VerifyStatus == "passed" && prior.Matches(report.TreeHash, report.PlanHash) {
 		report.VerifyStatus, report.Cached, report.CheckedAt = "passed", true, prior.CheckedAt
 		report.VerifySteps, report.LogRun = slices.Clone(prior.VerifySteps), prior.LogRun
 		return report, nil

@@ -6,15 +6,9 @@ const (
 )
 
 type Topology struct {
-	Nodes          []Node      `json:"nodes" yaml:"nodes"`
-	Verify         *VerifySpec `json:"verify,omitempty" yaml:"verify"`
-	AuxiliaryPaths []string    `json:"auxiliary_paths,omitempty" yaml:"auxiliary_paths"`
+	Nodes  []Node      `json:"nodes" yaml:"nodes"`
+	Verify *VerifySpec `json:"verify,omitempty" yaml:"verify"`
 }
-
-const (
-	EdgeData   = "data"
-	EdgeWiring = "wiring"
-)
 
 type Node struct {
 	ID          string      `json:"id" yaml:"id"`
@@ -33,21 +27,12 @@ type Input struct {
 	From        string `json:"from" yaml:"from"`
 	Schema      string `json:"schema" yaml:"schema"`
 	Description string `json:"description" yaml:"description"`
-	Kind        string `json:"kind,omitempty" yaml:"kind"`
 }
 
 type Output struct {
 	To          string `json:"to" yaml:"to"`
 	Schema      string `json:"schema" yaml:"schema"`
 	Description string `json:"description" yaml:"description"`
-	Kind        string `json:"kind,omitempty" yaml:"kind"`
-}
-
-func edgeKind(kind string) string {
-	if kind == "" {
-		return EdgeData
-	}
-	return kind
 }
 
 type Transform struct {

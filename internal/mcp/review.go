@@ -34,7 +34,6 @@ type mergeArgs struct {
 
 type verifyArgs struct {
 	ID            string                `json:"task_id"`
-	Scope         string                `json:"scope,omitempty" jsonschema:"local runs steps declared on the bound node; full includes inherited steps (default full)"`
 	ForceRerun    bool                  `json:"force_rerun,omitempty"`
 	ExtraCommands []string              `json:"extra_commands,omitempty" jsonschema:"Additional verification commands executed with the local OS shell"`
 	Steps         []topology.VerifyStep `json:"verify_steps,omitempty" jsonschema:"Override the declared verification plan for this call"`
@@ -75,7 +74,7 @@ func registerReview(s *sdk.Server, tasks *manager.Manager) {
 		return tasks.Diff(ctx, args.ID, maxBytes)
 	})
 	add(s, "task_verify", "Run static checks and verification commands for an idle or aborted task.", func(ctx context.Context, args verifyArgs) (gate.Report, error) {
-		return tasks.Verify(ctx, args.ID, manager.VerifyOptions{Scope: args.Scope, ForceRerun: args.ForceRerun, ExtraCommands: args.ExtraCommands, Steps: args.Steps})
+		return tasks.Verify(ctx, args.ID, manager.VerifyOptions{ForceRerun: args.ForceRerun, ExtraCommands: args.ExtraCommands, Steps: args.Steps})
 	})
 	add(s, "task_merge", "Commit and merge an idle isolated task into its local base branch after passing the gate.", func(ctx context.Context, args mergeArgs) (manager.ReviewMerge, error) {
 		return tasks.MergeWithOptions(ctx, args.ID, args.Message, manager.MergeOptions{

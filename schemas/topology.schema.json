@@ -8,11 +8,6 @@
   ],
   "properties": {
     "verify": {"$ref": "#/$defs/verify"},
-    "auxiliary_paths": {
-      "type": "array",
-      "description": "仓库级辅助可写路径。沿用锚点的路径与通配符语法，不包含在节点代码上下文中。",
-      "items": {"$ref": "#/$defs/anchor_path"}
-    },
     "nodes": {
       "type": "array",
       "minItems": 1,
@@ -95,8 +90,7 @@
           ]
         },
         "description": {
-          "$ref": "#/$defs/text",
-          "description": "用当前稳态事实（As-Is）说明模块职责或存储内容。演进历史、计划和内部调参留在提交记录、ADR 或实现中。"
+          "$ref": "#/$defs/text"
         },
         "inputs": {
           "type": "array",
@@ -152,27 +146,14 @@
           },
           "then": {
             "properties": {
+              "verify": false,
               "children": {
-                "items": {"$ref": "#/$defs/store"}
+                "maxItems": 0
               }
-            },
-            "if": {
-              "required": ["children"],
-              "properties": {"children": {"minItems": 1}}
-            },
-            "then": {"properties": {"verify": false}}
+            }
           }
         }
       ]
-    },
-    "store": {
-      "$ref": "#/$defs/node",
-      "properties": {"type": {"const": "store"}}
-    },
-    "edge_kind": {
-      "enum": ["", "data", "wiring"],
-      "default": "data",
-      "description": "data 表示运行期数据流，wiring 表示启动期装配。缺省或空字符串按 data 处理。"
     },
     "input": {
       "type": "object",
@@ -186,14 +167,11 @@
         "from": {
           "$ref": "#/$defs/id"
         },
-        "kind": {"$ref": "#/$defs/edge_kind"},
         "schema": {
-          "$ref": "#/$defs/text",
-          "description": "记录当前输入的协议、数据形状或字段语义。使用稳定的契约名称，只保留对调用方有约束的约定。"
+          "$ref": "#/$defs/text"
         },
         "description": {
-          "$ref": "#/$defs/text",
-          "description": "说明当前输入由谁提供、在何时使用以及它的业务含义。省略历史演进和内部调参。"
+          "$ref": "#/$defs/text"
         }
       }
     },
@@ -209,14 +187,11 @@
         "to": {
           "$ref": "#/$defs/id"
         },
-        "kind": {"$ref": "#/$defs/edge_kind"},
         "schema": {
-          "$ref": "#/$defs/text",
-          "description": "记录当前输出的协议、数据形状或字段语义。使用稳定的契约名称，只保留对接收方有约束的约定。"
+          "$ref": "#/$defs/text"
         },
         "description": {
-          "$ref": "#/$defs/text",
-          "description": "说明当前输出交给谁、在何种条件下产生以及它的业务含义。省略历史演进和内部调参。"
+          "$ref": "#/$defs/text"
         }
       }
     },
@@ -228,22 +203,15 @@
       ],
       "properties": {
         "summary": {
-          "$ref": "#/$defs/text",
-          "description": "描述模块当前如何把输入转换为输出，以及对调用者可见的结果。省略版本代号、历史过程和实现参数。"
+          "$ref": "#/$defs/text"
         },
         "constraints": {
           "type": "array",
-          "description": "只记录当前架构红线和对外协议契约，例如安全边界、隔离、并发、幂等、状态机及哨兵值约定。省略缓冲大小、节流周期、重试次数和组件计数等内部细节。",
           "items": {
             "$ref": "#/$defs/text"
           }
         }
       }
-    },
-    "anchor_path": {
-      "type": "string",
-      "maxLength": 512,
-      "pattern": "^(?!.*(?:^|/)(?:\\.{1,2}|\\.[gG][iI][tT])(?:/|$))[^/\\\\:\\r\\n]+(?:/[^/\\\\:\\r\\n]+)*/?$"
     },
     "anchor": {
       "type": "object",
@@ -253,7 +221,9 @@
       ],
       "properties": {
         "path": {
-          "$ref": "#/$defs/anchor_path"
+          "type": "string",
+          "maxLength": 512,
+          "pattern": "^(?!.*(?:^|/)(?:\\.{1,2}|\\.[gG][iI][tT])(?:/|$))[^/\\\\:\r\n]+(?:/[^/\\\\:\r\n]+)*/?$"
         },
         "symbols": {
           "type": "array",

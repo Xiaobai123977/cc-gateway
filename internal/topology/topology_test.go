@@ -47,11 +47,7 @@ func TestInvalidTopology(t *testing.T) {
 	}{
 		{"dangling", "unknown node", func(t *Topology) { t.Nodes[0].Outputs[0].To = "missing" }},
 		{"duplicate", "duplicate node", func(t *Topology) { t.Nodes[0].Children[0].ID = "gateway" }},
-		{"store process descendant", "cannot contain process descendant", func(t *Topology) {
-			t.Nodes[0].Children[1].Children = []Node{{ID: "group", Type: "store", Name: "Group", Description: "Storage", Children: []Node{{ID: "new", Type: "process", Name: "New", Description: "Process"}}}}
-		}},
-		{"invalid edge kind", "invalid kind", func(t *Topology) { t.Nodes[0].Inputs[0].Kind = "other" }},
-		{"invalid auxiliary", "auxiliary_paths[0]", func(t *Topology) { t.AuxiliaryPaths = []string{"../go.sum"} }},
+		{"store children", "cannot have children", func(t *Topology) { t.Nodes[0].Children[1].Children = []Node{{ID: "new"}} }},
 		{"process transform", "requires transform", func(t *Topology) { t.Nodes[0].Transform = nil }},
 		{"path traversal", "invalid anchor path", func(t *Topology) { t.Nodes[0].Anchors = []Anchor{{Path: "src/../.git"}} }},
 	} {
@@ -62,40 +58,6 @@ func TestInvalidTopology(t *testing.T) {
 				t.Fatalf("validate: %v", err)
 			}
 		})
-	}
-}
-
-func TestStoreGroupingAndWiring(t *testing.T) {
-	tree := example(t)
-	root := &tree.Nodes[0]
-	history := &root.Children[1]
-	history.Children = []Node{{ID: "archive", Name: "Archive", Type: "store", Description: "Archived events", Anchors: []Anchor{{Path: "archive.json"}}}}
-	history.Children[0].Verify = &VerifySpec{Steps: []VerifyStep{{Name: "archive fixture", Argv: []string{"go", "test"}}}}
-	root.Outputs = append(root.Outputs, Output{To: "archive", Schema: "Handle", Description: "Inject storage handle", Kind: EdgeWiring})
-	history.Children[0].Inputs = []Input{{From: root.ID, Schema: "Handle", Description: "Receive storage handle", Kind: EdgeWiring}}
-	tree.AuxiliaryPaths = []string{"go.sum", "docs/**"}
-	if err := tree.Validate(); err != nil {
-		t.Fatal(err)
-	}
-	view, err := tree.View("archive", 1, nil)
-	if err != nil || len(view) != 1 || len(view[0].Upstream) != 0 || len(view[0].Inputs) != 1 {
-		t.Fatalf("wiring visibility: %+v, %v", view, err)
-	}
-	contract, prompt, err := tree.BuildNodeContext("history")
-	if err != nil || strings.Contains(prompt, "go.sum") || !strings.Contains(prompt, "archive.json") || len(contract.Neighbors) == 0 {
-		t.Fatalf("group contract: %+v %v", contract, err)
-	}
-	if paths := tree.UndeclaredStores(*history); len(paths) != 0 {
-		t.Fatalf("selected group should permit its stores: %v", paths)
-	}
-	for _, warning := range Lint(tree) {
-		if warning.Edge != nil && (warning.Edge.From == "archive" || warning.Edge.To == "archive") {
-			t.Fatalf("wiring must not imply a data edge: %+v", warning)
-		}
-	}
-	history.Verify = history.Children[0].Verify
-	if err := tree.Validate(); err == nil || !strings.Contains(err.Error(), "store group") {
-		t.Fatalf("accepted a verification plan on a store group: %v", err)
 	}
 }
 

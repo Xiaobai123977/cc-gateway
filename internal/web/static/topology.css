@@ -37,8 +37,6 @@
 .topology-tools { display: flex; align-items: center; gap: 5px; flex: none; }
 .topo-action { display: inline-flex; gap: 6px; align-items: center; justify-content: center; white-space: nowrap; }
 .topo-action .icon, .topology-tools .icon { width: 14px; height: 14px; }
-.topology-wiring-toggle { display: inline-flex; align-items: center; gap: 4px; padding: 0 4px; white-space: nowrap; color: var(--secondary); font-size: 12px; }
-.topology-wiring-toggle input { margin: 0; accent-color: var(--upstream); }
 .topology-workspace {
   --board-height: clamp(460px, calc(100dvh - 256px), 860px);
   display: grid;
@@ -85,7 +83,6 @@
 .graph-boundary-label { fill: var(--secondary); font-size: 11px; }
 .graph-store-icon, .graph-warning { fill: none; stroke: var(--store); stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
 .graph-warning { stroke: #d3aa69; }
-.graph-verify { fill: none; stroke: var(--running); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .graph-active { visibility: hidden; fill: var(--running); transform-box: fill-box; transform-origin: center; }
 .graph-active.is-visible { visibility: visible; animation: graph-pulse 1.8s ease-out infinite; }
 @keyframes graph-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 55% { opacity: .55; transform: scale(1.32); } }
@@ -99,9 +96,6 @@
 .graph-hit { stroke: transparent; stroke-width: 14; }
 .graph-edge-label rect { fill: #151515; stroke: #373737; stroke-width: .8; }
 .graph-edge-label text { fill: #dadada; font-size: 10px; }
-.graph-wiring { --wire: #737985; }
-.graph-wiring .graph-wire { stroke-dasharray: 5 4; }
-.graph-wiring .graph-edge-label text { fill: #a8adb8; }
 .graph-edge.is-upstream.is-downstream .graph-wire { stroke-dasharray: 6 3; }
 .graph-node.is-upstream { --node-stroke: var(--upstream); }
 .graph-node.is-downstream { --node-stroke: var(--downstream); }
@@ -150,7 +144,6 @@
 .topology-contract-section strong { font-size: 12px; font-weight: 650; }
 .topology-contract-section p { color: var(--secondary); }
 .topology-contract-section .topology-warning-text { color: var(--store); }
-.topology-copy-diagnostic { margin-top: 5px; font-size: 11px; }
 .topology-contract-item + .topology-contract-item { margin-top: 3px; }
 .topology-peer { padding: 5px 7px; border: 1px solid var(--line); border-radius: 4px; }
 .topology-peer summary { cursor: pointer; color: var(--secondary); }

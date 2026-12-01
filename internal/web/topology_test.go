@@ -70,7 +70,7 @@ func TestRecentReposHTTP(t *testing.T) {
 	a := newTopologyRepo(t)
 	b := newTopologyRepo(t)
 	invalid := newTopologyRepo(t)
-	node := topology.Node{ID: "leaf", Name: "Leaf", Type: "store", Description: "Legacy leaf data"}
+	node := topology.Node{ID: "leaf", Name: "Leaf", Type: "store", Description: "Leaf data"}
 	for i := topology.MaxDepth - 1; i >= 1; i-- {
 		node = topology.Node{
 			ID: "level-" + strings.Repeat("a", i), Name: "Review tree", Type: "process", Description: "Review step",
@@ -79,15 +79,8 @@ func TestRecentReposHTTP(t *testing.T) {
 	}
 	writeTopology(t, a, []topology.Node{node})
 	writeTopology(t, b, []topology.Node{
-		{ID: "a", Name: "A", Type: "store", Description: "A data",
-			Outputs: []topology.Output{{To: "b", Schema: "Handle", Description: "Provide handle", Kind: topology.EdgeWiring}},
-			Children: []topology.Node{{ID: "a1", Name: "A storage", Type: "store", Description: "A storage",
-				Outputs: []topology.Output{{To: "b1", Schema: "Event", Description: "Write event"}}}}},
-		{ID: "b", Name: "B", Type: "store", Description: "B data",
-			Inputs: []topology.Input{{From: "a", Schema: "Handle", Description: "Receive handle", Kind: topology.EdgeWiring}},
-			Children: []topology.Node{{ID: "b1", Name: "B storage", Type: "store", Description: "B storage",
-				Inputs: []topology.Input{{From: "a1", Schema: "Event", Description: "Store event"}},
-				Verify: &topology.VerifySpec{Steps: []topology.VerifyStep{{Name: "Check storage", Argv: []string{"go", "test"}}}}}}},
+		{ID: "a", Name: "A", Type: "store", Description: "A data"},
+		{ID: "b", Name: "B", Type: "store", Description: "B data"},
 	})
 	load(invalid, "", false)
 	if err := os.WriteFile(filepath.Join(invalid, topology.JSONFile), []byte(`{"nodes":[]}`), 0o600); err != nil {
@@ -103,22 +96,11 @@ func TestRecentReposHTTP(t *testing.T) {
 	if len(shallow.Nodes[0].Children) != 1 || len(shallow.Nodes[0].Children[0].Children) != 0 {
 		t.Fatal("existing default depth changed")
 	}
-	typed := load(b, "", true)
-	if len(typed.LintWarnings) != 1 || typed.LintWarnings[0].Code != "hierarchy-edge-missing" ||
-		typed.LintWarnings[0].Edge == nil || *typed.LintWarnings[0].Edge != (topology.LintEdge{From: "a", To: "b"}) ||
-		typed.LintWarnings[0].DerivedFrom == nil || *typed.LintWarnings[0].DerivedFrom != (topology.LintEdge{From: "a1", To: "b1"}) ||
-		typed.Nodes[0].Outputs[0].Kind != topology.EdgeWiring || typed.Nodes[1].Children[0].Verify == nil {
-		t.Fatalf("incorrect review metadata: %+v", typed)
-	}
-	rootB := typed.RepoRoot
+	rootB := load(b, "", true).RepoRoot
 	if got := list(); len(got) != 2 || got[0].Workdir != rootB || got[0].Name != filepath.Base(rootB) {
 		t.Fatalf("unexpected ordering or fallback name: %+v", got)
 	}
 	full := load(a, "&full=1", true)
-	if len(full.LintWarnings) != 1 || full.LintWarnings[0].NodeID != "leaf" ||
-		full.LintWarnings[0].Field != "description" || full.LintWarnings[0].Excerpt != "Legacy" {
-		t.Fatalf("incorrect lint warnings in topology API: %+v", full.LintWarnings)
-	}
 	last, levels := full.Nodes[0], 1
 	for len(last.Children) > 0 {
 		last = last.Children[0]

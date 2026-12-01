@@ -76,12 +76,6 @@ func gateFixture(t *testing.T, mode string) (*Manager, context.Context, string, 
 	tree.Verify = &topology.VerifySpec{Steps: []topology.VerifyStep{
 		{Name: "test behavior", Argv: []string{executable, "-test.run=^TestGateCommand$"}, TimeoutSec: &timeout},
 	}}
-	switch mode {
-	case "scope-distinct":
-		tree.Nodes[0].Verify = &topology.VerifySpec{Steps: []topology.VerifyStep{{Name: "local smoke", Command: "echo local"}}}
-	case "scope-identical":
-		tree.Nodes[0].Verify = &topology.VerifySpec{Steps: tree.Verify.Steps}
-	}
 	content, err := json.Marshal(tree)
 	if err != nil {
 		t.Fatal(err)
@@ -211,41 +205,4 @@ func TestOptionalShellChecksAndForceRerun(t *testing.T) {
 		merged.Gate.VerifyStatus != "skipped" || merged.Gate.Cached {
 		t.Fatalf("skip verification: %+v, %v", merged, err)
 	}
-}
-
-func TestLocalVerificationCannotSatisfyMerge(t *testing.T) {
-	t.Run("local excludes an inherited failing step", func(t *testing.T) {
-		m, ctx, dir, count, task := gateFixture(t, "scope-distinct")
-		base := gitTest(t, dir, "rev-parse", "HEAD")
-		put(t, task.WorktreePath, "a.go", "package example\n\nfunc Alpha() int { return 7 }\n")
-		local, err := m.Verify(ctx, task.ID, VerifyOptions{Scope: topology.VerifyLocal})
-		if err != nil || !local.Passed || local.Scope != topology.VerifyLocal || len(local.VerifySteps) != 1 || local.VerifySteps[0].Name != "local smoke" {
-			t.Fatalf("local verify: %+v, %v", local, err)
-		}
-		if _, err := os.Stat(count); !os.IsNotExist(err) {
-			t.Fatalf("local verify ran the root command: %v", err)
-		}
-		merged, err := m.MergeWithOptions(ctx, task.ID, "", MergeOptions{})
-		if err != nil || merged.Status != "gate_failed" || merged.Stage != "verify" || merged.Gate == nil ||
-			merged.Gate.Scope != topology.VerifyFull || merged.Gate.Cached || len(merged.Gate.VerifySteps) != 2 ||
-			merged.Gate.VerifySteps[1].Status != "failed" || gitTest(t, dir, "rev-parse", "HEAD") != base {
-			t.Fatalf("merge: %+v, %v", merged, err)
-		}
-	})
-	t.Run("identical plan still runs again for full verification", func(t *testing.T) {
-		m, ctx, _, count, task := gateFixture(t, "scope-identical")
-		put(t, task.WorktreePath, "a.go", "package example\n\nfunc Alpha() int { return 2 }\n")
-		local, err := m.Verify(ctx, task.ID, VerifyOptions{Scope: topology.VerifyLocal})
-		if err != nil || !local.Passed || local.Cached {
-			t.Fatalf("local verify: %+v, %v", local, err)
-		}
-		merged, err := m.MergeWithOptions(ctx, task.ID, "", MergeOptions{})
-		if err != nil || merged.Status != "merged" || merged.Gate == nil || merged.Gate.Scope != topology.VerifyFull ||
-			merged.Gate.Cached || merged.Gate.PlanHash != local.PlanHash || merged.Gate.TreeHash != local.TreeHash {
-			t.Fatalf("merge: %+v, %v", merged, err)
-		}
-		if data, err := os.ReadFile(count); err != nil || string(data) != "run\nrun\n" {
-			t.Fatalf("expected both scopes to execute: %q, %v", data, err)
-		}
-	})
 }

@@ -126,8 +126,6 @@ type TopologyView struct {
 	Nodes    []topology.ViewNode `json:"nodes"`
 	Valid    *bool               `json:"valid,omitempty"`
 	Errors   []string            `json:"validation_errors,omitempty"`
-
-	LintWarnings []topology.LintWarning `json:"lint_warnings,omitempty"`
 }
 
 func (m *Manager) TopologyView(ctx context.Context, dir, id string, depth int, validate bool) (TopologyView, error) {
@@ -168,7 +166,6 @@ func (m *Manager) TopologyView(ctx context.Context, dir, id string, depth int, v
 	}
 	m.mu.Unlock()
 	out.Nodes, err = tree.View(id, depth, func(id string) bool { return occupied[id] })
-	out.LintWarnings = topology.Lint(tree)
 	return out, err
 }
 
@@ -267,9 +264,7 @@ func (m *Manager) Diff(ctx context.Context, id string, maxBytes int) (DiffResult
 		out.LastGate = t.report
 		out.GateStale = tree != t.report.TreeHash || !out.Gate.Passed
 		if !out.GateStale {
-			warnings := out.Gate.LintWarnings
 			out.Gate = *t.report
-			out.Gate.LintWarnings = warnings
 		}
 	}
 	if out.LastGate == nil && t.PRStatus != "merged" {
@@ -311,7 +306,7 @@ func (m *Manager) MergeWithOptions(ctx context.Context, id, message string, opti
 	w := *t.workspace
 	unlock := m.git.Lock(w.Repo)
 	defer unlock()
-	report, err := m.runGate(ctx, t, VerifyOptions{Scope: topology.VerifyFull, ForceRerun: options.ForceRerun}, options.Confirmed, options.SkipVerify)
+	report, err := m.runGate(ctx, t, VerifyOptions{ForceRerun: options.ForceRerun}, options.Confirmed, options.SkipVerify)
 	stage := "static"
 	if report.VerifyStatus == "failed" {
 		stage = "verify"

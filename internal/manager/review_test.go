@@ -285,7 +285,6 @@ func TestBroadAnchorCannotWriteUndeclaredStore(t *testing.T) {
 	tree.Nodes[0].Anchors[0].Path = "*.go"
 	tree.Nodes[1].Type = "store"
 	tree.Nodes[1].Transform = nil
-	tree.AuxiliaryPaths = []string{"*.go", "go.sum"}
 	data, err := json.Marshal(tree)
 	if err != nil {
 		t.Fatal(err)
@@ -295,42 +294,10 @@ func TestBroadAnchorCannotWriteUndeclaredStore(t *testing.T) {
 	task := isolated(t, m, ctx, dir, "alpha")
 	r := nextRun(t, ctx, executor)
 	put(t, task.WorktreePath, "b.go", "package example\n\nfunc Beta() int { return 9 }\n")
-	put(t, task.WorktreePath, "go.sum", "fixture\n")
 	doneRound(t, m, ctx, task, r)
 	merge, err := m.Merge(ctx, task.ID, "", true, true)
 	if err != nil || merge.Status != "drift_violation" || merge.Gate == nil ||
 		len(merge.Gate.OutOfBounds) != 1 || merge.Gate.OutOfBounds[0] != "b.go" {
 		t.Fatalf("store write: %+v %v", merge, err)
-	}
-}
-
-func TestAuxiliaryPermissionsComeFromBase(t *testing.T) {
-	m, executor, ctx := fixture(t, "")
-	dir := repoFixture(t, true)
-	tree, err := topology.Load(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	write := func(root string) {
-		t.Helper()
-		data, err := json.Marshal(tree)
-		if err != nil {
-			t.Fatal(err)
-		}
-		put(t, root, topology.JSONFile, string(data))
-	}
-	tree.AuxiliaryPaths = []string{"go.sum"}
-	write(dir)
-	gitTest(t, dir, "commit", "-am", "declare auxiliary paths")
-	task := isolated(t, m, ctx, dir, "alpha")
-	run := nextRun(t, ctx, executor)
-	put(t, task.WorktreePath, "go.sum", "fixture")
-	put(t, task.WorktreePath, "secret.txt", "fixture")
-	tree.AuxiliaryPaths = append(tree.AuxiliaryPaths, "secret.txt")
-	write(task.WorktreePath)
-	doneRound(t, m, ctx, task, run)
-	out, err := m.Diff(ctx, task.ID, 0)
-	if err != nil || out.Gate.Passed || len(out.Gate.OutOfBounds) != 1 || out.Gate.OutOfBounds[0] != "secret.txt" {
-		t.Fatalf("diff: %+v, %v", out, err)
 	}
 }
