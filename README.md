@@ -1,17 +1,42 @@
 # cc-gateway
 
-用 Go 构建的本地 Claude Code 任务网关。主 Agent 通过 MCP 异步调度 Claude Code CLI。内嵌仪表盘可查看任务进展、审阅仓库拓扑和整理批注。
+用 Go 编写的本地 Claude Code 任务网关。主 Agent 通过 MCP 异步派发 Claude Code CLI 任务，内嵌仪表盘用来查看任务、审阅仓库拓扑和记录批注。Windows 版带托盘，Linux 版提供静态二进制、安装脚本和 systemd 用户服务。
 
 ## 快速开始
 
-1. **启动网关。** 下载 [Windows x64 绿色版](https://github.com/Xiaobai123977/cc-gateway/releases/latest/download/cc-gateway.exe)，双击 `cc-gateway.exe`。启动后会打开[本地仪表盘](http://127.0.0.1:8765/)。只试用托盘和仪表盘，到这里就可以了。
+### Linux
+
+1. **安装并启动网关。** 安装脚本默认装到 `~/.local/bin`，Release 带 `SHA256SUMS` 时会校验。
+
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/Xiaobai123977/cc-gateway/main/scripts/install.sh | sh
+   ~/.local/bin/cc-gateway --open
+   ```
+
+   `--open` 用 `xdg-open` 打开[本地仪表盘](http://127.0.0.1:8765/)，装到别的目录就改前面的路径。在服务器上可以不传这个参数，直接访问地址。也可以从 Releases 下载 `cc-gateway-linux-amd64` 或 `cc-gateway-linux-arm64`，`chmod +x` 后运行。只想看仪表盘的话，做完这一步就行。
+2. **让 Codex 调用网关。** 保持网关运行。实际派发任务前，确保本机已安装并登录 Claude Code。
+
+   ```sh
+   codex mcp add cc-gateway --url http://127.0.0.1:8765/mcp
+   ```
+
+3. **安装编排 Skill（可选）。** MCP 负责提供工具；[cc-orchestrator](skills/cc-orchestrator/SKILL.md) 给 Codex 一套使用这些工具的工作流程。
+
+   ```sh
+   mkdir -p ~/.agents/skills/cc-orchestrator
+   curl -fsSL 'https://raw.githubusercontent.com/Xiaobai123977/cc-gateway/main/skills/cc-orchestrator/SKILL.md' -o ~/.agents/skills/cc-orchestrator/SKILL.md
+   ```
+
+### Windows
+
+1. **启动网关。** 下载 [Windows x64 绿色版](https://github.com/Xiaobai123977/cc-gateway/releases/latest/download/cc-gateway.exe)，双击 `cc-gateway.exe`，启动后会打开[本地仪表盘](http://127.0.0.1:8765/)。只想看托盘和仪表盘的话，做完这一步就行。
 2. **让 Codex 调用网关。** 保持网关运行，在 PowerShell 执行下面的命令。实际派发任务前，确保本机已安装并登录 Claude Code。
 
    ```powershell
    codex mcp add cc-gateway --url http://127.0.0.1:8765/mcp
    ```
 
-3. **安装编排 Skill（可选）。** MCP 提供工具。[cc-orchestrator](skills/cc-orchestrator/SKILL.md) 给 Codex 提供使用这些工具的工作流程。
+3. **安装编排 Skill（可选）。** MCP 负责提供工具；[cc-orchestrator](skills/cc-orchestrator/SKILL.md) 给 Codex 一套使用这些工具的工作流程。
 
    ```powershell
    $skillDir = Join-Path $HOME '.agents/skills/cc-orchestrator'
@@ -23,15 +48,17 @@
 
 ### 让 Codex 主动参考 Skill
 
-安装后，Agent 仍可能不会主动加载 Skill。自动选择取决于提示和 Skill 描述，例如「生成项目拓扑」有时会被理解为写一份 Mermaid 架构文档。经常用 cc-gateway 时，建议把下面这条偏好加到 Codex 的全局 `~/.codex/AGENTS.md`。如果配置了 `CODEX_HOME`，请使用该目录下的全局指引文件。
+安装 cc-gateway 之后，Agent 仍然可能不会自己加载这个 Skill，因为 Agent 是否自动加载取决于提示和 Skill 描述，比如「生成项目拓扑」有时会被理解成写一份 Mermaid 架构文档。经常用 cc-gateway 的话，可以把下面这句加到 Codex 的全局 `~/.codex/AGENTS.md`（配置了 `CODEX_HOME` 就用那个目录下的全局指引文件）。
 
 > 处理软件开发任务，或在用户明确要求生成、更新或审查项目拓扑、开展多智能体协作或使用子代理时，先参考 `$cc-orchestrator` Skill，再按任务范围和授权决定是否委派。
 
-单次任务可以在提示里显式指定 Skill，例如「`$cc-orchestrator` 根据源码生成项目完整拓扑，输出仓库根目录的 `.cc-topology.json`，并用 `topology_view` 校验」。
+单次任务可以在提示里点名 Skill，比如「`$cc-orchestrator` 根据源码生成项目完整拓扑，输出仓库根目录的 `.cc-topology.json`，并用 `topology_view` 校验」。
 
 ## 编译与启动
 
-需要 Go 1.25 或更新版本。真实任务使用本机已安装、已授权的 Claude Code CLI 及其现有认证和权限配置。
+需要 Go 1.25 或更新版本。真实任务用的是本机已安装、已授权的 Claude Code CLI，以及它现有的认证和权限配置。
+
+Windows：
 
 ```powershell
 go test ./...
@@ -40,24 +67,74 @@ go build -trimpath -o bin/cc-gateway.exe ./cmd/cc-gateway
 .\bin\cc-gateway.exe --no-tray
 ```
 
-macOS / Linux 使用 `go build -trimpath -o bin/cc-gateway ./cmd/cc-gateway`，然后运行 `./bin/cc-gateway`。二进制已内嵌看板资源。
+Linux / macOS：
+
+```sh
+go test ./...
+go build ./...
+go build -trimpath -o bin/cc-gateway ./cmd/cc-gateway
+./bin/cc-gateway --no-tray --open
+```
+
+二进制内嵌了看板资源。Linux 的 amd64/arm64 发布物用 `sh scripts/build-linux.sh` 生成，见 [Linux 服务与后台运行](#linux-服务与后台运行)。
 
 - 浏览器仪表盘默认位于 [127.0.0.1:8765](http://127.0.0.1:8765/)。
 - `--addr 127.0.0.1:9000` 修改监听地址。网关使用当前用户权限运行 Claude Code，提供无认证的本地 MCP 接口，适用于可信客户端。默认监听回环地址。
-- `--claude <路径>` 指定 Claude 原生可执行文件。Windows 自动识别当前 npm 包中的原生 `claude.exe`。如果使用其他包装脚本，请指定其对应的原生可执行文件。
-- `--history ./history.jsonl` 保存任务元数据、会话 ID 和事件摘要。默认只保存在内存。启用后，重启会加载每个任务最近 200 条事件，并将意外退出时未完成的轮次置为 `failed`。一个历史文件供一个守护进程使用，其中可能包含工作目录、工具参数、输出片段和追加的系统提示。
-- `--data-dir <目录>` 覆盖最近仓库记录和托盘日志的数据目录。macOS 和 Linux 默认使用系统用户配置目录下的 `cc-gateway`。同一个数据目录供一个守护进程使用。
-- 通过 Ctrl+C 停止服务。Unix 向子进程组发送 SIGINT，Windows 通过 Claude 的流式输入发送中断请求。宽限期后仍未退出的 Claude 进程会被强制停止。
+- `--open` 启动成功后用系统默认浏览器打开仪表盘：Linux 调 `xdg-open`，macOS 调 `open`，Windows 走 Shell 打开。没有桌面环境时只记一条失败日志，服务照常运行。
+- `--claude <路径>` 指定 Claude 原生可执行文件。Windows 会自动在 npm 包里找 `claude.exe`；Linux/macOS 默认从 `PATH` 找 `claude`，用 mise、asdf 或其他包装脚本安装时可以直接指定原生可执行文件。
+- `--history ./history.jsonl` 把任务元数据、会话 ID 和事件摘要存到本地。默认只放在内存里。启用后，重启会恢复每个任务最近 200 条事件，并把意外退出时还没跑完的轮次标成 `failed`。一个历史文件只给一个守护进程用，里面可能有工作目录、工具参数、输出片段和追加的系统提示。历史文件所在的目录要事先建好。
+- `--data-dir <目录>` 换掉最近仓库记录、验收日志和托盘日志用的数据目录。Linux 默认是 `$XDG_CONFIG_HOME/cc-gateway`，通常是 `~/.config/cc-gateway`；macOS 用系统用户配置目录。一个数据目录只给一个守护进程用。
+- 用 Ctrl+C、`SIGTERM` 或关掉终端（`SIGHUP`）停服务。Unix 会给子进程组发 SIGINT，Windows 通过 Claude 的流式输入发中断请求；宽限期过了还没退出的 Claude 进程会被强制结束。
 
 ## Windows 绿色版
 
-从 [Releases](https://github.com/Xiaobai123977/cc-gateway/releases) 下载 `cc-gateway.exe` 后可直接双击启动。默认在 `127.0.0.1:8765` 运行，启动成功后打开仪表盘。托盘左键打开仪表盘，右键可查看状态、复制 MCP 地址、重启服务或退出。相同监听地址再次启动时会打开已有实例的仪表盘。启动器可加 `--silent` 跳过首次自动打开。
+从 [Releases](https://github.com/Xiaobai123977/cc-gateway/releases) 下载 `cc-gateway.exe`，双击就能启动，默认监听 `127.0.0.1:8765`，启动成功后自动打开仪表盘。托盘左键打开仪表盘；右键菜单可以看状态、复制 MCP 地址、重启服务或退出。用同一个地址再启动一次，会打开已经在跑的实例的仪表盘。启动器加 `--silent` 可以跳过首次自动打开。
 
-托盘将数据写到 EXE 同级的 `cc-gateway-data`。目录不可写时改用 `%LOCALAPPDATA%\cc-gateway`。托盘日志为 `cc-gateway.log`，达到约 2 MiB 时轮转并保留一份备份。任务事件可另用 `--history` 保存。重启或退出会中断运行中的 Claude Code 任务，未启用 `--history` 时任务列表随服务重启清空。
+托盘把数据写在 EXE 同级的 `cc-gateway-data`，目录不可写时改用 `%LOCALAPPDATA%\cc-gateway`。托盘日志是 `cc-gateway.log`，涨到约 2 MiB 时轮转一次，保留一份备份。任务事件可以另用 `--history` 保存。重启或退出会中断正在跑的 Claude Code 任务；没开 `--history` 时，任务列表会随服务重启清空。
 
-在 PowerShell 中用 `.\cc-gateway.exe --no-tray` 从终端运行。通过托盘复制的地址可填入主 Agent 的 Streamable HTTP MCP 配置，默认是 `http://127.0.0.1:8765/mcp`。仅支持 stdio 的客户端仍可用 `cc-gateway.exe mcp-stdio`。
+在 PowerShell 里用 `.\cc-gateway.exe --no-tray` 从终端运行。托盘复制出来的地址可以直接填进主 Agent 的 Streamable HTTP MCP 配置，默认是 `http://127.0.0.1:8765/mcp`。只支持 stdio 的客户端仍然可以用 `cc-gateway.exe mcp-stdio`。
 
-Windows 可执行 `powershell -File scripts/build-windows.ps1` 打包。Linux 和 macOS 可执行 `sh scripts/build-windows.sh` 交叉编译。两个脚本均生成 `dist/cc-gateway.exe` 并输出大小。更换 `internal/tray/icon.ico` 后，可分别用 `-RefreshIcon` 或 `--refresh-icon` 同步 EXE 的内嵌资源。
+Windows 上用 `powershell -File scripts/build-windows.ps1` 打包，Linux 和 macOS 上用 `sh scripts/build-windows.sh` 交叉编译，两个脚本都会生成 `dist/cc-gateway.exe` 并打印大小。换了 `internal/tray/icon.ico` 之后，用 `-RefreshIcon` 或 `--refresh-icon` 同步 EXE 里的内嵌资源。
+
+## Linux 服务与后台运行
+
+### 构建与发布物
+
+```sh
+sh scripts/build-linux.sh              # amd64 + arm64
+sh scripts/build-linux.sh arm64        # 只构建 arm64
+```
+
+输出 `dist/cc-gateway-linux-amd64`、`dist/cc-gateway-linux-arm64` 和 `dist/SHA256SUMS`。手动发布时把这三个文件一起传上 GitHub Release，安装脚本会到 `releases/latest/download` 或 `releases/download/<tag>` 找它们。这些二进制是 `CGO_ENABLED=0` 静态构建。
+
+### 安装脚本
+
+```sh
+sh scripts/install.sh
+sh scripts/install.sh --version v0.6.0 --dir "$HOME/bin"
+```
+
+默认装到 `~/.local/bin/cc-gateway`，可以用 `--dir` 或 `CC_GATEWAY_INSTALL_DIR` 换目录。`CC_GATEWAY_BASE_URL` 指向镜像或内网发布服务器，比如下载代理的根地址。Release 带了 `SHA256SUMS` 就校验，没有的话只打一条警告，不挡安装。
+
+### systemd 用户服务
+
+```sh
+mkdir -p ~/.config/systemd/user
+cp scripts/cc-gateway.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now cc-gateway
+```
+
+服务默认执行 `~/.local/bin/cc-gateway --no-tray`，unit 里已经把 `~/.local/bin` 加进了服务的 `PATH`。装到别的位置，或者 `claude` 由 mise、asdf 这类版本管理器提供时，改 unit 的 `Environment` 和 `ExecStart`。看日志用 `journalctl --user -u cc-gateway -f`；想注销后继续跑，执行 `loginctl enable-linger "$USER"`。
+
+数据目录是 `~/.config/cc-gateway`，放最近仓库记录和 `verify-logs`。要在重启后保留任务，先建好目录，再把 unit 里的 `ExecStart` 换成下面这行：
+
+```sh
+mkdir -p ~/.local/share/cc-gateway
+# ExecStart=%h/.local/bin/cc-gateway --no-tray --history %h/.local/share/cc-gateway/history.jsonl
+```
+
+关掉终端（`SIGHUP`）、按 Ctrl+C 或执行 `systemctl --user stop`，都会先取消正在跑的任务，宽限期过后再强制结束 Claude 进程组。机器没有桌面环境时别传 `--open`。
 
 ## MCP 接入
 
@@ -67,65 +144,67 @@ Windows 可执行 `powershell -File scripts/build-windows.ps1` 打包。Linux �
 | 旧版 HTTP + SSE | `http://127.0.0.1:8765/sse` |
 | stdio | 同一个二进制的 `mcp-stdio` 子命令，守护进程需先启动 |
 
-Claude Code 接入 Streamable HTTP 的示例。
+Claude Code 接入 Streamable HTTP：
 
 ```sh
 claude mcp add --transport http cc-gateway http://127.0.0.1:8765/mcp
 ```
 
-支持 `mcpServers` 配置的 stdio 客户端示例。
+支持 `mcpServers` 配置的 stdio 客户端：
 
 ```json
 {
   "mcpServers": {
     "cc-gateway": {
-      "command": "D:/CC/bin/cc-gateway.exe",
+      "command": "/home/you/.local/bin/cc-gateway",
       "args": ["mcp-stdio", "--addr", "127.0.0.1:8765"]
     }
   }
 }
 ```
 
+Windows 客户端把 `command` 换成 `cc-gateway.exe` 的绝对路径，比如 `D:/CC/bin/cc-gateway.exe`。
+
 ## 工具与状态
 
 | 工具 | 参数 | 行为 |
 | --- | --- | --- |
-| `task_start` | `workdir`, `prompt`。可选 `title`, `permission_mode`, `max_turns`, `system_prompt` | 异步启动并返回任务 ID。默认使用 Claude Code 的 `auto` 权限模式，由 Claude Code 自动审批。省略 `max_turns` 或传 `0` 时，网关不设轮数上限。 |
-| `task_continue` | `task_id`, `prompt`。可选 `max_turns` | 对已有会话的 `idle`、`aborted` 或 `failed` 任务开启新一轮。沿用任务的权限模式，省略 `max_turns` 或传 `0` 时，网关不设轮数上限。 |
-| `task_list` | 可选 `status_filter` | 返回任务摘要。支持 `all`、`active`、`idle`。 |
-| `task_wait` | `task_id`。可选 `timeout_sec` | 等待当前轮完成，默认 25 秒，最长 55 秒。超时返回进度和最近三次工具调用。 |
-| `task_inspect` | `task_id`。可选 `tail` | 查询最近的结构化事件，默认 20 条，最多 200 条。 |
-| `task_interrupt` | `task_id`。可选 `redirect_prompt` | 先等待旧进程退出。有会话 ID 时可用纠偏提示恢复。 |
+| `task_start` | `workdir`, `prompt`。可选 `title`, `permission_mode`, `max_turns`, `system_prompt` | 异步启动，立刻返回任务 ID。默认走 Claude Code 的 `auto` 权限模式，由 Claude Code 自己审批。`max_turns` 省略或传 `0` 就不限轮数。 |
+| `task_continue` | `task_id`, `prompt`。可选 `max_turns` | 给 `idle`、`aborted` 或 `failed` 任务再开一轮，沿用原来的权限模式。`max_turns` 规则和 `task_start` 相同。 |
+| `task_list` | 可选 `status_filter` | 列出任务摘要，`status_filter` 可以取 `all`、`active`、`idle`。 |
+| `task_wait` | `task_id`。可选 `timeout_sec` | 等当前这一轮结束，默认 25 秒，上限 55 秒。超时的话返回进度和最近三次工具调用。 |
+| `task_inspect` | `task_id`。可选 `tail` | 查最近的结构化事件，默认 20 条，最多 200 条。 |
+| `task_interrupt` | `task_id`。可选 `redirect_prompt` | 先等旧进程退出；有会话 ID 时可以带纠偏提示恢复。 |
 
-同一实际工作目录的活跃任务会标记 `concurrent_workdir_warning`，两边的任务均可执行。MCP 响应提供结构化 JSON，也包含 JSON 文本以兼容旧客户端。最终结果是最多 4096 字节的摘要，工具记录和事件片段也有长度限制。等待绑定调用时的轮次，纠偏时旧的等待会收到 `aborted`。
+同一实际工作目录下有活跃任务时，两边都会带上 `concurrent_workdir_warning`，任务照常执行。MCP 响应里有结构化 JSON，也附带一份 JSON 文本给旧客户端。最终结果是上限 4096 字节的摘要，工具记录和事件片段也有长度上限。`task_wait` 等的是调用时绑定的那一轮；纠偏后，旧的等待会收到 `aborted`。
 
-主 Agent 可直接加载 [cc-orchestrator Skill](skills/cc-orchestrator/SKILL.md)。单元测试使用模拟 JSON 流和子进程，无需 Claude 凭据。
+主 Agent 可以直接加载 [cc-orchestrator Skill](skills/cc-orchestrator/SKILL.md)。单元测试用模拟 JSON 流和子进程，不需要 Claude 凭据。
 
 ## Git 隔离与拓扑
 
-隔离任务需要本机 Git 及有效的 Git 提交身份。给 `task_start` 传入 `isolate: true`，网关会基于当前主工作区分支或显式的 `base_branch` 在系统临时目录创建 `cc-task/<task_id>`。`symlink_paths` 可映射主工作区内未纳入任务分支的路径，例如 `.env` 或 `node_modules`。链接指向共享内容，适合仅供读取的依赖。Windows 创建链接需要相应的系统权限。
+隔离任务需要本机装了 Git，并且有有效的提交身份。给 `task_start` 传 `isolate: true`，网关会从当前主工作区的分支或显式指定的 `base_branch` 出发，在系统临时目录建一个 `cc-task/<task_id>`。`symlink_paths` 可以把主工作区里没进任务分支的路径映射过去，比如 `.env` 或 `node_modules`；链接指向共享内容，适合只读的依赖。Windows 上建链接需要相应的系统权限。
 
-将拓扑文件作为 `.cc-topology.json` 或 `.cc-topology.yaml` 提交到基准分支根目录。可从 [拓扑示例](examples/topology.example.json) 起步，编辑器可加载 [JSON Schema](schemas/topology.schema.json)。锚点使用相对仓库根目录的斜杠路径。`*` 和 `?` 匹配单个路径段，`**` 跨目录，目录路径可以以 `/` 结尾。
+把拓扑文件以 `.cc-topology.json` 或 `.cc-topology.yaml` 的名字提交到基准分支根目录。可以从[拓扑示例](examples/topology.example.json)起步，编辑器可以加载 [JSON Schema](schemas/topology.schema.json)。锚点路径相对仓库根目录，用斜杠分隔；`*` 和 `?` 匹配一个路径段，`**` 跨目录，目录路径可以以 `/` 结尾。
 
-在仪表盘选择「拓扑」并输入仓库目录。成功加载的合法拓扑会被记入 `recent_repos.json`。点击快捷仓库标签会重新读取硬盘上的文件，点击 × 可从历史中移除。对应接口为 `GET /api/topology/repos` 和 `DELETE /api/topology/repos?workdir=...`，删除也支持 JSON 请求体 `{"workdir":"..."}`。
+在仪表盘点「拓扑」并输入仓库目录。加载成功的合法拓扑会记进 `recent_repos.json`。点快捷仓库标签会重新读硬盘上的文件，点 × 从历史里移除。对应接口是 `GET /api/topology/repos` 和 `DELETE /api/topology/repos?workdir=...`，删除也支持 JSON 请求体 `{"workdir":"..."}`。
 
-画布一次展示一层。用节点上的「下钻」和面包屑切换层级，点击节点或连线打开契约面板，节点可按上游和下游高亮。拖动节点后的坐标和批注分别按仓库保存在当前浏览器，可在批注篮中定位、删除和复制。把导出的语义坐标交给加载了 [cc-orchestrator Skill](skills/cc-orchestrator/SKILL.md) 的主 Agent，即可按拓扑契约定位代码。
+画布一次显示一层。用节点上的「下钻」和面包屑切换层级，点节点或连线打开契约面板，节点还能按上游和下游高亮。拖动后的坐标和批注按仓库存在当前浏览器里，可以在批注篮里定位、删除和复制。把导出的语义坐标交给加载了 [cc-orchestrator Skill](skills/cc-orchestrator/SKILL.md) 的主 Agent，它就能按拓扑契约找到对应代码。
 
 | 工具 | 参数 | 行为 |
 | --- | --- | --- |
-| `topology_view` | `workdir`。可选 `node_id`、`depth`、`validate` | 浏览节点、数据流和运行占用。默认校验并返回两层。 |
-| `task_diff` | `task_id`。可选 `include_patch`、`max_bytes` | 查看当前改动、最近验收回执和 `gate_stale`。补丁默认关闭，开启时默认最多 16,000 字节。 |
-| `task_verify` | `task_id`。可选 `force_rerun`、`extra_commands`、`verify_steps` | 对待命或已中断的任务运行静态检查和测试，返回精简回执。 |
-| `task_merge` | `task_id`。可选 `commit_message`、`cleanup`、`confirm_contract_unchanged`、`force_rerun`、`skip_verify` | 验收通过后自动提交并串行合入本地分支，默认清理已合入的工作区。 |
-| `task_cleanup` | `task_id`，可选 `force` | 移除非活跃任务的工作区和分支。丢弃未合入提交或本地文件需要 `force: true`。 |
+| `topology_view` | `workdir`。可选 `node_id`、`depth`、`validate` | 看节点、数据流和运行占用，默认校验并返回两层。 |
+| `task_diff` | `task_id`。可选 `include_patch`、`max_bytes` | 看当前改动、最近一次验收回执和 `gate_stale`。补丁默认不返回，要的话默认上限 16,000 字节。 |
+| `task_verify` | `task_id`。可选 `force_rerun`、`extra_commands`、`verify_steps` | 给待命或已中断的任务跑静态检查和测试，返回精简回执。 |
+| `task_merge` | `task_id`。可选 `commit_message`、`cleanup`、`confirm_contract_unchanged`、`force_rerun`、`skip_verify` | 验收过了就自动提交，再串行合进本地分支，默认清理合完的工作区。 |
+| `task_cleanup` | `task_id`，可选 `force` | 删掉非活跃任务的工作区和分支。要丢未合入的提交或本地文件，得传 `force: true`。 |
 
-`task_start(node_id=...)` 会启用隔离和节点占用检查，将目标、直属上下游和允许修改的路径附加到 Claude 的系统提示。合入会检查原始锚点范围、候选拓扑和锚点存活性，再检查常见源码签名变化。`confirm_contract_unchanged` 只覆盖签名启发式检查。门禁阻止对未声明写入关系的 store 锚点文件的提交。运行时数据访问遵循节点提示和 Claude 的权限模式。
+`task_start(node_id=...)` 会启用隔离和节点占用检查，并把目标节点、直属上下游和允许修改的路径写进 Claude 的系统提示。合入时依次检查原始锚点范围、候选拓扑和锚点是否还在，再比对常见源码签名有没有变。`confirm_contract_unchanged` 只跳过签名启发式检查。没有声明写入关系的 store 锚点文件会被门禁拦住。运行时的数据访问由节点提示和 Claude 的权限模式决定。
 
-合入要求目标分支工作区干净。若发生冲突，网关回滚目标分支并保留任务工作区供修复。隔离任务的状态由 `--history` 恢复，建议在跨守护进程重启的工作流中启用历史。
+合入要求目标分支工作区干净。出现冲突时，网关回滚目标分支，任务工作区保留下来供修复。隔离任务的状态靠 `--history` 恢复，工作流要跨守护进程重启的话建议打开。
 
 ## 自动化验收
 
-在拓扑文档顶层或 `process` 节点中加入 `verify`。步骤可用 `argv` 直接执行，或用 `command` 交给系统 Shell。网关以当前用户身份在任务工作区运行命令。
+在拓扑文档顶层或 `process` 节点里加 `verify`。步骤可以用 `argv` 直接执行，也可以用 `command` 交给系统 Shell（Linux/macOS 是 `sh -c`）。网关以当前用户身份在任务工作区里跑这些命令。
 
 ```json
 {
@@ -137,8 +216,8 @@ claude mcp add --transport http cc-gateway http://127.0.0.1:8765/mcp
 }
 ```
 
-验收从目标节点向祖先和文档顶层收集步骤，同名保留离目标最近的一项。`inherit_root: false` 停止继承。`workdir_rel` 指定工作区内子目录，超时默认 60 秒，最长 300 秒。`required: false` 的失败显示为警告。未声明步骤时跳过动态验收。
+验收会从目标节点一路往祖先和文档顶层收集步骤，同名的只留离目标最近的那一项。`inherit_root: false` 让继承停在这里。`workdir_rel` 指定工作区内的子目录，超时默认 60 秒、最长 300 秒。`required: false` 的步骤失败只显示警告。没声明任何步骤就跳过动态验收。
 
-隔离任务用基准提交里的验收计划，普通 Git 任务查看当前 `HEAD`。`task_verify` 可用 `verify_steps` 临时替换计划，或用 `extra_commands` 追加临时检查。合入时始终检查静态契约，并在代码树与计划都匹配时复用动态回执。Git 忽略文件和配置的共享链接不计入代码树指纹，依赖这些内容的测试可传 `force_rerun: true` 强制重跑。经用户同意可用 `skip_verify: true` 跳过动态验收。
+隔离任务用基准提交里的验收计划，普通 Git 任务看当前 `HEAD`。`task_verify` 可以用 `verify_steps` 临时换掉计划，也可以用 `extra_commands` 追加临时检查。合入时静态契约一定会重查；代码树和验收计划都没变时，动态回执直接复用。Git 忽略的文件和配置的共享链接不算进代码树指纹，测试依赖这些内容时可以传 `force_rerun: true` 强制重跑。用户同意后可以传 `skip_verify: true` 跳过动态验收。
 
-合入被拒绝时返回 `gate_failed` 和失败阶段，保留工作区供修复。任务详情的「门禁验收 Checks」可展开每步原始日志，日志落在数据目录的 `verify-logs`。
+合入被拒时返回 `gate_failed` 和失败阶段，工作区保留下来供修复。任务详情里的「门禁验收 Checks」能展开每一步的原始日志，日志写在数据目录的 `verify-logs` 下。
