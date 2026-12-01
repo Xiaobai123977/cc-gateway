@@ -39,9 +39,11 @@ cc-gateway lets coding agents edit one repository concurrently. Each change that
 
 递归统计发布标签中 `.cc-topology.json` 的 `nodes` 与 `children`，包括父节点。连线仅计顶层 `edges` 的条目，往返边计一次。 / Counts include parent and child nodes in the tagged topology. Each top-level edge entry counts once, including round trips. Generated rollups are excluded.
 
-## 软件引用 / Software citation
+## 软件与白皮书引用 / Software and whitepaper citations
 
 研究中请引用实际使用版本的 Zenodo DOI。 / Cite the Zenodo DOI for the release you used. [v0.8.1 · 10.5281/zenodo.24718047](https://doi.org/10.5281/zenodo.24718047)
+
+引用本版的架构设计与案例分析时，请引用技术架构白皮书。 / For the architecture and case studies, cite the [whitepaper · 10.5281/zenodo.24719357](https://doi.org/10.5281/zenodo.24719357).
 
 ```bibtex
 @misc{ccgateway,

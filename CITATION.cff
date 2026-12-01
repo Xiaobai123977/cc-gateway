@@ -33,3 +33,12 @@ keywords:
   - local pull request
   - git worktree isolation
   - merge gates
+references:
+  - type: report
+    title: "cc-gateway 技术架构白皮书：拓扑驱动的无状态 Agent 派发与本地隔离 PR 门禁"
+    authors:
+      - family-names: "从"
+        given-names: "宸"
+        orcid: "https://orcid.org/0009-0007-1810-4771"
+    year: 2026
+    doi: "10.5281/zenodo.24719357"

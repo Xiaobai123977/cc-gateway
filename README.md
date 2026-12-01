@@ -1,5 +1,8 @@
 # cc-gateway
 
+[![Software DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24718047.svg)](https://doi.org/10.5281/zenodo.24718047)
+[![Whitepaper DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24719357.svg)](https://doi.org/10.5281/zenodo.24719357)
+
 用 Go 编写的本地 Claude Code 任务网关。主 Agent 通过 MCP 异步派发 Claude Code CLI 任务，内嵌仪表盘用来查看任务、审阅仓库拓扑和记录批注。Windows 版带托盘，Linux 版提供静态二进制、安装脚本和 systemd 用户服务。
 
 > **商业使用须经书面授权。** 使用本项目受著作权保护的源码、设计文档或发布成品进行商业经营，包括销售、集成到商业产品或提供收费托管服务，须事先取得相关权利人的书面许可。授权事宜请联系仓库维护者。第三方组件按各自许可证使用。
@@ -227,3 +230,28 @@ Windows 客户端把 `command` 换成 `cc-gateway.exe` 的绝对路径，比如 
 隔离任务用基准提交里的验收计划，普通 Git 任务看当前 `HEAD`。`task_verify` 可以用 `verify_steps` 临时换掉计划，也可以用 `extra_commands` 追加临时检查。合入时静态契约一定会重查；代码树和验收计划都没变时，动态回执直接复用。Git 忽略的文件和配置的共享链接不算进代码树指纹，测试依赖这些内容时可以传 `force_rerun: true` 强制重跑。用户同意后可以传 `skip_verify: true` 跳过动态验收。
 
 合入被拒时返回 `gate_failed` 和失败阶段，工作区保留下来供修复。任务详情里的「门禁验收 Checks」能展开每一步的原始日志，日志写在数据目录的 `verify-logs` 下。
+
+## Architecture Whitepaper & Citation
+
+使用 cc-gateway v0.8.1 的研究，请引用[软件归档（10.5281/zenodo.24718047）](https://doi.org/10.5281/zenodo.24718047)。讨论拓扑驱动的派发方法、工作树隔离或本地 PR 门禁设计时，请引用[技术架构白皮书（10.5281/zenodo.24719357）](https://doi.org/10.5281/zenodo.24719357)。
+
+```bibtex
+@software{ccgateway_software,
+  author    = {从, 宸},
+  title     = {{cc-gateway}: Topology-Driven Dispatch and Gated Local Merges for Stateless Coding Agents},
+  year      = {2026},
+  publisher = {Zenodo},
+  version   = {v0.8.1},
+  doi       = {10.5281/zenodo.24718047},
+  url       = {https://doi.org/10.5281/zenodo.24718047}
+}
+
+@techreport{ccgateway_whitepaper,
+  author      = {从, 宸},
+  title       = {cc-gateway 技术架构白皮书：拓扑驱动的无状态 Agent 派发与本地隔离 PR 门禁},
+  year        = {2026},
+  institution = {Zenodo},
+  doi         = {10.5281/zenodo.24719357},
+  url         = {https://doi.org/10.5281/zenodo.24719357}
+}
+```
