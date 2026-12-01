@@ -28,6 +28,11 @@ const topologyPage = (() => {
   const feedback = id("feedback");
   const lineageToggle = id("lineage");
   const labelForStatus = { queued: "排队", running: "运行中" };
+  const diagnosticLabels = {
+    flow_dead_end: "链路断头",
+    unclaimed_sibling_file: "配套文件漏管",
+    missing_dynamic_probe: "缺少动态探测声明",
+  };
   let graph;
   let navigation = 0;
   let visibleLayers = new Set();
@@ -48,6 +53,11 @@ const topologyPage = (() => {
     const edges = new Map();
     const legacy = new Map();
     const incident = new Map();
+    const diagnostics = new Map();
+    for (const warning of data.diagnostics || []) {
+      if (!diagnostics.has(warning.node_id)) diagnostics.set(warning.node_id, []);
+      diagnostics.get(warning.node_id).push(warning);
+    }
     const index = (items, parent) => {
       for (const node of items) {
         index(node.children || [], node.id);
@@ -66,7 +76,7 @@ const topologyPage = (() => {
       }
     }
     const roots = data.nodes.map((node) => nodes.get(node.id));
-    return { roots, nodes, edges, legacy, incident, legend: data.legend, levels: new Map([["", data]]) };
+    return { roots, nodes, edges, legacy, incident, diagnostics, legend: data.legend, levels: new Map([["", data]]) };
   }
 
   function graphAtLevel() {
@@ -367,6 +377,16 @@ const topologyPage = (() => {
     return row;
   }
 
+  function probeSection(probe) {
+    const probed = probe?.status === "probed";
+    if ((!probed && probe?.status !== "unprobeable") || !probe.note?.trim()) return null;
+    const row = element("div", undefined, "topology-probe");
+    const status = element("span", probed ? "已实测" : "未实测", "topology-probe-status");
+    status.dataset.status = probe.status;
+    row.append(status, contractText(probe.note));
+    return contractSection("动态探测", [row]);
+  }
+
   function nodeContract(node) {
     const { code_anchors: anchors = [], verify } = node;
     const tasks = element("div", undefined, "topology-active-tasks");
@@ -382,15 +402,28 @@ const topologyPage = (() => {
       else if (subtree.has(edge.to)) inbound.push(edgeItem(edge));
       else outbound.push(edgeItem(edge));
     }
+    const diagnostics = (graph.diagnostics.get(node.id) || []).map((warning) => {
+      const item = element("div", undefined, "topology-contract-item");
+      item.append(element("p", diagnosticLabels[warning.code] || warning.code, "topology-warning-text"));
+      item.append(contractText(warning.message));
+      if (warning.paths?.length) {
+        const paths = element("ul", undefined, "topology-diagnostic-paths mono");
+        paths.append(...warning.paths.map((path) => element("li", path)));
+        item.append(paths);
+      }
+      return item;
+    });
+    if (!related.size) diagnostics.push(element("p", "孤立节点：无任何连线", "topology-warning-text"));
     return [
       contractSection("说明", [...new Set([node.summary, node.description].filter(Boolean))].map(contractText)),
+      probeSection(node.probe),
       contractSection("约束", (node.constraints || []).map(contractText)),
       metaSection(node.meta),
       contractSection("入向连线", inbound),
       contractSection("出向连线", outbound),
       contractSection("往返连线", roundtrip),
       contractSection("内部连线", internal),
-      contractSection("诊断", related.size ? [] : [element("p", "孤立节点：无任何连线", "topology-warning-text")]),
+      contractSection("诊断", diagnostics),
       contractSection("代码锚点", anchors.map((anchor) => flowContract(anchor.path, [...(anchor.symbols || []), ...(anchor.note ? [anchor.note] : [])]))),
       contractSection("验收步骤", (verify?.steps || []).map((step) => flowContract(step.name, [
         step.command || JSON.stringify(step.argv),

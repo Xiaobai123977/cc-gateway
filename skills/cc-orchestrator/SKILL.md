@@ -23,6 +23,12 @@ description: 生成、更新或校验供 cc-gateway 使用的项目拓扑（.cc-
 5. 碰到 `conflict` 时，基准分支已经回滚了。用 `task_continue` 把冲突路径、摘要和基准分支给子代理，让它在自己的 Worktree 里协调。重新跑验收，再审查、合入。
 6. 合入默认会清理工作区。放弃未合入的任务前，先确认还需要的结果有没有留下；真能丢的时候才调 `task_cleanup(force=true)`。
 
+## 动态模块验证纪律（可测必实测，不可测必声明）
+
+- 对本机可安全运行的外部 CLI、子进程、本地 HTTP/SSE/WebSocket/MCP，以及临时目录内的 Git、文件和数据库，在写契约或交付代码前做最小真实探测。用临时目录隔离，设明确超时（如 15–30 秒），核对真实输入、输出与错误或退出码，随后清理进程和文件。
+- 对跨平台不可达、会修改宿主机状态或生产数据、成本高或不可逆的依赖，使用静态审查或隔离的 Mock 测试。交付时列出未实测路径、原因和实际完成的验证范围。
+- 派发动态任务时，要求子代理交付探测命令和关键结果，或逐项列出未实测路径及原因。若本机可安全实测的部分只交付了静态分析或 Mock，用 `task_continue` 补做最小实测，再审查合入。
+
 ## 制图语法指南
 
 按当前源码和实际调用链绘制 As-Is 拓扑。沿用仓库已有的 `.cc-topology.json` 或 `.cc-topology.yaml`，首次绘制时在 Git 根目录创建 `.cc-topology.json`。保留已有节点 ID，名称、说明和连线标签默认使用简洁中文，保留技术专有名词。
@@ -32,8 +38,11 @@ description: 生成、更新或校验供 cc-gateway 使用的项目拓扑（.cc-
 - 只在顶层 `edges` 写最底层真实连线，每条至少有 `from`、`to`。可用 `layer` 分类。同步调用用同一条 `direction: "roundtrip"` 边，`label` 写请求，`response` 写返回。上层汇总由网关自动上卷，省去手写汇总边。需要跨版本追踪的一条边可显式填写 `id`。
 - 用 `constraints` 记录可核对的硬边界，把内部调参留在代码中。按需为待审查或可派发的卡片设置 `code_anchors` 和 `verify`。锚点是相对仓库根目录的路径，可附 `symbols` 和 `note`。同一卡片可以组合目录通配范围与精确符号。将不归属运行时卡片的文件登记在 `auxiliary_paths`。
 - `verify.steps` 可挂在卡片或文档顶层。选中卡片时，验收从该卡片向祖先和根级继承。同名步骤采用离目标最近的定义，`inherit_root: false` 停止继承。
+- 与外部角色直连的叶节点及标有 `meta.dynamic: true` 的动态叶节点应记录 `probe`。`status: probed` 的 `note` 写实际命令或请求及关键结果。`status: unprobeable` 的 `note` 写明无法实测的具体路径和原因。纯存储和外部角色由其实际调用方记录探测结果。
 
-写入后调用 `topology_view(workdir, validate=true)` 检查验证结果，并用 `node_id` 核对关键层级的投影和边界。MCP 不可用时，对照源码与仓库内的 `schemas/topology.schema.json` 检查文件，说明网关校验的运行状态。仓库内的 `examples/topology.example.json` 提供完整写法。
+写入后调用 `topology_view(workdir, validate=true)`，在任务验收时用 `task_verify` 检查工作树。合并前查看 `diagnostics`。遇到 `flow_dead_end`，补齐遗漏的下游或返回连线，或标明确实是终点的节点。遇到 `unclaimed_sibling_file`，补上精确锚点或用前缀通配符覆盖漏管文件。交付前逐项解除 `missing_dynamic_probe`，将真实探测证据或未实测原因填入 `probe`。这些是审查提示，门禁照常运行。
+
+用 `node_id` 核对关键层级的投影和边界。MCP 不可用时，对照源码与仓库内的 `schemas/topology.schema.json` 检查文件，说明网关校验的运行状态。仓库内的 `examples/topology.example.json` 提供完整写法。
 
 ## 通过批注坐标定位
 

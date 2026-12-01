@@ -121,14 +121,15 @@ func (m *Manager) prepareWorkspace(ctx context.Context, t *task, req StartReques
 }
 
 type TopologyView struct {
-	RepoRoot       string              `json:"repo_root"`
-	RootName       string              `json:"-"`
-	Nodes          []topology.ViewNode `json:"nodes"`
-	Legend         topology.Legend     `json:"legend"`
-	AuxiliaryPaths []string            `json:"auxiliary_paths,omitempty"`
-	RelatedEdges   []topology.Edge     `json:"related_edges,omitempty"`
-	Valid          *bool               `json:"valid,omitempty"`
-	Errors         []string            `json:"validation_errors,omitempty"`
+	RepoRoot       string                `json:"repo_root"`
+	RootName       string                `json:"-"`
+	Nodes          []topology.ViewNode   `json:"nodes"`
+	Legend         topology.Legend       `json:"legend"`
+	AuxiliaryPaths []string              `json:"auxiliary_paths,omitempty"`
+	RelatedEdges   []topology.Edge       `json:"related_edges,omitempty"`
+	Diagnostics    []topology.Diagnostic `json:"diagnostics,omitempty"`
+	Valid          *bool                 `json:"valid,omitempty"`
+	Errors         []string              `json:"validation_errors,omitempty"`
 	topology.Projection
 }
 
@@ -175,6 +176,7 @@ func (m *Manager) TopologyView(ctx context.Context, dir, id string, depth int, v
 	}
 	out.Legend = tree.EffectiveLegend()
 	out.AuxiliaryPaths = tree.AuxiliaryPaths
+	out.Diagnostics = topology.Diagnose(tree, repo.Root)
 	if id != "" {
 		node, _ := tree.Node(id)
 		out.RelatedEdges = tree.RelatedEdges(node)
@@ -280,7 +282,9 @@ func (m *Manager) Diff(ctx context.Context, id string, maxBytes int) (DiffResult
 		out.LastGate = t.report
 		out.GateStale = tree != t.report.TreeHash || !out.Gate.Passed
 		if !out.GateStale {
+			diagnostics := out.Gate.Diagnostics
 			out.Gate = *t.report
+			out.Gate.Diagnostics = diagnostics
 		}
 	}
 	if out.LastGate == nil && t.PRStatus != "merged" {
@@ -355,6 +359,7 @@ func (m *Manager) MergeWithOptions(ctx context.Context, id, message string, opti
 		if err != nil {
 			return err
 		}
+		report.Diagnostics = out.Gate.Diagnostics
 		if !out.Gate.Passed {
 			report.Passed = false
 			report.StaticChecks = out.Gate.StaticChecks
@@ -373,6 +378,7 @@ func (m *Manager) MergeWithOptions(ctx context.Context, id, message string, opti
 			_, err = tree.Node(t.NodeID)
 		}
 		if err == nil {
+			report.Diagnostics = topology.Diagnose(tree, mergedDir)
 			return nil
 		}
 		report.Passed = false

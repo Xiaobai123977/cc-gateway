@@ -168,6 +168,13 @@ func check(ctx context.Context, w worktree.Workspace, original *topology.Topolog
 	}
 	schemaMS := time.Since(schemaStart).Milliseconds()
 	report.StaticChecks[1].DurationMS = &schemaMS
+	if candidate == nil && !report.TopologyChanged {
+		// An unbound diff has no tracked topology loaded.
+		if current, err := ReadTopology(w.Path); err == nil {
+			candidate = current
+		}
+	}
+	report.Diagnostics = topology.Diagnose(candidate, w.Path)
 	if candidateNode.ID != "" {
 		start := time.Now()
 		var err error

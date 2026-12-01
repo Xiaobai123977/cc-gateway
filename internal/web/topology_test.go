@@ -165,7 +165,10 @@ func TestTopologyHTTPProjection(t *testing.T) {
 			{ID: "caller", Name: "Caller", Kind: "client"},
 			{ID: "container", Name: "Parent", Children: []topology.Node{{ID: "child", Name: "Child"}}},
 		},
-		Edges: []topology.Edge{{From: "caller", To: "child", Layer: "calls", Direction: "roundtrip", Label: "Request", Response: "Reply"}},
+		Edges: []topology.Edge{
+			{From: "caller", To: "child", Layer: "calls", Direction: "roundtrip", Label: "Request", Response: "Reply"},
+			{From: "caller", To: "child", Layer: "data", Label: "Notification"},
+		},
 	}
 	data, err := json.Marshal(tree)
 	if err != nil {
@@ -196,13 +199,16 @@ func TestTopologyHTTPProjection(t *testing.T) {
 		return view
 	}
 	root := get("&full=1")
-	if len(root.Edges) != 1 || !root.Edges[0].RolledUp || root.Edges[0].To != "container" ||
-		len(root.RelatedEdges) != 1 || root.RelatedEdges[0].Response != "Reply" ||
+	if len(root.Edges) != 2 || !root.Edges[0].RolledUp || root.Edges[0].To != "container" ||
+		len(root.RelatedEdges) != 2 || root.RelatedEdges[0].Response != "Reply" ||
 		root.Legend.EdgeLayers["calls"].Label != "calls" {
 		t.Fatalf("root projection: %+v", root)
 	}
+	if len(root.Diagnostics) != 1 || root.Diagnostics[0].Code != "flow_dead_end" || root.Diagnostics[0].NodeID != "child" {
+		t.Fatalf("root diagnostics: %+v", root.Diagnostics)
+	}
 	drill := get("&node_id=container&depth=1")
-	if len(drill.Edges) != 1 || drill.Edges[0].RolledUp || drill.Edges[0].To != "child" ||
+	if len(drill.Edges) != 2 || drill.Edges[0].RolledUp || drill.Edges[0].To != "child" ||
 		len(drill.BoundaryNodes) != 1 || drill.BoundaryNodes[0].Name != "Caller" || drill.BoundaryNodes[0].Kind != "client" {
 		t.Fatalf("drill projection: %+v", drill)
 	}

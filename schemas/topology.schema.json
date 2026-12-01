@@ -134,6 +134,9 @@
         "meta": {
           "type": "object"
         },
+        "probe": {
+          "$ref": "#/$defs/probe"
+        },
         "code_anchors": {
           "type": "array",
           "items": {
@@ -148,6 +151,22 @@
           "items": {
             "$ref": "#/$defs/node"
           }
+        }
+      }
+    },
+    "probe": {
+      "type": "object",
+      "description": "声明动态边界的真实探测结果或无法实测的具体原因。",
+      "additionalProperties": false,
+      "required": ["status", "note"],
+      "properties": {
+        "status": {
+          "enum": ["probed", "unprobeable"],
+          "description": "probed 表示已实测，unprobeable 表示受环境、权限或副作用限制无法实测。"
+        },
+        "note": {
+          "$ref": "#/$defs/text",
+          "description": "简短中文说明，记录实测方法与关键结果或无法实测的原因。"
         }
       }
     },

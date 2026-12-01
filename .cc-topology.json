@@ -81,6 +81,10 @@
           "name": "网关命令入口",
           "kind": "service",
           "summary": "解析运行模式与服务配置，按平台监听退出信号。",
+          "probe": {
+            "status": "probed",
+            "note": "临时目录实测 cc-gateway.exe --version、--help 和 --unknown-flag。前两项退出码为 0，未知参数输出诊断并以 1 退出。"
+          },
           "code_anchors": [
             {
               "path": "cmd/cc-gateway/main.go",
@@ -135,6 +139,10 @@
               "id": "windows-tray",
               "name": "Windows 系统托盘",
               "kind": "service",
+              "probe": {
+                "status": "unprobeable",
+                "note": "托盘菜单、系统剪贴板和浏览器唤起需要交互式 Windows 桌面，本轮的无头浏览器与回环测试未覆盖这些交互。"
+              },
               "summary": "更新图标提示，将本地地址交给系统浏览器或剪贴板，并转发服务控制操作。",
               "description": "提供托盘图标、原生菜单和相同监听地址的单实例保护。",
               "constraints": [
@@ -178,6 +186,10 @@
               "id": "portable-data",
               "name": "便携数据与日志",
               "kind": "service",
+              "probe": {
+                "status": "probed",
+                "note": "用 --data-dir 指向临时目录启动网关，在浏览器打开拓扑后核对该目录中生成了 recent_repos.json。"
+              },
               "summary": "在 Windows 优先使用可执行文件旁的可写目录，必要时使用系统用户目录。",
               "description": "选择应用数据目录，并写入有体积上限的托盘日志。",
               "code_anchors": [
@@ -219,6 +231,10 @@
               "id": "mcp",
               "name": "MCP 服务",
               "kind": "service",
+              "probe": {
+                "status": "probed",
+                "note": "对隔离实例的 /mcp 实测 Streamable HTTP，initialize 成功，tools/list 返回 11 项，task_list 返回结构化结果。"
+              },
               "summary": "解析 MCP 工具参数，返回结构化的任务和审查结果。",
               "description": "通过 Streamable HTTP 和旧版 SSE 提供十一项任务、验收与审查工具。",
               "constraints": [
@@ -266,6 +282,10 @@
               "id": "stdio",
               "name": "MCP stdio 桥接",
               "kind": "service",
+              "probe": {
+                "status": "probed",
+                "note": "在临时目录运行 cc-gateway.exe mcp-stdio --addr 127.0.0.1:18731，通过标准输入输出完成握手、发现 11 项工具并收到 task_list 结果。"
+              },
               "summary": "从网关发现工具，把 stdio 工具调用转发到 Streamable HTTP。",
               "description": "让仅支持 stdio 的客户端连接本地网关。",
               "code_anchors": [
@@ -295,6 +315,10 @@
                   "id": "web-server",
                   "name": "内嵌 HTTP 服务入口",
                   "kind": "service",
+                  "probe": {
+                    "status": "probed",
+                    "note": "Chromium 经本机回环加载真实内嵌网页并打开拓扑，GET /api/events 返回 text/event-stream 和 tasks 事件。"
+                  },
                   "summary": "提供静态页面、任务查询和 SSE 订阅，注册拓扑路由。",
                   "code_anchors": [
                     {
@@ -316,6 +340,10 @@
                   "id": "web-task-board",
                   "name": "任务看板",
                   "kind": "service",
+                  "probe": {
+                    "status": "probed",
+                    "note": "独立实例实测 GET /api/events，首个 SSE 消息为 event: tasks、data: []，对应空任务列表。"
+                  },
                   "summary": "通过 SSE 接收任务快照，按任务 ID 获取详情，并把快照同步给拓扑页。",
                   "description": "在浏览器展示任务状态、事件和隔离审查详情。",
                   "code_anchors": [
@@ -359,6 +387,10 @@
                   "id": "web-topology-review",
                   "name": "拓扑审阅与批注",
                   "kind": "service",
+                  "probe": {
+                    "status": "probed",
+                    "note": "用 Chromium 打开临时 Git 仓库，实测已实测与未实测状态、缺少声明告警、窄屏换行和最近仓库移除。"
+                  },
                   "summary": "应用图层过滤，展示节点和上卷边的属性、底层连线与批注坐标。",
                   "description": "组织拓扑层级、契约检查、诊断提示、节点任务状态和批注篮。",
                   "constraints": [
@@ -495,6 +527,10 @@
               "id": "claude-runner",
               "name": "Claude Code 执行器",
               "kind": "service",
+              "probe": {
+                "status": "unprobeable",
+                "note": "本机 Claude Code --help 退出码为 0，确认 stream-json 和 permission-mode 选项。真实模型轮次依赖外部账号和调用额度，本轮未发起，流式会话路径由隔离测试覆盖。"
+              },
               "summary": "将任务参数交给 Claude Code CLI，并转发结构化进度和退出结果。",
               "description": "每轮通过标准输入输出管道启动一个 Claude Code 子进程，按当前系统支持的方式中断。",
               "constraints": [
@@ -706,7 +742,7 @@
               "name": "拓扑契约解析",
               "kind": "service",
               "summary": "归一化旧拓扑，校验图结构，自动计算层级投影、节点契约与验收计划。",
-              "description": "读取 JSON 或 YAML 拓扑，检查数据流和锚点，生成浏览视图或任务契约。",
+              "description": "读取 JSON 或 YAML 拓扑，检查数据流和锚点，生成浏览视图、任务契约与审查提示。",
               "constraints": [
                 "节点 ID 全局唯一。",
                 "连线端点引用已声明的节点，旧版 external 作为兼容边界。"
@@ -752,6 +788,21 @@
                     "ProjectLevel",
                     "EffectiveLegend"
                   ]
+                },
+                {
+                  "path": "internal/topology/rollup_test.go"
+                },
+                {
+                  "path": "internal/topology/verify_test.go"
+                },
+                {
+                  "path": "internal/topology/diagnostics.go",
+                  "symbols": [
+                    "Diagnose"
+                  ]
+                },
+                {
+                  "path": "internal/topology/diagnostics_test.go"
                 }
               ],
               "verify": {

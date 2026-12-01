@@ -21,9 +21,15 @@ type Node struct {
 	Description string         `json:"description,omitempty" yaml:"description,omitempty"`
 	Constraints []string       `json:"constraints,omitempty" yaml:"constraints,omitempty"`
 	Meta        map[string]any `json:"meta,omitempty" yaml:"meta,omitempty"`
+	Probe       *ProbeSpec     `json:"probe,omitempty" yaml:"probe,omitempty"`
 	Anchors     []Anchor       `json:"code_anchors,omitempty" yaml:"code_anchors,omitempty"`
 	Verify      *VerifySpec    `json:"verify,omitempty" yaml:"verify,omitempty"`
 	Children    []Node         `json:"children,omitempty" yaml:"children,omitempty"`
+}
+
+type ProbeSpec struct {
+	Status string `json:"status" yaml:"status"`
+	Note   string `json:"note" yaml:"note"`
 }
 
 type Edge struct {

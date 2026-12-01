@@ -92,7 +92,10 @@ func (m *Manager) runGate(ctx context.Context, t *task, options VerifyOptions, c
 		if checkRoot != "" {
 			rootToCheck = checkRoot
 		}
-		if _, err := gate.ReadTopology(rootToCheck); err != nil && (!errors.Is(err, topology.ErrMissing) || tree != nil) {
+		candidate, err := gate.ReadTopology(rootToCheck)
+		if err == nil {
+			report.Diagnostics = topology.Diagnose(candidate, rootToCheck)
+		} else if !errors.Is(err, topology.ErrMissing) || tree != nil {
 			report.Passed = false
 			report.TopologyErrors = []string{runner.Clip(err.Error(), 512)}
 		}

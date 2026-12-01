@@ -111,7 +111,7 @@ sh scripts/build-linux.sh arm64        # 只构建 arm64
 
 ```sh
 sh scripts/install.sh
-sh scripts/install.sh --version v0.7.0 --dir "$HOME/bin"
+sh scripts/install.sh --version v0.8.0 --dir "$HOME/bin"
 ```
 
 默认装到 `~/.local/bin/cc-gateway`，可以用 `--dir` 或 `CC_GATEWAY_INSTALL_DIR` 换目录。`CC_GATEWAY_BASE_URL` 指向镜像或内网发布服务器，比如下载代理的根地址。Release 带了 `SHA256SUMS` 就校验，没有的话只打一条警告，不挡安装。
@@ -189,6 +189,8 @@ Windows 客户端把 `command` 换成 `cc-gateway.exe` 的绝对路径，比如 
 在仪表盘点「拓扑」并输入仓库目录。加载成功的合法拓扑会记进 `recent_repos.json`。点快捷仓库标签会重新读硬盘上的文件，点 × 从历史里移除。对应接口是 `GET /api/topology/repos` 和 `DELETE /api/topology/repos?workdir=...`，删除也支持 JSON 请求体 `{"workdir":"..."}`。
 
 拓扑以 `nodes` 声明卡片，以顶层 `edges` 记录实际连线。用 `legend` 定义卡片样式、连线图层和默认显隐，用 `auxiliary_paths` 登记仓库外围文件。网关读取旧版文件时会在内存中转换节点类型与连线。
+
+拓扑视图和任务审查报告的 `diagnostics` 提示链路断头、未覆盖的配套文件以及缺少动态探测声明的节点。可在节点的 `probe` 中用 `status: probed` 和 `note` 记录真实探测证据，或用 `status: unprobeable` 写明无法实测的原因。仪表盘在节点详情中显示探测状态和说明。
 
 画布一次展示一层并自动聚合跨子树连线。用「下钻」和面包屑切换层级，点击汇总边查看底层连线。节点血缘高亮沿开启的图层追踪。拖动节点后的坐标和批注分别按仓库保存在当前浏览器，可在批注篮中定位、删除和复制。把导出的语义坐标交给加载了 [cc-orchestrator Skill](skills/cc-orchestrator/SKILL.md) 的主 Agent，即可按拓扑契约定位代码。
 

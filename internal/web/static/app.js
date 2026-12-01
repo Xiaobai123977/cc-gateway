@@ -301,6 +301,8 @@ function renderReview(data) {
   const messages = [
     ...(report?.out_of_bounds_files || []).map((file) => "越界文件 · " + file),
     ...(report?.topology_errors || []), ...(report?.anchor_errors || []),
+    ...(report?.diagnostics || []).map(({ node_id, message, paths }) =>
+      ["拓扑提示", node_id, message, ...(paths || [])].join(" · ")),
     ...(report?.advisories?.length
       ? ["导出签名变化（参考）", ...report.advisories]
       : report?.signature_lines || []), ...(data.conflict?.conflicting_files || []).map((file) => "冲突文件 · " + file),

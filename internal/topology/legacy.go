@@ -19,6 +19,7 @@ type legacyNode struct {
 	Summary     string         `json:"summary" yaml:"summary"`
 	Constraints []string       `json:"constraints" yaml:"constraints"`
 	Meta        map[string]any `json:"meta" yaml:"meta"`
+	Probe       *ProbeSpec     `json:"probe" yaml:"probe"`
 	Type        string         `json:"type" yaml:"type"`
 	Description string         `json:"description" yaml:"description"`
 	Inputs      []legacyInput  `json:"inputs" yaml:"inputs"`
@@ -93,7 +94,7 @@ func readLegacy(name string, data []byte) (Topology, error) {
 		for _, n := range list {
 			node := Node{
 				ID: n.ID, Name: n.Name, Kind: n.Kind, Summary: n.Summary, Description: n.Description,
-				Constraints: n.Constraints, Meta: n.Meta, Anchors: n.Anchors, Verify: n.Verify,
+				Constraints: n.Constraints, Meta: n.Meta, Probe: n.Probe, Anchors: n.Anchors, Verify: n.Verify,
 			}
 			if node.Kind == "" {
 				node.Kind = n.Type

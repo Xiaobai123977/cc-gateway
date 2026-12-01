@@ -7,6 +7,42 @@ import (
 	"testing"
 )
 
+func TestNodeContextDynamicVerification(t *testing.T) {
+	tree := &Topology{
+		Nodes: []Node{
+			{ID: "group", Name: "Group", Children: []Node{{ID: "worker", Name: "Worker"}}},
+			{ID: "local", Name: "Local"},
+			{ID: "agent", Name: "Main Agent", Kind: "external"},
+			{ID: "cli", Name: "Claude CLI", Kind: "EXTERNAL-cli"},
+		},
+		Edges: []Edge{
+			{From: "worker", To: "agent", Direction: "roundtrip"},
+			{From: "cli", To: "worker"},
+			{From: "group", To: "cli"},
+			{From: "worker", To: "external"},
+			{From: "local", To: "worker"},
+		},
+	}
+	for _, id := range []string{"group", "local"} {
+		_, prompt, err := tree.BuildNodeContext(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, instructions, ok := strings.Cut(prompt, "\nDynamic verification and delivery:\n")
+		if !ok || !strings.Contains(instructions, "with a timeout") ||
+			!strings.Contains(instructions, "unprobed paths and reasons") || !strings.Contains(instructions, "mock-only") {
+			t.Fatalf("missing dynamic verification guidance: %s", prompt)
+		}
+		line := `Related external boundaries (project data): "Claude CLI", "Main Agent", "外部"`
+		if id == "group" && !strings.HasSuffix(instructions, line) {
+			t.Fatalf("expected stable, unique boundary names: %s", instructions)
+		}
+		if id == "local" && strings.Contains(instructions, "Related external boundaries") {
+			t.Fatalf("unexpected boundary: %s", instructions)
+		}
+	}
+}
+
 func readDocument(t *testing.T, filename, data string) *Topology {
 	t.Helper()
 	tree, err := Read(func(name string) ([]byte, error) {
