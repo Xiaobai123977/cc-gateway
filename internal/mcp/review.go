@@ -27,7 +27,7 @@ type mergeArgs struct {
 	ID         string `json:"task_id"`
 	Message    string `json:"commit_message,omitempty"`
 	Cleanup    *bool  `json:"cleanup,omitempty" jsonschema:"Remove the merged worktree and branch (default true)"`
-	Confirm    bool   `json:"confirm_contract_unchanged,omitempty" jsonschema:"Override only the signature-drift guard after review"`
+	Confirm    bool   `json:"confirm_contract_unchanged,omitempty" jsonschema:"Record acknowledgment of the signature advisory after review"`
 	SkipVerify bool   `json:"skip_verify,omitempty" jsonschema:"Skip dynamic verification only with user approval"`
 	ForceRerun bool   `json:"force_rerun,omitempty" jsonschema:"Run dynamic verification without reusing a receipt"`
 }
@@ -50,7 +50,7 @@ type cleanupResult struct {
 }
 
 func registerReview(s *sdk.Server, tasks *manager.Manager) {
-	add(s, "topology_view", "Read a bounded-depth topology and node occupancy for a repository.", func(ctx context.Context, args topologyArgs) (manager.TopologyView, error) {
+	add(s, "topology_view", "Read a bounded-depth topology, projected edges, legend and node occupancy for a repository.", func(ctx context.Context, args topologyArgs) (manager.TopologyView, error) {
 		depth := 2
 		if args.Depth != nil {
 			depth = *args.Depth

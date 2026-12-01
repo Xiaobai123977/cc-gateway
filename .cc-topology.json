@@ -1,347 +1,427 @@
 {
+  "legend": {
+    "node_kinds": {
+      "service": {
+        "label": "运行模块",
+        "color": "#38bdf8",
+        "shape": "rect"
+      },
+      "store": {
+        "label": "状态存储",
+        "color": "#f59e0b",
+        "shape": "cylinder"
+      },
+      "external": {
+        "label": "外部角色",
+        "color": "#94a3b8",
+        "shape": "dashed"
+      }
+    },
+    "edge_layers": {
+      "data": {
+        "label": "业务数据",
+        "color": "#38bdf8",
+        "style": "solid"
+      },
+      "control": {
+        "label": "控制与审查",
+        "color": "#a78bfa",
+        "style": "dashed"
+      },
+      "wiring": {
+        "label": "启动装配",
+        "color": "#94a3b8",
+        "style": "dotted",
+        "default_visible": false
+      },
+      "observe": {
+        "label": "日志观测",
+        "color": "#2dd4bf",
+        "style": "dotted",
+        "default_visible": false
+      }
+    }
+  },
+  "verify": {
+    "steps": [
+      {
+        "name": "全量测试",
+        "argv": [
+          "go",
+          "test",
+          "./..."
+        ],
+        "timeout_sec": 120
+      }
+    ]
+  },
+  "auxiliary_paths": [
+    "go.mod",
+    "go.sum",
+    "README.md",
+    "schemas/**",
+    "examples/**",
+    "skills/**",
+    "scripts/**"
+  ],
   "nodes": [
     {
       "id": "gateway",
       "name": "cc-gateway",
-      "type": "process",
+      "kind": "service",
+      "summary": "启动本地 HTTP 服务，接入任务管理、MCP 与内嵌仪表盘。",
       "description": "在本机调度 Claude Code 任务、查看进度、审阅仓库拓扑与隔离的 Git 改动。",
-      "inputs": [
-        {"from": "external", "schema": "CLI flags and OS signals", "description": "提供监听地址、Claude 路径、数据目录和退出信号。"},
-        {"from": "service-lifecycle", "schema": "本地服务状态", "description": "报告启动、重启或关闭结果。"}
-      ],
-      "transform": {
-        "summary": "启动本地 HTTP 服务，接入任务管理、MCP 与内嵌仪表盘。",
-        "constraints": [
-          "默认仅监听本地回环地址。",
-          "MCP 与仪表盘共享任务管理器。"
-        ]
-      },
-      "outputs": [
-        {"to": "access", "schema": "HTTP routes", "description": "向客户端提供 MCP 和仪表盘入口。"},
-        {"to": "execution", "schema": "Manager initialization", "description": "配置任务执行器和可选的任务历史。"},
-        {"to": "service-lifecycle", "schema": "启动配置与退出信号", "description": "提供运行模式、监听地址、数据路径和退出信号。"}
-      ],
-      "code_anchors": [
-        {"path": "cmd/cc-gateway/main.go", "symbols": ["run", "localRequests"]}
+      "constraints": [
+        "默认仅监听本地回环地址。",
+        "MCP 与仪表盘共享任务管理器。"
       ],
       "children": [
         {
-          "id": "service-lifecycle",
-          "name": "启动与服务生命周期",
-          "type": "process",
-          "description": "协调前台运行、Windows 托盘模式、数据目录与服务重启。",
-          "inputs": [
-            {"from": "gateway", "schema": "启动配置与退出信号", "description": "提供运行模式、监听地址、数据路径和退出信号。"}
-          ],
-          "transform": {
-            "summary": "按运行模式连接服务与托盘，关闭时释放监听端口和后台任务。"
-          },
-          "outputs": [
-            {"to": "gateway", "schema": "本地服务状态", "description": "报告启动、重启或关闭结果。"}
-          ],
-          "children": [
+          "id": "entrypoint",
+          "name": "网关命令入口",
+          "kind": "service",
+          "summary": "解析运行模式与服务配置，建立退出上下文。",
+          "code_anchors": [
             {
-              "id": "service-controller",
-              "name": "HTTP 服务启停",
-              "type": "process",
-              "description": "创建监听器、任务管理器和 HTTP 路由，在重启或退出时清理上一轮服务。",
-              "inputs": [
-                {"from": "windows-tray", "schema": "托盘控制操作", "description": "接收重启服务或退出的请求。"},
-                {"from": "portable-data", "schema": "有效数据目录", "description": "提供解析后的目录供服务打开本地记录。"}
-              ],
-              "transform": {
-                "summary": "启动 HTTP 服务，取消旧连接和运行中的任务，重启时复用监听配置。",
-                "constraints": [
-                  "上一轮服务停止后才启动下一轮。"
-                ]
-              },
-              "outputs": [
-                {"to": "windows-tray", "schema": "托盘显示状态", "description": "提供当前阶段和实际监听地址，用于菜单和悬停提示。"}
-              ],
-              "code_anchors": [
-                {"path": "cmd/cc-gateway/service.go", "symbols": ["serviceController", "Start", "Stop", "Restart", "runDesktop"]},
-                {"path": "cmd/cc-gateway/service_test.go"}
-              ]
-            },
-            {
-              "id": "windows-tray",
-              "name": "Windows 系统托盘",
-              "type": "process",
-              "description": "提供托盘图标、原生菜单和相同监听地址的单实例保护。",
-              "inputs": [
-                {"from": "external", "schema": "Windows 托盘事件", "description": "接收启动、鼠标点击和原生菜单选择。"},
-                {"from": "service-controller", "schema": "托盘显示状态", "description": "提供当前阶段和实际监听地址，用于菜单和悬停提示。"}
-              ],
-              "transform": {
-                "summary": "更新图标提示，将本地地址交给系统浏览器或剪贴板，并转发服务控制操作。",
-                "constraints": [
-                  "托盘与单实例检测仅在 Windows 桌面模式启用。"
-                ]
-              },
-              "outputs": [
-                {"to": "external", "schema": "仪表盘与 MCP 地址", "description": "打开默认浏览器或复制 Streamable HTTP 的 MCP 地址。"},
-                {"to": "service-controller", "schema": "托盘控制操作", "description": "接收重启服务或退出的请求。"}
-              ],
-              "code_anchors": [
-                {"path": "internal/tray/**"},
-                {"path": "cmd/cc-gateway/icon_windows_amd64.syso"},
-                {"path": "scripts/build-windows.ps1"},
-                {"path": "scripts/build-windows.sh"}
-              ]
-            },
-            {
-              "id": "portable-data",
-              "name": "便携数据与日志",
-              "type": "process",
-              "description": "选择应用数据目录，并写入有体积上限的托盘日志。",
-              "inputs": [
-                {"from": "external", "schema": "数据目录与系统环境", "description": "读取显式路径、可执行文件位置和系统用户目录。"}
-              ],
-              "transform": {
-                "summary": "在 Windows 优先使用可执行文件旁的可写目录，必要时使用系统用户目录。"
-              },
-              "outputs": [
-                {"to": "service-controller", "schema": "有效数据目录", "description": "提供解析后的目录供服务打开本地记录。"}
-              ],
-              "code_anchors": [
-                {"path": "cmd/cc-gateway/data.go", "symbols": ["resolveDataDirectory", "openLog"]},
-                {"path": "cmd/cc-gateway/data_test.go"}
+              "path": "cmd/cc-gateway/main.go",
+              "symbols": [
+                "run",
+                "localRequests"
               ]
             }
           ]
         },
         {
+          "id": "service-lifecycle",
+          "name": "启动与服务生命周期",
+          "kind": "service",
+          "summary": "按运行模式连接服务与托盘，关闭时释放监听端口和后台任务。",
+          "description": "协调前台运行、Windows 托盘模式、数据目录与服务重启。",
+          "children": [
+            {
+              "id": "service-controller",
+              "name": "HTTP 服务启停",
+              "kind": "service",
+              "summary": "启动 HTTP 服务，取消旧连接和运行中的任务，重启时复用监听配置。",
+              "description": "创建监听器、任务管理器和 HTTP 路由，在重启或退出时清理上一轮服务。",
+              "constraints": [
+                "上一轮服务停止后才启动下一轮。"
+              ],
+              "code_anchors": [
+                {
+                  "path": "cmd/cc-gateway/service.go",
+                  "symbols": [
+                    "serviceController",
+                    "Start",
+                    "Stop",
+                    "Restart",
+                    "runDesktop"
+                  ]
+                },
+                {
+                  "path": "cmd/cc-gateway/service_test.go"
+                }
+              ]
+            },
+            {
+              "id": "windows-tray",
+              "name": "Windows 系统托盘",
+              "kind": "service",
+              "summary": "更新图标提示，将本地地址交给系统浏览器或剪贴板，并转发服务控制操作。",
+              "description": "提供托盘图标、原生菜单和相同监听地址的单实例保护。",
+              "constraints": [
+                "托盘与单实例检测仅在 Windows 桌面模式启用。"
+              ],
+              "code_anchors": [
+                {
+                  "path": "internal/tray/**"
+                },
+                {
+                  "path": "cmd/cc-gateway/icon_windows_amd64.syso"
+                }
+              ],
+              "verify": {
+                "steps": [
+                  {
+                    "name": "Windows 托盘测试",
+                    "argv": [
+                      "go",
+                      "test",
+                      "./internal/tray/..."
+                    ],
+                    "timeout_sec": 120
+                  }
+                ]
+              }
+            },
+            {
+              "id": "portable-data",
+              "name": "便携数据与日志",
+              "kind": "service",
+              "summary": "在 Windows 优先使用可执行文件旁的可写目录，必要时使用系统用户目录。",
+              "description": "选择应用数据目录，并写入有体积上限的托盘日志。",
+              "code_anchors": [
+                {
+                  "path": "cmd/cc-gateway/data.go",
+                  "symbols": [
+                    "resolveDataDirectory",
+                    "openLog"
+                  ]
+                },
+                {
+                  "path": "cmd/cc-gateway/data_test.go"
+                }
+              ]
+            }
+          ],
+          "verify": {
+            "steps": [
+              {
+                "name": "网关启动测试",
+                "argv": [
+                  "go",
+                  "test",
+                  "./cmd/cc-gateway/..."
+                ],
+                "timeout_sec": 120
+              }
+            ]
+          }
+        },
+        {
           "id": "access",
           "name": "客户端接入",
-          "type": "process",
+          "kind": "service",
+          "summary": "把客户端请求交给任务管理或本地审查模块，再返回处理结果。",
           "description": "为主 Agent 提供 MCP 工具，为浏览器提供任务和拓扑审阅界面。",
-          "inputs": [
-            {"from": "gateway", "schema": "HTTP routes", "description": "向客户端提供 MCP 和仪表盘入口。"},
-            {"from": "execution", "schema": "Task state and events", "description": "向客户端提供任务结果和实时状态。"},
-            {"from": "local-pr", "schema": "Topology and review results", "description": "返回校验通过的拓扑视图和本地审查结果。"}
-          ],
-          "transform": {
-            "summary": "把客户端请求交给任务管理或本地审查模块，再返回处理结果。"
-          },
-          "outputs": [
-            {"to": "execution", "schema": "Task requests", "description": "请求创建、控制或查看任务。"},
-            {"to": "local-pr", "schema": "Topology and review requests", "description": "请求浏览拓扑、查看差异、合并或清理。"}
-          ],
           "children": [
             {
               "id": "mcp",
               "name": "MCP 服务",
-              "type": "process",
+              "kind": "service",
+              "summary": "解析 MCP 工具参数，返回结构化的任务和审查结果。",
               "description": "通过 Streamable HTTP 和旧版 SSE 提供十一项任务、验收与审查工具。",
-              "inputs": [
-                {"from": "external", "schema": "MCP JSON-RPC", "description": "发现工具，或调用任务和审查工具。"},
-                {"from": "stdio", "schema": "Streamable HTTP requests", "description": "向本地 MCP 服务转发工具发现和调用请求。"},
-                {"from": "task-manager", "schema": "Task result", "description": "返回任务状态、等待结果和详情。"},
-                {"from": "pr-manager", "schema": "Repository result", "description": "返回拓扑视图和本地审查结果。"}
-              ],
-              "transform": {
-                "summary": "解析 MCP 工具参数，返回结构化的任务和审查结果。",
-                "constraints": [
-                  "限制等待时间、事件数量和展示的补丁大小。"
-                ]
-              },
-              "outputs": [
-                {"to": "external", "schema": "MCP tool results", "description": "返回结构化的任务、审查和拓扑结果。"},
-                {"to": "stdio", "schema": "Streamable HTTP responses", "description": "返回可用工具和调用结果。"},
-                {"to": "task-manager", "schema": "Task operation", "description": "发起创建、继续、列出、等待、查看或中断任务的操作。"},
-                {"to": "pr-manager", "schema": "Repository operation", "description": "请求浏览拓扑、查看任务差异、合并或清理工作树。"}
+              "constraints": [
+                "限制等待时间、事件数量和展示的补丁大小。"
               ],
               "code_anchors": [
-                {"path": "internal/mcp/server.go", "symbols": ["Register", "newServer"]},
-                {"path": "internal/mcp/review.go", "symbols": ["registerReview"]},
-                {"path": "internal/mcp/server_test.go"}
-              ]
+                {
+                  "path": "internal/mcp/server.go",
+                  "symbols": [
+                    "Register",
+                    "newServer"
+                  ]
+                },
+                {
+                  "path": "internal/mcp/review.go",
+                  "symbols": [
+                    "registerReview"
+                  ]
+                },
+                {
+                  "path": "internal/mcp/server_test.go"
+                }
+              ],
+              "meta": {
+                "协议": [
+                  "Streamable HTTP",
+                  "SSE"
+                ]
+              },
+              "verify": {
+                "steps": [
+                  {
+                    "name": "MCP 测试",
+                    "argv": [
+                      "go",
+                      "test",
+                      "./internal/mcp/..."
+                    ],
+                    "timeout_sec": 120
+                  }
+                ]
+              }
             },
             {
               "id": "stdio",
               "name": "MCP stdio 桥接",
-              "type": "process",
+              "kind": "service",
+              "summary": "从网关发现工具，把 stdio 工具调用转发到 Streamable HTTP。",
               "description": "让仅支持 stdio 的客户端连接本地网关。",
-              "inputs": [
-                {"from": "external", "schema": "Stdio JSON-RPC", "description": "从 stdio 客户端接收工具发现和调用请求。"},
-                {"from": "mcp", "schema": "Streamable HTTP responses", "description": "返回可用工具和调用结果。"}
-              ],
-              "transform": {
-                "summary": "从网关发现工具，把 stdio 工具调用转发到 Streamable HTTP。"
-              },
-              "outputs": [
-                {"to": "external", "schema": "Stdio tool results", "description": "把网关返回的工具列表和调用结果传给 stdio 客户端。"},
-                {"to": "mcp", "schema": "Streamable HTTP requests", "description": "向本地 MCP 服务转发工具发现和调用请求。"}
-              ],
               "code_anchors": [
-                {"path": "cmd/cc-gateway/stdio.go", "symbols": ["bridge"]},
-                {"path": "cmd/cc-gateway/stdio_test.go"}
+                {
+                  "path": "cmd/cc-gateway/stdio.go",
+                  "symbols": [
+                    "bridge"
+                  ]
+                },
+                {
+                  "path": "cmd/cc-gateway/stdio_test.go"
+                }
               ]
             },
             {
               "id": "dashboard",
               "name": "任务与拓扑仪表盘",
-              "type": "process",
+              "kind": "service",
+              "summary": "把任务看板、拓扑接口与浏览器审阅模块接到同一个本地服务。",
               "description": "提供内嵌网页、任务状态流和拓扑审阅入口。",
-              "inputs": [
-                {"from": "external", "schema": "Dashboard HTTP request", "description": "请求页面、任务详情、拓扑数据或最近仓库记录。"},
-                {"from": "task-manager", "schema": "Snapshot and inspection", "description": "提供任务快照、实时事件和保存的审查记录。"},
-                {"from": "pr-manager", "schema": "Topology view", "description": "返回节点、数据流、校验结果和节点占用状态。"},
-                {"from": "recent-repos", "schema": "最近仓库列表", "description": "按打开时间从近到远返回仓库。"},
-                {"from": "web-task-board", "schema": "任务详情与订阅", "description": "订阅快照并按 ID 读取选中的任务详情。"}
-              ],
-              "transform": {
-                "summary": "把任务看板、拓扑接口与浏览器审阅模块接到同一个本地服务。",
-                "constraints": [
-                  "任务控制和 Git 操作由 MCP 执行。",
-                  "浏览器资源随 Go 二进制内嵌分发。"
-                ]
-              },
-              "outputs": [
-                {"to": "external", "schema": "Dashboard response", "description": "返回内嵌资源、JSON 数据和实时任务快照。"},
-                {"to": "task-manager", "schema": "Task state query and subscription", "description": "读取任务列表、详情并订阅变更。"},
-                {"to": "pr-manager", "schema": "Topology query", "description": "指定仓库路径、节点 ID 和拓扑读取深度。"},
-                {"to": "recent-repos", "schema": "仓库历史更新", "description": "记住校验通过的仓库，或按用户操作移除记录。"},
-                {"to": "web-task-board", "schema": "任务 SSE 与详情", "description": "提供任务快照、事件记录及审查状态。"}
-              ],
-              "code_anchors": [
-                {"path": "internal/web/web.go", "symbols": ["Register", "stream"]},
-                {"path": "internal/web/static/index.html"},
-                {"path": "internal/web/static/style.css"}
+              "constraints": [
+                "任务控制和 Git 操作由 MCP 执行。",
+                "浏览器资源随 Go 二进制内嵌分发。"
               ],
               "children": [
                 {
+                  "id": "web-server",
+                  "name": "内嵌 HTTP 服务入口",
+                  "kind": "service",
+                  "summary": "提供静态页面、任务查询和 SSE 订阅，注册拓扑路由。",
+                  "code_anchors": [
+                    {
+                      "path": "internal/web/web.go",
+                      "symbols": [
+                        "Register",
+                        "stream"
+                      ]
+                    },
+                    {
+                      "path": "internal/web/static/index.html"
+                    },
+                    {
+                      "path": "internal/web/static/style.css"
+                    }
+                  ]
+                },
+                {
                   "id": "web-task-board",
                   "name": "任务看板",
-                  "type": "process",
+                  "kind": "service",
+                  "summary": "通过 SSE 接收任务快照，按任务 ID 获取详情，并把快照同步给拓扑页。",
                   "description": "在浏览器展示任务状态、事件和隔离审查详情。",
-                  "inputs": [
-                    {"from": "dashboard", "schema": "任务 SSE 与详情", "description": "提供任务快照、事件记录及审查状态。"},
-                    {"from": "external", "schema": "任务查看操作", "description": "接收筛选、查询和选择任务的操作。"}
-                  ],
-                  "transform": {
-                    "summary": "通过 SSE 接收任务快照，按任务 ID 获取详情，并把快照同步给拓扑页。"
-                  },
-                  "outputs": [
-                    {"to": "dashboard", "schema": "任务详情与订阅", "description": "订阅快照并按 ID 读取选中的任务详情。"},
-                    {"to": "web-topology-review", "schema": "活跃任务快照", "description": "按仓库和节点匹配活跃任务，更新画布状态点和检查面板。"},
-                    {"to": "external", "schema": "任务看板内容", "description": "显示任务进度、调用记录和本地审查详情。"}
-                  ],
                   "code_anchors": [
-                    {"path": "internal/web/static/app.js", "symbols": ["renderTasks", "loadDetail", "renderReview", "readCheckLog"]}
+                    {
+                      "path": "internal/web/static/app.js",
+                      "symbols": [
+                        "renderTasks",
+                        "loadDetail",
+                        "renderReview",
+                        "readCheckLog"
+                      ]
+                    }
                   ]
                 },
                 {
                   "id": "web-topology-api",
                   "name": "拓扑与仓库接口",
-                  "type": "process",
+                  "kind": "service",
+                  "summary": "校验仓库拓扑，返回当前层投影、动态图例和边界节点，管理最近仓库记录。",
                   "description": "为拓扑页提供当前仓库拓扑和最近仓库记录。",
-                  "inputs": [
-                    {"from": "web-topology-review", "schema": "浏览拓扑与管理仓库", "description": "按仓库读取完整拓扑，读取或移除最近仓库标签。"},
-                    {"from": "pr-manager", "schema": "网页拓扑结果", "description": "返回规范仓库路径、分层节点和校验结果。"},
-                    {"from": "recent-repos", "schema": "按时间排序的仓库记录", "description": "读取近期仓库路径、名称和上次打开时间。"}
-                  ],
-                  "transform": {
-                    "summary": "校验拓扑查询，把成功打开的仓库写入历史，并处理历史列表与移除请求。",
-                    "constraints": [
-                      "仓库记录只在成功加载合法拓扑时新增或置顶。",
-                      "移除记录只改动历史文件。"
-                    ]
-                  },
-                  "outputs": [
-                    {"to": "web-topology-review", "schema": "已校验拓扑与仓库列表", "description": "返回完整拓扑、占用状态和最近打开的仓库，失败时报告原因。"},
-                    {"to": "pr-manager", "schema": "网页拓扑查询", "description": "请求校验当前工作区的仓库拓扑，支持完整层级视图。"},
-                    {"to": "recent-repos", "schema": "记住或移除仓库", "description": "记住本次成功打开的仓库，或移除用户指定的记录。"}
+                  "constraints": [
+                    "仓库记录只在成功加载合法拓扑时新增或置顶。",
+                    "移除记录只改动历史文件。"
                   ],
                   "code_anchors": [
-                    {"path": "internal/web/topology.go", "symbols": ["registerTopology"]},
-                    {"path": "internal/web/topology_test.go", "symbols": ["TestRecentReposHTTP"]}
+                    {
+                      "path": "internal/web/topology.go",
+                      "symbols": [
+                        "registerTopology"
+                      ]
+                    },
+                    {
+                      "path": "internal/web/topology_test.go",
+                      "symbols": [
+                        "TestRecentReposHTTP"
+                      ]
+                    }
                   ]
                 },
                 {
                   "id": "web-topology-review",
                   "name": "拓扑审阅与批注",
-                  "type": "process",
+                  "kind": "service",
+                  "summary": "应用图层过滤，展示节点和上卷边的属性、底层连线与批注坐标。",
                   "description": "组织拓扑层级、契约检查、诊断提示、节点任务状态和批注篮。",
-                  "inputs": [
-                    {"from": "web-task-board", "schema": "活跃任务快照", "description": "按仓库和节点匹配活跃任务，更新画布状态点和检查面板。"},
-                    {"from": "web-topology-api", "schema": "已校验拓扑与仓库列表", "description": "返回完整拓扑、占用状态和最近打开的仓库，失败时报告原因。"},
-                    {"from": "external", "schema": "拓扑审阅操作", "description": "选择仓库或层级，审阅节点和连线，添加、定位或删除批注。"},
-                    {"from": "web-topology-canvas", "schema": "画布选择与节点坐标", "description": "返回节点和连线选择、下钻操作及拖动后的布局坐标。"},
-                    {"from": "web-review-storage", "schema": "当前仓库的批注与布局", "description": "打开仓库或切换层级时恢复已有批注与手动坐标。"}
-                  ],
-                  "transform": {
-                    "summary": "把完整拓扑整理成当前层级，生成可定位的节点和连线坐标，并汇总审阅批注。",
-                    "constraints": [
-                      "批注和布局按标准化仓库路径隔离。",
-                      "布局还按当前拓扑层级隔离。"
-                    ]
-                  },
-                  "outputs": [
-                    {"to": "web-topology-api", "schema": "浏览拓扑与管理仓库", "description": "按仓库读取完整拓扑，读取或移除最近仓库标签。"},
-                    {"to": "external", "schema": "契约面板与复制内容", "description": "显示契约、诊断和代码锚点，将坐标与批注清单复制到剪贴板。"},
-                    {"to": "web-topology-canvas", "schema": "当前层图与画布标记", "description": "传入本层节点、边界、连线、用户坐标及批注和任务标记。"},
-                    {"to": "web-review-storage", "schema": "批注与布局更新", "description": "新增、删除或清空批注，保存或重置当前层的手动布局。"}
+                  "constraints": [
+                    "批注和布局按标准化仓库路径隔离。",
+                    "布局还按当前拓扑层级隔离。"
                   ],
                   "code_anchors": [
-                    {"path": "internal/web/static/topology.js", "symbols": ["buildGraph", "graphAtLevel", "renderInspector", "coordinate", "locate"]},
-                    {"path": "skills/cc-orchestrator/SKILL.md"}
+                    {
+                      "path": "internal/web/static/topology.js",
+                      "symbols": [
+                        "buildGraph",
+                        "graphAtLevel",
+                        "renderInspector",
+                        "coordinate",
+                        "locate"
+                      ]
+                    }
                   ]
                 },
                 {
                   "id": "web-topology-canvas",
                   "name": "SVG 拓扑画布",
-                  "type": "process",
+                  "kind": "service",
+                  "summary": "布局并绘制分层投影、边界和往返连线，沿可见图层高亮上下游。",
                   "description": "把当前层级呈现为可拖动、缩放和下钻的有向图。",
-                  "inputs": [
-                    {"from": "web-topology-review", "schema": "当前层图与画布标记", "description": "传入本层节点、边界、连线、用户坐标及批注和任务标记。"}
-                  ],
-                  "transform": {
-                    "summary": "布局并绘制节点、边界和数据流，按选择高亮上下游。",
-                    "constraints": [
-                      "每次只绘制当前层级及其边界。",
-                      "手动坐标交回审阅模块保存。"
-                    ]
-                  },
-                  "outputs": [
-                    {"to": "web-topology-review", "schema": "画布选择与节点坐标", "description": "返回节点和连线选择、下钻操作及拖动后的布局坐标。"},
-                    {"to": "external", "schema": "当前层 SVG 图", "description": "显示可浏览的数据流、上下游高亮与节点状态。"}
+                  "constraints": [
+                    "每次只绘制当前层级及其边界。",
+                    "手动坐标交回审阅模块保存。"
                   ],
                   "code_anchors": [
-                    {"path": "internal/web/static/topology_canvas.js", "symbols": ["TopologyCanvas", "layout", "lineage", "Canvas"]},
-                    {"path": "internal/web/static/topology.css"}
+                    {
+                      "path": "internal/web/static/topology_canvas.js",
+                      "symbols": [
+                        "TopologyCanvas",
+                        "layout",
+                        "lineage",
+                        "Canvas"
+                      ]
+                    },
+                    {
+                      "path": "internal/web/static/topology.css"
+                    }
                   ]
                 },
                 {
                   "id": "web-review-storage",
                   "name": "浏览器审阅记录",
-                  "type": "store",
-                  "description": "浏览器 localStorage 中按仓库保存的批注，以及按仓库和层级保存的手动布局。",
-                  "inputs": [
-                    {"from": "web-topology-review", "schema": "批注与布局更新", "description": "新增、删除或清空批注，保存或重置当前层的手动布局。"}
-                  ],
-                  "outputs": [
-                    {"to": "web-topology-review", "schema": "当前仓库的批注与布局", "description": "打开仓库或切换层级时恢复已有批注与手动坐标。"}
-                  ]
+                  "kind": "store",
+                  "description": "浏览器 localStorage 中按仓库保存的批注，以及按仓库和层级保存的手动布局。"
                 }
-              ]
+              ],
+              "verify": {
+                "steps": [
+                  {
+                    "name": "网页接口测试",
+                    "argv": [
+                      "go",
+                      "test",
+                      "./internal/web/..."
+                    ],
+                    "timeout_sec": 120
+                  }
+                ]
+              }
             },
             {
               "id": "recent-repos",
               "name": "最近仓库记录",
-              "type": "store",
+              "kind": "store",
               "description": "在网关数据目录的 recent_repos.json 中保存仓库路径、名称和最近打开时间。",
-              "inputs": [
-                {"from": "dashboard", "schema": "仓库历史更新", "description": "记住校验通过的仓库，或按用户操作移除记录。"},
-                {"from": "web-topology-api", "schema": "记住或移除仓库", "description": "记住本次成功打开的仓库，或移除用户指定的记录。"}
-              ],
-              "outputs": [
-                {"to": "dashboard", "schema": "最近仓库列表", "description": "按打开时间从近到远返回仓库。"},
-                {"to": "web-topology-api", "schema": "按时间排序的仓库记录", "description": "读取近期仓库路径、名称和上次打开时间。"}
-              ],
               "code_anchors": [
-                {"path": "internal/web/recent_repos.go", "symbols": ["OpenRecentRepos", "RecentRepos", "Remember", "Forget"]},
-                {"path": "internal/web/recent_repos_test.go"}
+                {
+                  "path": "internal/web/recent_repos.go",
+                  "symbols": [
+                    "OpenRecentRepos",
+                    "RecentRepos",
+                    "Remember",
+                    "Forget"
+                  ]
+                },
+                {
+                  "path": "internal/web/recent_repos_test.go"
+                }
               ]
             }
           ]
@@ -349,117 +429,128 @@
         {
           "id": "execution",
           "name": "任务执行",
-          "type": "process",
+          "kind": "service",
+          "summary": "把异步请求交给 Claude Code 执行，持续发布任务状态。",
           "description": "管理 Claude Code 任务轮次、子进程和可恢复的任务记录。",
-          "inputs": [
-            {"from": "gateway", "schema": "Manager initialization", "description": "配置任务执行器和可选的任务历史。"},
-            {"from": "access", "schema": "Task requests", "description": "请求创建、控制或查看任务。"},
-            {"from": "local-pr", "schema": "Bound workspace and contract", "description": "提供隔离任务的运行目录和限定范围的上下文。"}
-          ],
-          "transform": {
-            "summary": "把异步请求交给 Claude Code 执行，持续发布任务状态。"
-          },
-          "outputs": [
-            {"to": "access", "schema": "Task state and events", "description": "向客户端提供任务结果和实时状态。"},
-            {"to": "local-pr", "schema": "Isolated task request and lifecycle", "description": "为隔离审查和节点占用检查提供工作区范围与任务状态。"}
-          ],
           "children": [
             {
               "id": "task-manager",
               "name": "任务生命周期",
-              "type": "process",
+              "kind": "service",
+              "summary": "把执行事件汇总成任务快照，并唤醒等待结果的客户端。",
               "description": "跟踪任务和轮次，处理事件、等待、继续与中断。",
-              "inputs": [
-                {"from": "mcp", "schema": "Task operation", "description": "发起创建、继续、列出、等待、查看或中断任务的操作。"},
-                {"from": "dashboard", "schema": "Task state query and subscription", "description": "读取任务列表、详情并订阅变更。"},
-                {"from": "claude-runner", "schema": "runner.Event and exit result", "description": "返回会话、进度、工具活动、最终结果或进程错误。"},
-                {"from": "task-history", "schema": "Replayed task history", "description": "恢复任务快照、最近事件和审查记录。"},
-                {"from": "pr-manager", "schema": "Workspace, contract, and review metadata", "description": "提供运行目录、节点契约和本地合并状态。"}
-              ],
-              "transform": {
-                "summary": "把执行事件汇总成任务快照，并唤醒等待结果的客户端。",
-                "constraints": [
-                  "一次等待跟踪发起等待时的轮次。",
-                  "隔离任务在其受管理的 Worktree 中执行。"
-                ]
-              },
-              "outputs": [
-                {"to": "mcp", "schema": "Task result", "description": "返回任务状态、等待结果和详情。"},
-                {"to": "dashboard", "schema": "Snapshot and inspection", "description": "提供任务快照、实时事件和保存的审查记录。"},
-                {"to": "claude-runner", "schema": "runner.Request and cancellation", "description": "交付提示词、目录、会话、权限、轮次上限及中断信号。"},
-                {"to": "task-history", "schema": "historyRecord", "description": "保存任务事件和对应的可选快照。"},
-                {"to": "pr-manager", "schema": "Isolated start and run state", "description": "提供仓库路径、基准分支、可选节点 ID 和任务状态。"}
+              "constraints": [
+                "一次等待跟踪发起等待时的轮次。",
+                "隔离任务在其受管理的 Worktree 中执行。"
               ],
               "code_anchors": [
-                {"path": "internal/manager/manager.go", "symbols": ["Manager", "StartContext", "Wait", "Interrupt"]},
-                {"path": "internal/manager/manager_test.go"}
-              ]
+                {
+                  "path": "internal/manager/manager.go",
+                  "symbols": [
+                    "Manager",
+                    "StartContext",
+                    "Wait",
+                    "Interrupt"
+                  ]
+                },
+                {
+                  "path": "internal/manager/manager_test.go"
+                }
+              ],
+              "verify": {
+                "steps": [
+                  {
+                    "name": "任务管理测试",
+                    "argv": [
+                      "go",
+                      "test",
+                      "./internal/manager/..."
+                    ],
+                    "timeout_sec": 120
+                  }
+                ]
+              }
             },
             {
               "id": "claude-runner",
               "name": "Claude Code 执行器",
-              "type": "process",
+              "kind": "service",
+              "summary": "将任务参数交给 Claude Code CLI，并转发结构化进度和退出结果。",
               "description": "每轮通过标准输入输出管道启动一个 Claude Code 子进程，按当前系统支持的方式中断。",
-              "inputs": [
-                {"from": "task-manager", "schema": "runner.Request and cancellation", "description": "交付提示词、目录、会话、权限、轮次上限及中断信号。"},
-                {"from": "external", "schema": "Claude CLI streams", "description": "返回标准输出 JSON、标准错误和进程退出状态。"},
-                {"from": "stream-parser", "schema": "runner.Event", "description": "返回长度受限的结构化进度和结果事件。"}
-              ],
-              "transform": {
-                "summary": "将任务参数交给 Claude Code CLI，并转发结构化进度和退出结果。",
-                "constraints": [
-                  "使用指定的工作目录、权限模式、轮次上限和会话 ID。",
-                  "使用 Claude Code 的 stream-json 协议。"
-                ]
-              },
-              "outputs": [
-                {"to": "task-manager", "schema": "runner.Event and exit result", "description": "返回会话、进度、工具活动、最终结果或进程错误。"},
-                {"to": "external", "schema": "Claude CLI input and control", "description": "发送进程参数、提示词和中断信号。"},
-                {"to": "stream-parser", "schema": "Stream JSON lines", "description": "交付 Claude Code 每轮标准输出的原始 JSON 行。"}
+              "constraints": [
+                "使用指定的工作目录、权限模式、轮次上限和会话 ID。",
+                "使用 Claude Code 的 stream-json 协议。"
               ],
               "code_anchors": [
-                {"path": "internal/runner/runner.go", "symbols": ["CLI", "Run"]},
-                {"path": "internal/runner/process_*.go", "symbols": ["softStop", "hardStop"]},
-                {"path": "internal/runner/runner_test.go"}
+                {
+                  "path": "internal/runner/runner.go",
+                  "symbols": [
+                    "CLI",
+                    "Run"
+                  ]
+                },
+                {
+                  "path": "internal/runner/process_*.go",
+                  "symbols": [
+                    "softStop",
+                    "hardStop"
+                  ]
+                },
+                {
+                  "path": "internal/runner/runner_test.go"
+                }
               ],
               "children": [
                 {
                   "id": "stream-parser",
                   "name": "Claude Code 输出解析",
-                  "type": "process",
+                  "kind": "service",
+                  "summary": "提取会话 ID、模型轮次、文本片段、工具活动和最终结果。",
                   "description": "解析 Claude Code 逐行输出的 JSON。",
-                  "inputs": [
-                    {"from": "claude-runner", "schema": "Stream JSON lines", "description": "交付 Claude Code 每轮标准输出的原始 JSON 行。"}
-                  ],
-                  "transform": {
-                    "summary": "提取会话 ID、模型轮次、文本片段、工具活动和最终结果。",
-                    "constraints": [
-                      "限制事件摘要长度，兼容未知的消息类型。"
-                    ]
-                  },
-                  "outputs": [
-                    {"to": "claude-runner", "schema": "runner.Event", "description": "返回长度受限的结构化进度和结果事件。"}
+                  "constraints": [
+                    "限制事件摘要长度，兼容未知的消息类型。"
                   ],
                   "code_anchors": [
-                    {"path": "internal/runner/events.go", "symbols": ["Parse", "Event"]},
-                    {"path": "internal/runner/events_test.go"}
+                    {
+                      "path": "internal/runner/events.go",
+                      "symbols": [
+                        "Parse",
+                        "Event"
+                      ]
+                    },
+                    {
+                      "path": "internal/runner/events_test.go"
+                    }
                   ]
                 }
-              ]
+              ],
+              "verify": {
+                "steps": [
+                  {
+                    "name": "执行器测试",
+                    "argv": [
+                      "go",
+                      "test",
+                      "./internal/runner/..."
+                    ],
+                    "timeout_sec": 120
+                  }
+                ]
+              }
             },
             {
               "id": "task-history",
               "name": "任务历史",
-              "type": "store",
+              "kind": "store",
               "description": "可选的本地 JSONL 文件，保存任务快照、事件摘要和隔离任务的审查记录。",
-              "inputs": [
-                {"from": "task-manager", "schema": "historyRecord", "description": "保存任务事件和对应的可选快照。"}
-              ],
-              "outputs": [
-                {"to": "task-manager", "schema": "Replayed task history", "description": "恢复任务快照、最近事件和审查记录。"}
-              ],
               "code_anchors": [
-                {"path": "internal/manager/history.go", "symbols": ["loadHistory", "persist"]}
+                {
+                  "path": "internal/manager/history.go",
+                  "symbols": [
+                    "loadHistory",
+                    "persist"
+                  ]
+                }
               ]
             }
           ]
@@ -467,181 +558,550 @@
         {
           "id": "local-pr",
           "name": "本地合并与拓扑契约",
-          "type": "process",
+          "kind": "service",
+          "summary": "检查隔离任务的改动，通过后合入本地分支，失败时返回具体原因。",
           "description": "创建隔离 Worktree，在本地合入之前核对代码改动与拓扑契约。",
-          "inputs": [
-            {"from": "access", "schema": "Topology and review requests", "description": "请求浏览拓扑、查看差异、合并或清理。"},
-            {"from": "execution", "schema": "Isolated task request and lifecycle", "description": "为隔离审查和节点占用检查提供工作区范围与任务状态。"}
-          ],
-          "transform": {
-            "summary": "检查隔离任务的改动，通过后合入本地分支，失败时返回具体原因。"
-          },
-          "outputs": [
-            {"to": "access", "schema": "Topology and review results", "description": "返回校验通过的拓扑视图和本地审查结果。"},
-            {"to": "execution", "schema": "Bound workspace and contract", "description": "提供隔离任务的运行目录和限定范围的上下文。"},
-            {"to": "topology-file", "schema": "Reviewed contract update", "description": "随实现改动一起更新已审查的拓扑契约。"}
-          ],
           "children": [
             {
               "id": "pr-manager",
               "name": "本地审查协调",
-              "type": "process",
+              "kind": "service",
+              "summary": "根据仓库拓扑准备隔离任务，检查变更后执行合入或返回问题。",
               "description": "协调拓扑绑定、节点占用、工作树创建、审查、合并和清理。",
-              "inputs": [
-                {"from": "mcp", "schema": "Repository operation", "description": "请求浏览拓扑、查看任务差异、合并或清理工作树。"},
-                {"from": "dashboard", "schema": "Topology query", "description": "指定仓库路径、节点 ID 和拓扑读取深度。"},
-                {"from": "task-manager", "schema": "Isolated start and run state", "description": "提供仓库路径、基准分支、可选节点 ID 和任务状态。"},
-                {"from": "git-worktree", "schema": "Git operation result", "description": "返回工作树信息、已提交的拓扑内容和合并结果。"},
-                {"from": "drift-gate", "schema": "gate.Report", "description": "返回静态检查、动态验收、代码树指纹与缓存命中状态。"},
-                {"from": "topology-engine", "schema": "Topology view or node context", "description": "返回已校验的拓扑、直接相邻节点和允许修改的路径。"},
-                {"from": "web-topology-api", "schema": "网页拓扑查询", "description": "请求校验当前工作区的仓库拓扑，支持完整层级视图。"}
-              ],
-              "transform": {
-                "summary": "根据仓库拓扑准备隔离任务，检查变更后执行合入或返回问题。",
-                "constraints": [
-                  "以任务基准提交中的拓扑确定原始写入范围。",
-                  "仅合入当前轮次已完成的隔离任务。"
-                ]
-              },
-              "outputs": [
-                {"to": "mcp", "schema": "Repository result", "description": "返回拓扑视图和本地审查结果。"},
-                {"to": "dashboard", "schema": "Topology view", "description": "返回节点、数据流、校验结果和节点占用状态。"},
-                {"to": "task-manager", "schema": "Workspace, contract, and review metadata", "description": "提供运行目录、节点契约和本地合并状态。"},
-                {"to": "git-worktree", "schema": "Workspace and Git operation", "description": "执行仓库识别、工作树创建、检查、提交、合并或清理。"},
-                {"to": "drift-gate", "schema": "Bound workspace and original contract", "description": "提交待审查的任务工作树、基准拓扑、节点 ID 和审查选项。"},
-                {"to": "topology-engine", "schema": "Topology query and base blob", "description": "提供当前工作区的查询条件，或任务绑定所需的已提交拓扑。"},
-                {"to": "web-topology-api", "schema": "网页拓扑结果", "description": "返回规范仓库路径、分层节点和校验结果。"}
+              "constraints": [
+                "以任务基准提交中的拓扑确定原始写入范围。",
+                "仅合入当前轮次已完成的隔离任务。"
               ],
               "code_anchors": [
-                {"path": "internal/manager/review.go", "symbols": ["prepareWorkspace", "TopologyView", "MergeWithOptions", "Cleanup"]},
-                {"path": "internal/manager/verify.go", "symbols": ["Verify", "runGate", "OpenVerifyLog"]},
-                {"path": "internal/manager/verify_test.go"},
-                {"path": "internal/manager/review_test.go"}
-              ]
+                {
+                  "path": "internal/manager/review.go",
+                  "symbols": [
+                    "prepareWorkspace",
+                    "TopologyView",
+                    "MergeWithOptions",
+                    "Cleanup"
+                  ]
+                },
+                {
+                  "path": "internal/manager/verify.go",
+                  "symbols": [
+                    "Verify",
+                    "runGate",
+                    "OpenVerifyLog"
+                  ]
+                },
+                {
+                  "path": "internal/manager/verify_test.go"
+                },
+                {
+                  "path": "internal/manager/review_test.go"
+                }
+              ],
+              "verify": {
+                "steps": [
+                  {
+                    "name": "任务管理测试",
+                    "argv": [
+                      "go",
+                      "test",
+                      "./internal/manager/..."
+                    ],
+                    "timeout_sec": 120
+                  }
+                ]
+              }
             },
             {
               "id": "git-worktree",
               "name": "Git Worktree 管理",
-              "type": "process",
+              "kind": "service",
+              "summary": "创建任务分支和工作树，查看差异、提交改动并在本地合入。",
               "description": "对基准工作区及受管理的任务工作树执行 Git 操作。",
-              "inputs": [
-                {"from": "pr-manager", "schema": "Workspace and Git operation", "description": "执行仓库识别、工作树创建、检查、提交、合并或清理。"},
-                {"from": "drift-gate", "schema": "Diff request", "description": "请求读取任务差异和可能涉及签名变化的行。"},
-                {"from": "git-state", "schema": "Git object and checkout state", "description": "提供分支引用、文件快照、暂存内容和冲突状态。"},
-                {"from": "topology-file", "schema": "Tracked topology document", "description": "提供任务基准提交中的拓扑文件。"}
-              ],
-              "transform": {
-                "summary": "创建任务分支和工作树，查看差异、提交改动并在本地合入。",
-                "constraints": [
-                  "使用临时 Git 索引预览改动。",
-                  "要求基准工作区干净，合并失败时回滚。"
-                ]
-              },
-              "outputs": [
-                {"to": "pr-manager", "schema": "Git operation result", "description": "返回工作树信息、已提交的拓扑内容和合并结果。"},
-                {"to": "drift-gate", "schema": "Change set", "description": "提供文件状态、跟踪路径、差异行和可选的展示补丁。"},
-                {"to": "git-state", "schema": "Git mutations", "description": "登记工作树，更新分支引用与索引，并创建提交。"},
-                {"to": "topology-file", "schema": "Merged topology file", "description": "在本地合入通过后更新工作区中的拓扑文件。"}
+              "constraints": [
+                "使用临时 Git 索引预览改动。",
+                "要求基准工作区干净，合并失败时回滚。"
               ],
               "code_anchors": [
-                {"path": "internal/worktree/model.go", "symbols": ["Engine", "Workspace"]},
-                {"path": "internal/worktree/git.go", "symbols": ["Git", "Create", "Diff", "SnapshotFingerprint", "Merge", "Cleanup"]}
+                {
+                  "path": "internal/worktree/model.go",
+                  "symbols": [
+                    "Engine",
+                    "Workspace"
+                  ]
+                },
+                {
+                  "path": "internal/worktree/git.go",
+                  "symbols": [
+                    "Git",
+                    "Create",
+                    "Diff",
+                    "SnapshotFingerprint",
+                    "Merge",
+                    "Cleanup"
+                  ]
+                }
               ]
             },
             {
               "id": "drift-gate",
               "name": "合入门禁与验收",
-              "type": "process",
+              "kind": "service",
+              "summary": "核验契约并顺序执行测试，以代码树和计划识别可复用的通过回执。",
               "description": "先检查改动范围和拓扑契约，再在工作区运行验收计划。",
-              "inputs": [
-                {"from": "pr-manager", "schema": "Bound workspace and original contract", "description": "提交待审查的任务工作树、基准拓扑、节点 ID 和审查选项。"},
-                {"from": "git-worktree", "schema": "Change set", "description": "提供文件状态、跟踪路径、差异行和可选的展示补丁。"},
-                {"from": "topology-engine", "schema": "Validation and path semantics", "description": "返回拓扑诊断和用于匹配代码路径的锚点规则。"},
-                {"from": "topology-file", "schema": "Candidate topology document", "description": "提供准备合入、需要校验的拓扑文件。"}
-              ],
-              "transform": {
-                "summary": "核验契约并顺序执行测试，以代码树和计划识别可复用的通过回执。",
-                "constraints": [
-                  "按原始代码锚点核定写入范围。",
-                  "手动签名确认只适用于签名启发式检查。",
-                  "静态失败时跳过动态验收，必选步骤失败时终止后续步骤。"
-                ]
-              },
-              "outputs": [
-                {"to": "pr-manager", "schema": "gate.Report", "description": "返回静态检查、动态验收、代码树指纹与缓存命中状态。"},
-                {"to": "git-worktree", "schema": "Diff request", "description": "请求读取任务差异和可能涉及签名变化的行。"},
-                {"to": "topology-engine", "schema": "Candidate topology and anchors", "description": "校验准备合入的拓扑，核对锚点匹配的仓库路径。"}
+              "constraints": [
+                "按原始节点及其子树的代码锚点核定写入范围。",
+                "签名检测提供参考提示。",
+                "静态检查通过后运行验收。"
               ],
               "code_anchors": [
-                {"path": "internal/gate/model.go", "symbols": ["Report", "Checker"]},
-                {"path": "internal/gate/check.go", "symbols": ["Review", "checkAnchors"]},
-                {"path": "internal/gate/verify.go", "symbols": ["RunVerification", "executeStep", "failureDigest"]},
-                {"path": "internal/subprocess/tree*.go"}
+                {
+                  "path": "internal/gate/model.go",
+                  "symbols": [
+                    "Report",
+                    "Checker"
+                  ]
+                },
+                {
+                  "path": "internal/gate/check.go",
+                  "symbols": [
+                    "Review",
+                    "checkAnchors"
+                  ]
+                },
+                {
+                  "path": "internal/gate/verify.go",
+                  "symbols": [
+                    "RunVerification",
+                    "executeStep",
+                    "failureDigest"
+                  ]
+                },
+                {
+                  "path": "internal/subprocess/tree*.go"
+                }
               ]
             },
             {
               "id": "topology-engine",
               "name": "拓扑契约解析",
-              "type": "process",
+              "kind": "service",
+              "summary": "归一化旧拓扑，校验图结构，自动计算层级投影、节点契约与验收计划。",
               "description": "读取 JSON 或 YAML 拓扑，检查数据流和锚点，生成浏览视图或任务契约。",
-              "inputs": [
-                {"from": "pr-manager", "schema": "Topology query and base blob", "description": "提供当前工作区的查询条件，或任务绑定所需的已提交拓扑。"},
-                {"from": "drift-gate", "schema": "Candidate topology and anchors", "description": "校验准备合入的拓扑，核对锚点匹配的仓库路径。"},
-                {"from": "topology-file", "schema": "JSON or YAML document", "description": "提供工作区当前的拓扑文件供浏览与校验。"}
-              ],
-              "transform": {
-                "summary": "按用途返回拓扑、节点的代码范围或从节点向根继承的验收计划。",
-                "constraints": [
-                  "节点 ID 唯一，数据流只能指向现有节点或 external。",
-                  "模块须有转换说明，存储节点不能包含子节点。"
-                ]
-              },
-              "outputs": [
-                {"to": "pr-manager", "schema": "Topology view or node context", "description": "返回已校验的拓扑、直接相邻节点和允许修改的路径。"},
-                {"to": "drift-gate", "schema": "Validation and path semantics", "description": "返回拓扑诊断和用于匹配代码路径的锚点规则。"}
+              "constraints": [
+                "节点 ID 全局唯一。",
+                "连线端点引用已声明的节点，旧版 external 作为兼容边界。"
               ],
               "code_anchors": [
-                {"path": "internal/topology/model.go", "symbols": ["Topology", "Node", "Contract"]},
-                {"path": "internal/topology/topology.go", "symbols": ["Read", "Validate", "View", "BuildNodeContext"]},
-                {"path": "internal/topology/verify.go", "symbols": ["VerifySpec", "ValidateVerifySteps", "ResolveVerifyPlan"]},
-                {"path": "internal/topology/topology_test.go"},
-                {"path": "schemas/topology.schema.json"},
-                {"path": "examples/topology.example.json"}
-              ]
+                {
+                  "path": "internal/topology/model.go",
+                  "symbols": [
+                    "Topology",
+                    "Node",
+                    "Contract"
+                  ]
+                },
+                {
+                  "path": "internal/topology/topology.go",
+                  "symbols": [
+                    "Read",
+                    "Validate",
+                    "View",
+                    "BuildNodeContext"
+                  ]
+                },
+                {
+                  "path": "internal/topology/verify.go",
+                  "symbols": [
+                    "VerifySpec",
+                    "ValidateVerifySteps",
+                    "ResolveVerifyPlan"
+                  ]
+                },
+                {
+                  "path": "internal/topology/topology_test.go"
+                },
+                {
+                  "path": "internal/topology/legacy.go",
+                  "symbols": [
+                    "readLegacy"
+                  ]
+                },
+                {
+                  "path": "internal/topology/rollup.go",
+                  "symbols": [
+                    "ProjectLevel",
+                    "EffectiveLegend"
+                  ]
+                }
+              ],
+              "verify": {
+                "steps": [
+                  {
+                    "name": "拓扑测试",
+                    "argv": [
+                      "go",
+                      "test",
+                      "./internal/topology/..."
+                    ],
+                    "timeout_sec": 120
+                  }
+                ]
+              }
             },
             {
               "id": "topology-file",
               "name": "仓库拓扑文件",
-              "type": "store",
+              "kind": "store",
               "description": "存放在仓库根目录的拓扑契约。浏览读取当前文件，任务绑定读取基准分支的已提交版本。",
-              "inputs": [
-                {"from": "local-pr", "schema": "Reviewed contract update", "description": "随实现改动一起更新已审查的拓扑契约。"},
-                {"from": "git-worktree", "schema": "Merged topology file", "description": "在本地合入通过后更新工作区中的拓扑文件。"}
-              ],
-              "outputs": [
-                {"to": "topology-engine", "schema": "JSON or YAML document", "description": "提供工作区当前的拓扑文件供浏览与校验。"},
-                {"to": "git-worktree", "schema": "Tracked topology document", "description": "提供任务基准提交中的拓扑文件。"},
-                {"to": "drift-gate", "schema": "Candidate topology document", "description": "提供准备合入、需要校验的拓扑文件。"}
-              ],
               "code_anchors": [
-                {"path": ".cc-topology.json"}
+                {
+                  "path": ".cc-topology.json"
+                }
               ]
             },
             {
               "id": "git-state",
               "name": "本地 Git 状态",
-              "type": "store",
-              "description": "Git 管理的分支引用、提交、索引和工作树登记信息。",
-              "inputs": [
-                {"from": "git-worktree", "schema": "Git mutations", "description": "登记工作树，更新分支引用与索引，并创建提交。"}
-              ],
-              "outputs": [
-                {"to": "git-worktree", "schema": "Git object and checkout state", "description": "提供分支引用、文件快照、暂存内容和冲突状态。"}
-              ]
+              "kind": "store",
+              "description": "Git 管理的分支引用、提交、索引和工作树登记信息。"
             }
           ]
         }
       ]
+    },
+    {
+      "id": "main-agent",
+      "name": "主 Agent",
+      "kind": "external",
+      "summary": "通过 MCP 启动、验收与管理任务。"
+    },
+    {
+      "id": "browser-user",
+      "name": "浏览器用户",
+      "kind": "external",
+      "summary": "查看任务进度和审阅仓库拓扑。"
+    },
+    {
+      "id": "claude-cli",
+      "name": "Claude Code CLI",
+      "kind": "external",
+      "summary": "在指定工作目录启动和执行 Claude Code 会话。"
+    },
+    {
+      "id": "windows-shell",
+      "name": "操作系统与托盘用户",
+      "kind": "external",
+      "summary": "提供启动环境、退出事件和系统菜单操作。"
+    }
+  ],
+  "edges": [
+    {
+      "from": "main-agent",
+      "to": "mcp",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "HTTP 工具调用",
+      "response": "任务与审查结果"
+    },
+    {
+      "from": "main-agent",
+      "to": "stdio",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "Stdio 工具调用",
+      "response": "JSON-RPC 结果"
+    },
+    {
+      "from": "stdio",
+      "to": "mcp",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "转发 MCP 请求",
+      "response": "MCP 工具响应"
+    },
+    {
+      "from": "browser-user",
+      "to": "web-server",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "加载仪表盘",
+      "response": "内嵌网页资源"
+    },
+    {
+      "from": "browser-user",
+      "to": "web-task-board",
+      "layer": "data",
+      "label": "查看任务"
+    },
+    {
+      "from": "browser-user",
+      "to": "web-topology-review",
+      "layer": "data",
+      "label": "审阅拓扑和复制批注"
+    },
+    {
+      "from": "windows-shell",
+      "to": "entrypoint",
+      "layer": "wiring",
+      "label": "命令行参数与退出信号"
+    },
+    {
+      "from": "entrypoint",
+      "to": "service-controller",
+      "layer": "wiring",
+      "label": "服务模式与监听配置"
+    },
+    {
+      "from": "entrypoint",
+      "to": "portable-data",
+      "layer": "wiring",
+      "direction": "roundtrip",
+      "label": "解析应用数据目录",
+      "response": "数据目录"
+    },
+    {
+      "from": "windows-shell",
+      "to": "windows-tray",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "托盘操作",
+      "response": "服务状态与本地地址"
+    },
+    {
+      "from": "windows-tray",
+      "to": "service-controller",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "启停与查询",
+      "response": "当前服务状态"
+    },
+    {
+      "from": "windows-shell",
+      "to": "portable-data",
+      "layer": "wiring",
+      "label": "用户目录与环境变量"
+    },
+    {
+      "from": "portable-data",
+      "to": "service-controller",
+      "layer": "wiring",
+      "label": "数据目录与日志输出目标"
+    },
+    {
+      "from": "service-controller",
+      "to": "mcp",
+      "layer": "wiring",
+      "label": "注册 MCP 路由"
+    },
+    {
+      "from": "service-controller",
+      "to": "web-server",
+      "layer": "wiring",
+      "label": "注册仪表盘路由"
+    },
+    {
+      "from": "service-controller",
+      "to": "task-manager",
+      "layer": "wiring",
+      "label": "创建任务管理器"
+    },
+    {
+      "from": "web-server",
+      "to": "web-topology-api",
+      "layer": "wiring",
+      "label": "注册拓扑接口"
+    },
+    {
+      "from": "mcp",
+      "to": "task-manager",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "调度与等待任务",
+      "response": "任务状态及结果"
+    },
+    {
+      "from": "mcp",
+      "to": "pr-manager",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "查询或审查仓库",
+      "response": "拓扑与审查结果"
+    },
+    {
+      "from": "web-task-board",
+      "to": "web-server",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "订阅快照与查询详情",
+      "response": "任务与检查日志"
+    },
+    {
+      "from": "web-server",
+      "to": "task-manager",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "读取快照和事件",
+      "response": "任务数据流"
+    },
+    {
+      "from": "web-server",
+      "to": "pr-manager",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "读取验收日志",
+      "response": "步骤日志"
+    },
+    {
+      "from": "web-task-board",
+      "to": "web-topology-review",
+      "layer": "data",
+      "label": "同步活跃任务"
+    },
+    {
+      "from": "web-topology-review",
+      "to": "web-topology-api",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "查询拓扑层级与管理历史",
+      "response": "投影、边界、底层边与最近仓库"
+    },
+    {
+      "from": "web-topology-api",
+      "to": "pr-manager",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "读取本地拓扑视图",
+      "response": "节点占用与投影"
+    },
+    {
+      "from": "web-topology-api",
+      "to": "recent-repos",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "读取或更新历史",
+      "response": "最近仓库列表"
+    },
+    {
+      "from": "web-topology-review",
+      "to": "web-topology-canvas",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "投影图与样式",
+      "response": "选中、下钻与拖动事件"
+    },
+    {
+      "from": "web-topology-review",
+      "to": "web-review-storage",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "保存布局和批注",
+      "response": "已保存的审阅记录"
+    },
+    {
+      "from": "task-manager",
+      "to": "claude-runner",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "执行任务轮次",
+      "response": "结构化任务事件"
+    },
+    {
+      "from": "claude-runner",
+      "to": "claude-cli",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "启动会话与发送请求",
+      "response": "CLI 输出和退出状态"
+    },
+    {
+      "from": "claude-runner",
+      "to": "stream-parser",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "解析流式 JSON",
+      "response": "结构化事件"
+    },
+    {
+      "from": "task-manager",
+      "to": "task-history",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "持久化或恢复任务",
+      "response": "已保存的快照"
+    },
+    {
+      "from": "task-manager",
+      "to": "pr-manager",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "准备隔离任务",
+      "response": "工作树与节点契约"
+    },
+    {
+      "from": "pr-manager",
+      "to": "git-worktree",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "执行隔离 Git 操作",
+      "response": "工作树和合并结果"
+    },
+    {
+      "from": "pr-manager",
+      "to": "drift-gate",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "审查任务树并执行验收",
+      "response": "门禁报告与回执"
+    },
+    {
+      "from": "pr-manager",
+      "to": "topology-engine",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "解析拓扑、投影和任务约束",
+      "response": "视图或节点契约"
+    },
+    {
+      "from": "drift-gate",
+      "to": "git-worktree",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "获取完整变更集",
+      "response": "变更文件和签名诊断输入"
+    },
+    {
+      "from": "drift-gate",
+      "to": "topology-engine",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "校验候选拓扑并解析锚点",
+      "response": "结构校验结果"
+    },
+    {
+      "from": "topology-file",
+      "to": "topology-engine",
+      "layer": "data",
+      "label": "JSON 或 YAML 拓扑"
+    },
+    {
+      "from": "git-worktree",
+      "to": "topology-file",
+      "layer": "control",
+      "label": "读取已跟踪拓扑与更新合入结果"
+    },
+    {
+      "from": "git-worktree",
+      "to": "git-state",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "读写 Git 对象与引用",
+      "response": "提交和工作树状态"
+    },
+    {
+      "from": "windows-tray",
+      "to": "portable-data",
+      "layer": "observe",
+      "label": "追加托盘运行日志"
     }
   ]
 }

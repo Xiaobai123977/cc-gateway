@@ -33,7 +33,7 @@ func registerTopology(mux *http.ServeMux, tasks *manager.Manager, repos *RecentR
 			writeTopologyError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		if view.Valid != nil && *view.Valid {
+		if query.Get("node_id") == "" && view.Valid != nil && *view.Valid {
 			if err := repos.Remember(view.RepoRoot, view.RootName); err != nil {
 				log.Printf("remember topology repository: %v", err)
 				w.Header().Set("X-CC-Recent-Repos", "unavailable")

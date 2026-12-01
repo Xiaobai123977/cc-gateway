@@ -70,20 +70,20 @@ func TestRecentReposHTTP(t *testing.T) {
 	a := newTopologyRepo(t)
 	b := newTopologyRepo(t)
 	invalid := newTopologyRepo(t)
-	node := topology.Node{ID: "leaf", Name: "Leaf", Type: "store", Description: "Leaf data"}
+	node := topology.Node{ID: "leaf", Name: "Leaf", Kind: "store", Description: "Leaf data"}
 	for i := topology.MaxDepth - 1; i >= 1; i-- {
 		node = topology.Node{
-			ID: "level-" + strings.Repeat("a", i), Name: "Review tree", Type: "process", Description: "Review step",
-			Transform: &topology.Transform{Summary: "Review data"}, Children: []topology.Node{node},
+			ID: "level-" + strings.Repeat("a", i), Name: "Review tree", Kind: "process", Description: "Review step",
+			Summary: "Review data", Children: []topology.Node{node},
 		}
 	}
 	writeTopology(t, a, []topology.Node{node})
 	writeTopology(t, b, []topology.Node{
-		{ID: "a", Name: "A", Type: "store", Description: "A data"},
-		{ID: "b", Name: "B", Type: "store", Description: "B data"},
+		{ID: "a", Name: "A", Kind: "store", Description: "A data"},
+		{ID: "b", Name: "B", Kind: "store", Description: "B data"},
 	})
 	load(invalid, "", false)
-	if err := os.WriteFile(filepath.Join(invalid, topology.JSONFile), []byte(`{"nodes":[]}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(invalid, topology.JSONFile), []byte(`{"nodes":[{"id":"x","name":"X"}],"edges":[{"from":"x","to":"missing"}]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	load(invalid, "&full=1", false)
@@ -156,5 +156,54 @@ func writeTopology(t *testing.T, dir string, nodes []topology.Node) {
 	}
 	if err := os.WriteFile(filepath.Join(dir, topology.JSONFile), data, 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+func TestTopologyHTTPProjection(t *testing.T) {
+	dir := newTopologyRepo(t)
+	tree := topology.Topology{
+		Nodes: []topology.Node{
+			{ID: "caller", Name: "Caller", Kind: "client"},
+			{ID: "container", Name: "Parent", Children: []topology.Node{{ID: "child", Name: "Child"}}},
+		},
+		Edges: []topology.Edge{{From: "caller", To: "child", Layer: "calls", Direction: "roundtrip", Label: "Request", Response: "Reply"}},
+	}
+	data, err := json.Marshal(tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, topology.JSONFile), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tasks, err := manager.New(nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(tasks.Close)
+	repos, err := OpenRecentRepos(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	Register(mux, tasks, repos)
+	get := func(query string) manager.TopologyView {
+		t.Helper()
+		res := httptest.NewRecorder()
+		mux.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/api/topology?workdir="+url.QueryEscape(dir)+query, nil))
+		var view manager.TopologyView
+		if err := json.Unmarshal(res.Body.Bytes(), &view); err != nil || res.Code != http.StatusOK || view.Valid == nil || !*view.Valid {
+			t.Fatalf("projection response: %s, %v", res.Body, err)
+		}
+		return view
+	}
+	root := get("&full=1")
+	if len(root.Edges) != 1 || !root.Edges[0].RolledUp || root.Edges[0].To != "container" ||
+		len(root.RelatedEdges) != 1 || root.RelatedEdges[0].Response != "Reply" ||
+		root.Legend.EdgeLayers["calls"].Label != "calls" {
+		t.Fatalf("root projection: %+v", root)
+	}
+	drill := get("&node_id=container&depth=1")
+	if len(drill.Edges) != 1 || drill.Edges[0].RolledUp || drill.Edges[0].To != "child" ||
+		len(drill.BoundaryNodes) != 1 || drill.BoundaryNodes[0].Name != "Caller" || drill.BoundaryNodes[0].Kind != "client" {
+		t.Fatalf("drill projection: %+v", drill)
 	}
 }

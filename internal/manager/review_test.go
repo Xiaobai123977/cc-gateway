@@ -44,8 +44,8 @@ func repoFixture(t *testing.T, bound bool) string {
 	put(t, dir, "b.go", "package example\n\nfunc Beta() int { return 1 }\n")
 	if bound {
 		tree := topology.Topology{Nodes: []topology.Node{
-			{ID: "alpha", Name: "Alpha", Type: "process", Description: "First function", Transform: &topology.Transform{Summary: "Returns a value"}, Anchors: []topology.Anchor{{Path: "a.go", Symbols: []string{"Alpha"}}}},
-			{ID: "beta", Name: "Beta", Type: "process", Description: "Second function", Transform: &topology.Transform{Summary: "Returns a value"}, Anchors: []topology.Anchor{{Path: "b.go", Symbols: []string{"Beta"}}}},
+			{ID: "alpha", Name: "Alpha", Kind: "worker", Description: "First function", Summary: "Returns a value", Anchors: []topology.Anchor{{Path: "a.go", Symbols: []string{"Alpha"}}}},
+			{ID: "beta", Name: "Beta", Kind: "worker", Description: "Second function", Summary: "Returns a value", Anchors: []topology.Anchor{{Path: "b.go", Symbols: []string{"Beta"}}}},
 		}}
 		data, err := json.MarshalIndent(tree, "", "  ")
 		if err != nil {
@@ -177,9 +177,9 @@ func TestAntiDriftWorkflow(t *testing.T) {
 			case "scope":
 				put(t, task.WorktreePath, "outside.txt", "new untracked content\n")
 			case "schema":
-				put(t, task.WorktreePath, topology.JSONFile, `{"nodes":[]}`)
+				put(t, task.WorktreePath, topology.JSONFile, `{"nodes":[{"id":"alpha","name":"Alpha"}],"edges":[{"from":"alpha","to":"missing"}]}`)
 			case "anchor":
-				put(t, task.WorktreePath, "a.go", "package example\n\nfunc Renamed() int { return 1 }\n")
+				put(t, task.WorktreePath, "a.go", "package example\n\n/*\nfunc Alpha() int { return 1 }\n*/\nfunc Renamed() int { return 1 }\n")
 			case "topology-sync":
 				data, err := os.ReadFile(filepath.Join(dir, topology.JSONFile))
 				if err != nil {
@@ -199,9 +199,9 @@ func TestAntiDriftWorkflow(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if tc == "topology-sync" {
-				if merge.Status != "merged" {
-					t.Fatalf("topology update failed: %+v", merge)
+			if tc == "signature" || tc == "topology-sync" {
+				if merge.Status != "merged" || merge.Gate == nil || len(merge.Gate.Advisories) == 0 {
+					t.Fatalf("signature advisory blocked merge: %+v", merge)
 				}
 				return
 			}
@@ -221,14 +221,6 @@ func TestAntiDriftWorkflow(t *testing.T) {
 				if len(merge.Gate.AnchorErrors) == 0 {
 					t.Fatalf("anchor: %+v", merge.Gate)
 				}
-			case "signature":
-				if !merge.Gate.SignatureDrift {
-					t.Fatalf("signature: %+v", merge.Gate)
-				}
-				merge, err = m.Merge(ctx, task.ID, "", true, true)
-				if err != nil || merge.Status != "merged" || !merge.Gate.Confirmed {
-					t.Fatalf("confirmed: %+v %v", merge, err)
-				}
 			}
 		})
 	}
@@ -242,7 +234,7 @@ func TestMergedTopologyMustStillBeValid(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"first-store", "second-store"} {
-		tree.Nodes = append(tree.Nodes, topology.Node{ID: id, Name: id, Type: "store", Description: "A local store"})
+		tree.Nodes = append(tree.Nodes, topology.Node{ID: id, Name: id, Kind: "store", Description: "A local store"})
 	}
 	data, err := json.MarshalIndent(tree, "", "  ")
 	if err != nil {
@@ -275,16 +267,15 @@ func TestMergedTopologyMustStillBeValid(t *testing.T) {
 	}
 }
 
-func TestBroadAnchorCannotWriteUndeclaredStore(t *testing.T) {
+func TestBroadAnchorAndExactSymbolCanOverlap(t *testing.T) {
 	m, executor, ctx := fixture(t, "")
 	dir := repoFixture(t, true)
 	tree, err := topology.Load(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tree.Nodes[0].Anchors[0].Path = "*.go"
-	tree.Nodes[1].Type = "store"
-	tree.Nodes[1].Transform = nil
+	tree.Nodes[0].Anchors = append(tree.Nodes[0].Anchors, topology.Anchor{Path: "*.go"}, tree.Nodes[0].Anchors[0])
+	tree.Nodes[1].Kind = "store"
 	data, err := json.Marshal(tree)
 	if err != nil {
 		t.Fatal(err)
@@ -296,8 +287,8 @@ func TestBroadAnchorCannotWriteUndeclaredStore(t *testing.T) {
 	put(t, task.WorktreePath, "b.go", "package example\n\nfunc Beta() int { return 9 }\n")
 	doneRound(t, m, ctx, task, r)
 	merge, err := m.Merge(ctx, task.ID, "", true, true)
-	if err != nil || merge.Status != "drift_violation" || merge.Gate == nil ||
-		len(merge.Gate.OutOfBounds) != 1 || merge.Gate.OutOfBounds[0] != "b.go" {
-		t.Fatalf("store write: %+v %v", merge, err)
+	if err != nil || merge.Status != "merged" || merge.Gate == nil ||
+		len(merge.Gate.OutOfBounds) != 0 || len(merge.Gate.AnchorErrors) != 0 {
+		t.Fatalf("overlapping anchors: %+v %v", merge, err)
 	}
 }

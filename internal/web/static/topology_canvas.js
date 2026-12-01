@@ -37,11 +37,10 @@ const TopologyCanvas = (() => {
   }
 
   function layout(nodes, edges) {
-    const processes = nodes.filter((node) => node.type === "process");
-    const stores = nodes.filter((node) => node.type === "store");
-    const ranks = new Map(processes.map((node) => [node.key, 0]));
+    const cards = nodes.filter((node) => !node.side);
+    const ranks = new Map(cards.map((node) => [node.key, 0]));
     const indegree = new Map(ranks);
-    const graph = new Map(processes.map((node) => [node.key, new Set()]));
+    const graph = new Map(cards.map((node) => [node.key, new Set()]));
     for (const { source, target } of edges) {
       if (source === target || !graph.has(source) || !graph.has(target) || graph.get(source).has(target)) continue;
       graph.get(source).add(target);
@@ -49,7 +48,7 @@ const TopologyCanvas = (() => {
     }
     // Break cycles in declaration order. Their return edges route around the forward lanes.
     const remaining = new Set(ranks.keys());
-    const ready = processes.filter((node) => indegree.get(node.key) === 0).map((node) => node.key);
+    const ready = cards.filter((node) => indegree.get(node.key) === 0).map((node) => node.key);
     for (let head = 0; remaining.size; head++) {
       const key = ready[head] ?? remaining.values().next().value;
       if (ready[head] === undefined) ready.push(key);
@@ -62,9 +61,8 @@ const TopologyCanvas = (() => {
         if (count === 0) ready.push(target);
       }
     }
-    const last = Math.max(-1, ...ranks.values()) + 1;
-    const bands = new Map([[last, stores]]);
-    for (const node of processes) {
+    const bands = new Map();
+    for (const node of cards) {
       const rank = ranks.get(node.key);
       if (!bands.has(rank)) bands.set(rank, []);
       bands.get(rank).push(node);
@@ -74,10 +72,10 @@ const TopologyCanvas = (() => {
     return positions;
   }
 
-  function geometry(a, b, fromOffset, toOffset, lane, detour) {
+  function geometry(a, b, fromOffset, toOffset, lane, detour, roundtrip) {
     const y1 = a.y + a.height / 2 + fromOffset;
     const y2 = b.y + b.height / 2 + toOffset;
-    const x1 = a.x + a.width;
+    const x1 = a.x + a.width + (roundtrip ? 5 : 0);
     const forward = b.x > x1 + 30;
     const x2 = forward ? b.x - 5 : b.x + b.width + 5;
     if (detour !== undefined) {
@@ -142,7 +140,7 @@ const TopologyCanvas = (() => {
       this.nodes = new Map();
       this.edges = new Map();
       const defs = svg("defs");
-      const marker = svg("marker", { id: "graph-arrow", viewBox: "0 0 8 8", markerWidth: 8, markerHeight: 8, refX: 7, refY: 4, orient: "auto", markerUnits: "userSpaceOnUse" });
+      const marker = svg("marker", { id: "graph-arrow", viewBox: "0 0 8 8", markerWidth: 8, markerHeight: 8, refX: 7, refY: 4, orient: "auto-start-reverse", markerUnits: "userSpaceOnUse" });
       marker.append(svg("path", { d: "M0 0L8 4 0 8Z", fill: "context-stroke" }));
       defs.append(marker);
       this.scene = svg("g");
@@ -169,10 +167,10 @@ const TopologyCanvas = (() => {
       this.positions = Object.create(null);
       for (const node of nodes) {
         if (node.side) continue;
-        const saved = positions?.[node.key];
+        const saved = positions?.[node.id];
         const point = Number.isFinite(saved?.x) && Number.isFinite(saved?.y) ? saved : defaults.get(node.key);
         Object.assign(node, point);
-        if (point === saved) this.positions[node.key] = point;
+        if (point === saved) this.positions[node.id] = point;
       }
       this.flows.replaceChildren(...edges.map((edge) => this.drawEdge(edge)));
       this.cards.replaceChildren(...nodes.map((node) => this.drawNode(node)));
@@ -199,26 +197,36 @@ const TopologyCanvas = (() => {
 
     drawNode(node) {
       const boundary = Boolean(node.side);
-      const group = svg("g", { class: "graph-node graph-" + node.type, "data-graph-node": node.key });
+      const { color, shape, label } = node.style || {};
+      const group = svg("g", { class: boundary ? "graph-node graph-boundary" : "graph-node", "data-graph-node": node.key });
+      if (CSS.supports("color", color || "")) group.style.setProperty("--kind-color", color);
       node.element = group;
       this.moveNode(node);
-      group.append(svg("rect", { class: "graph-card", width: node.width, height: node.height, rx: boundary ? 17 : 7 }));
-      const label = svg("title", {}, node.name);
-      group.append(label);
+      const { width, height } = node;
+      if (shape === "cylinder") {
+        const cap = boundary ? 5 : 8;
+        group.append(
+          svg("path", { class: "graph-card", d: `M0 ${cap} A${width / 2} ${cap} 0 0 1 ${width} ${cap} V${height - cap} A${width / 2} ${cap} 0 0 1 0 ${height - cap}Z` }),
+          svg("path", { class: "graph-cap", d: `M0 ${cap} A${width / 2} ${cap} 0 0 0 ${width} ${cap}` }),
+        );
+      } else {
+        const rx = shape === "pill" || shape === "dashed" ? height / 2 : 7;
+        group.append(svg("rect", { class: "graph-card", width, height, rx, "stroke-dasharray": shape === "dashed" ? "5 3" : "none" }));
+      }
+      group.append(svg("title", {}, [node.name, label, node.id].filter(Boolean).join(" · ")));
+      if (!boundary || node.selectable) {
+        group.setAttribute("role", "button");
+        group.setAttribute("tabindex", "0");
+        group.setAttribute("aria-label", node.name + " · " + node.id);
+        this.bindActivation(group, () => this.callbacks.select("node", node.id));
+      }
       if (boundary) {
-        group.append(svg("text", { x: 12, y: 21, class: "graph-boundary-label" }, shorten(node.name, 17)));
+        group.append(svg("text", { x: 13, y: 22, class: "graph-boundary-label" }, shorten(node.name, 21)));
         return group;
       }
-      const store = node.type === "store";
-      group.setAttribute("role", "button");
-      group.setAttribute("tabindex", "0");
-      group.setAttribute("aria-label", node.name + " · " + node.id);
-      const inset = store ? 41 : 13;
-      if (store) group.append(icon("database", 12, 12, 19, "graph-store-icon"));
-      group.append(
-        svg("text", { x: inset, y: 23, class: "graph-node-title" }, shorten(node.name, store ? 21 : 25)),
-        svg("text", { x: inset, y: 46, class: "graph-node-id" }, shorten(node.id, node.count ? 15 : 23)),
-      );
+      const inset = shape === "pill" || shape === "dashed" ? 22 : 13;
+      group.append(svg("text", { x: inset, y: 28, class: "graph-node-title" }, shorten(node.name, 23)));
+      if (label) group.append(svg("text", { x: inset, y: 48, class: "graph-kind" }, shorten(label, node.count ? 16 : 24)));
       node.activeMark = svg("circle", { cx: 195, cy: 19, r: 4, class: "graph-active" });
       node.noteMark = noteMark(204, 0);
       group.append(node.activeMark, node.noteMark);
@@ -236,22 +244,34 @@ const TopologyCanvas = (() => {
           if (!event.target.closest("[data-drill]")) this.callbacks.drill(node.id);
         });
       }
-      this.bindActivation(group, () => this.callbacks.select("node", node.id));
       return group;
     }
 
     drawEdge(edge) {
-      const group = svg("g", { class: "graph-edge", "data-graph-edge": edge.key, role: "button", tabindex: 0, "aria-label": edge.from + " → " + edge.to + " · " + edge.schema });
+      const group = svg("g", {
+        class: edge.rolled_up ? "graph-edge is-rolled-up" : "graph-edge",
+        "data-graph-edge": edge.key, role: "button", tabindex: 0,
+        "aria-label": edge.from + (edge.direction === "roundtrip" ? " ⇄ " : " → ") + edge.to + " · " + edge.caption,
+      });
+      if (CSS.supports("color", edge.style.color)) group.style.setProperty("--layer-color", edge.style.color);
       edge.element = group;
       edge.line = svg("path", { class: "graph-wire", "marker-end": "url(#graph-arrow)" });
+      if (edge.direction === "roundtrip") edge.line.setAttribute("marker-start", "url(#graph-arrow)");
+      if (edge.style.style === "dashed") edge.line.setAttribute("stroke-dasharray", "6 4");
+      if (edge.style.style === "dotted") {
+        edge.line.setAttribute("stroke-dasharray", "1 4");
+        edge.line.setAttribute("stroke-linecap", "round");
+      }
       edge.hit = svg("path", { class: "graph-hit" });
       edge.label = svg("g", { class: "graph-edge-label" });
-      const caption = shorten(edge.schema, 21);
-      const width = Math.min(132, Math.max(34, [...caption].reduce((sum, ch) => sum + (ch.codePointAt(0) > 255 ? 10 : 5.7), 12)));
+      const suffix = edge.rolled_up ? ` ×${edge.count}` : "";
+      const caption = shorten(edge.rolled_up ? edge.caption.slice(0, -suffix.length) : edge.caption, 24 - suffix.length) + suffix;
+      const width = Math.min(156, Math.max(34, [...caption].reduce((sum, ch) => sum + (ch.codePointAt(0) > 255 ? 10 : 5.7), 12)));
       edge.label.append(svg("rect", { x: -width / 2, y: -9, width, height: 18, rx: 4 }), svg("text", { y: 3.5, "text-anchor": "middle" }, caption));
       edge.noteMark = noteMark(width / 2 + 7, -6);
       edge.label.append(edge.noteMark);
-      group.append(svg("title", {}, edge.schema), edge.line, edge.hit, edge.label);
+      const responses = [...new Set([edge.response, ...(edge.underlying_edges || []).map((item) => item.response)].filter(Boolean))];
+      group.append(svg("title", {}, [edge.caption, ...responses.map((response) => "返回 · " + response)].join("\n")), edge.line, edge.hit, edge.label);
       this.bindActivation(group, () => this.callbacks.select("edge", edge.key));
       return group;
     }
@@ -311,7 +331,7 @@ const TopologyCanvas = (() => {
         edge.lane = (i - (siblings.length - 1) / 2) * 22;
       });
       for (const edge of this.edges.values()) {
-        const p = geometry(this.nodes.get(edge.source), this.nodes.get(edge.target), edge.fromOffset, edge.toOffset, edge.lane, edge.detour);
+        const p = geometry(this.nodes.get(edge.source), this.nodes.get(edge.target), edge.fromOffset, edge.toOffset, edge.lane, edge.detour, edge.direction === "roundtrip");
         edge.line.setAttribute("d", p.path);
         edge.hit.setAttribute("d", p.path);
         edge.label.setAttribute("transform", `translate(${p.x} ${p.y})`);
@@ -321,8 +341,9 @@ const TopologyCanvas = (() => {
     mark(selection, highlighted, counts, active) {
       const nodeId = selection?.kind === "node" ? selection.key : null;
       const edgeId = selection?.kind === "edge" ? selection.key : null;
-      const upstream = nodeId && highlighted ? lineage(nodeId, this.edges.values(), true) : null;
-      const downstream = upstream ? lineage(nodeId, this.edges.values(), false) : null;
+      const start = nodeId && [...this.nodes.values()].find((node) => node.id === nodeId)?.key;
+      const upstream = start && highlighted ? lineage(start, this.edges.values(), true) : null;
+      const downstream = upstream ? lineage(start, this.edges.values(), false) : null;
       const paint = (item, selected, groups, count) => {
         const up = upstream?.[groups].has(item.key);
         const down = downstream?.[groups].has(item.key);
@@ -330,13 +351,13 @@ const TopologyCanvas = (() => {
         item.element.classList.toggle("is-upstream", Boolean(up && !selected));
         item.element.classList.toggle("is-downstream", Boolean(down && !selected));
         item.element.classList.toggle("is-dimmed", Boolean(upstream && !up && !down));
+        if (item.element.hasAttribute("role")) item.element.setAttribute("aria-pressed", String(selected));
         if (!item.noteMark) return;
-        item.element.setAttribute("aria-pressed", String(selected));
         item.noteMark.classList.toggle("is-visible", count > 0);
         item.noteMark.lastChild.textContent = count > 99 ? "99+" : count;
       };
       for (const node of this.nodes.values()) {
-        paint(node, node.key === nodeId, "nodes", counts.get("node:" + node.key));
+        paint(node, node.id === nodeId, "nodes", counts.get("node:" + node.id));
         node.activeMark?.classList.toggle("is-visible", active.has(node.id));
       }
       for (const edge of this.edges.values()) paint(edge, edge.key === edgeId, "flows", counts.get("edge:" + edge.key));
@@ -392,7 +413,7 @@ const TopologyCanvas = (() => {
       this.suppressClick = true;
       setTimeout(() => { this.suppressClick = false; }, 0);
       if (drag.node) {
-        this.positions[drag.node.key] = { x: drag.node.x, y: drag.node.y };
+        this.positions[drag.node.id] = { x: drag.node.x, y: drag.node.y };
         this.callbacks.save(this.positions);
       }
     }
@@ -419,7 +440,7 @@ const TopologyCanvas = (() => {
     fit() {
       const rect = this.element.getBoundingClientRect();
       this.autoFit = true;
-      if (!rect.width || !rect.height || !this.nodes.size) return;
+      if (!rect.width || rect.height <= 66 || !this.nodes.size) return;
       const box = this.scene.getBBox();
       const pad = Math.min(88, rect.width * .20);
       const scale = Math.min(1.28, (rect.width - pad) / box.width, (rect.height - 66) / box.height);
@@ -428,7 +449,7 @@ const TopologyCanvas = (() => {
     }
 
     centerSelection(selection) {
-      const target = selection.kind === "node" ? this.nodes.get(selection.key)?.element : this.edges.get(selection.key)?.label;
+      const target = selection.kind === "node" ? (this.nodes.get("node:" + selection.key) || this.nodes.get("boundary:" + selection.key))?.element : this.edges.get(selection.key)?.label;
       if (!target) return;
       const container = this.element.getBoundingClientRect();
       const rect = target.getBoundingClientRect();

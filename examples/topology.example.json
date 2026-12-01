@@ -1,84 +1,130 @@
 {
+  "legend": {
+    "node_kinds": {
+      "service": {
+        "label": "运行模块",
+        "color": "#38bdf8",
+        "shape": "rect"
+      },
+      "store": {
+        "label": "状态存储",
+        "color": "#f59e0b",
+        "shape": "cylinder"
+      },
+      "external": {
+        "label": "外部角色",
+        "color": "#94a3b8",
+        "shape": "dashed"
+      }
+    },
+    "edge_layers": {
+      "data": {
+        "label": "业务数据",
+        "color": "#38bdf8",
+        "style": "solid"
+      },
+      "control": {
+        "label": "控制与审查",
+        "color": "#a78bfa",
+        "style": "dashed"
+      },
+      "wiring": {
+        "label": "启动装配",
+        "color": "#94a3b8",
+        "style": "dotted",
+        "default_visible": false
+      },
+      "observe": {
+        "label": "日志观测",
+        "color": "#2dd4bf",
+        "style": "dotted",
+        "default_visible": false
+      }
+    }
+  },
+  "verify": {
+    "steps": [
+      {
+        "name": "全量测试",
+        "argv": [
+          "go",
+          "test",
+          "./..."
+        ],
+        "timeout_sec": 120
+      }
+    ]
+  },
+  "auxiliary_paths": [
+    "go.mod",
+    "go.sum",
+    "README.md"
+  ],
   "nodes": [
     {
+      "id": "caller",
+      "name": "主 Agent",
+      "kind": "external",
+      "summary": "提交任务并读取处理结果。"
+    },
+    {
       "id": "gateway",
-      "name": "Task gateway",
-      "type": "process",
-      "description": "Runs and tracks delegated tasks.",
-      "inputs": [
-        {
-          "from": "external",
-          "schema": "TaskRequest",
-          "description": "Caller instructions"
-        }
-      ],
-      "transform": {
-        "summary": "Translate task contracts into monitored runs.",
-        "constraints": [
-          "Persist stable task identifiers."
-        ]
-      },
-      "outputs": [
-        {
-          "to": "external",
-          "schema": "TaskSummary",
-          "description": "Task status and result"
-        }
-      ],
+      "name": "任务网关",
+      "kind": "service",
       "children": [
         {
-          "id": "runner",
-          "name": "Claude runner",
-          "type": "process",
-          "description": "Owns headless session execution.",
-          "inputs": [
-            {
-              "from": "gateway",
-              "schema": "TaskRequest",
-              "description": "Bound work request"
-            }
-          ],
-          "transform": {
-            "summary": "Turn streamed CLI frames into task events."
+          "id": "mcp",
+          "name": "MCP 入口",
+          "kind": "service",
+          "meta": {
+            "协议": "Streamable HTTP"
           },
-          "outputs": [
-            {
-              "to": "history",
-              "schema": "TaskEvent",
-              "description": "Events recorded in the task history"
-            }
-          ],
           "code_anchors": [
             {
-              "path": "internal/runner/**",
+              "path": "internal/mcp/server.go",
               "symbols": [
-                "Parse"
+                "Register"
               ]
             }
-          ],
+          ]
+        },
+        {
+          "id": "runner",
+          "name": "Claude 执行器",
+          "kind": "service",
+          "verify": {
+            "steps": [
+              {
+                "name": "执行器测试",
+                "argv": [
+                  "go",
+                  "test",
+                  "./internal/runner/..."
+                ],
+                "timeout_sec": 120
+              }
+            ]
+          },
           "children": [
             {
+              "id": "cli-runner",
+              "name": "CLI 会话",
+              "kind": "service",
+              "summary": "启动 Claude Code，收集流式输出。",
+              "code_anchors": [
+                {
+                  "path": "internal/runner/runner.go",
+                  "symbols": [
+                    "Run"
+                  ]
+                }
+              ]
+            },
+            {
               "id": "parser",
-              "name": "Stream parser",
-              "type": "process",
-              "description": "Parses newline-delimited CLI events.",
-              "inputs": [
-                {
-                  "from": "external",
-                  "schema": "StreamJSON",
-                  "description": "CLI frames"
-                }
-              ],
-              "transform": {
-                "summary": "Extract the structured event and session ID."
-              },
-              "outputs": [
-                {
-                  "to": "runner",
-                  "schema": "TaskEvent",
-                  "description": "Parsed CLI frame"
-                }
-              ],
+              "name": "事件解析",
+              "kind": "service",
+              "summary": "提取结构化事件与会话 ID。",
               "code_anchors": [
                 {
                   "path": "internal/runner/events.go",
@@ -92,22 +138,10 @@
         },
         {
           "id": "history",
-          "name": "Task history",
-          "type": "store",
-          "description": "Stores task events on local disk.",
-          "inputs": [
-            {
-              "from": "runner",
-              "schema": "TaskEvent",
-              "description": "Event to persist"
-            }
-          ],
-          "outputs": [
-            {
-              "to": "gateway",
-              "schema": "TaskSnapshot",
-              "description": "Recovered tasks"
-            }
+          "name": "任务历史",
+          "kind": "store",
+          "constraints": [
+            "重启后可读取已有任务记录。"
           ],
           "code_anchors": [
             {
@@ -116,6 +150,71 @@
           ]
         }
       ]
+    },
+    {
+      "id": "claude",
+      "name": "Claude Code CLI",
+      "kind": "external"
+    }
+  ],
+  "edges": [
+    {
+      "from": "caller",
+      "to": "mcp",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "任务请求",
+      "response": "任务状态与结果"
+    },
+    {
+      "from": "mcp",
+      "to": "cli-runner",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "执行任务",
+      "response": "执行结果"
+    },
+    {
+      "from": "cli-runner",
+      "to": "claude",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "执行会话",
+      "response": "CLI 输出"
+    },
+    {
+      "from": "cli-runner",
+      "to": "parser",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "解析流式事件",
+      "response": "结构化事件"
+    },
+    {
+      "from": "parser",
+      "to": "history",
+      "layer": "data",
+      "label": "已解析事件"
+    },
+    {
+      "from": "cli-runner",
+      "to": "history",
+      "layer": "data",
+      "label": "会话事件"
+    },
+    {
+      "from": "mcp",
+      "to": "history",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "读取快照",
+      "response": "已保存任务"
+    },
+    {
+      "from": "mcp",
+      "to": "cli-runner",
+      "layer": "wiring",
+      "label": "运行时参数"
     }
   ]
 }

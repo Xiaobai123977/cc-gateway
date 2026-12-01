@@ -15,7 +15,10 @@ const topologyPage = (() => {
   };
   const windowsPath = (path) => /^[a-z]:|^\\\\/i.test(path);
   const repoKey = (path) => windowsPath(path) ? path.replaceAll("\\", "/").toLowerCase() : path;
-  const edgeKey = (from, to, schema) => JSON.stringify([from, to, schema]);
+  const edgeKey = (edge) => (edge.rolled_up ? "rollup:" : "edge:") + edge.id;
+  const legacyEdgeKey = (edge) => JSON.stringify([edge.from, edge.to, edge.label || ""]);
+  const edgeLabel = (edge) => edge.label || graph.legend.edge_layers[edge.layer]?.label || edge.layer;
+  const peerName = (key) => graph.nodes.get(key)?.name || (key === "external" ? "外部" : key);
   const noteKey = ({ kind, key }) => kind + ":" + key;
   const storageKey = (type, ...parts) => "cc-gateway.topology." + type + "." + JSON.stringify(parts);
   const path = id("path");
@@ -26,6 +29,9 @@ const topologyPage = (() => {
   const lineageToggle = id("lineage");
   const labelForStatus = { queued: "排队", running: "运行中" };
   let graph;
+  let navigation = 0;
+  let visibleLayers = new Set();
+  let projectedEdges = new Map();
   let workdir = "";
   let level = "";
   let selected = null;
@@ -37,73 +43,92 @@ const topologyPage = (() => {
   let feedbackTimer;
   const canvas = new TopologyCanvas(id("canvas"), id("zoom"), { select, drill, save: savePositions });
 
-  function buildGraph(roots) {
+  function buildGraph(data) {
     const nodes = new Map();
     const edges = new Map();
+    const legacy = new Map();
     const incident = new Map();
-    const writers = new Map();
     const index = (items, parent) => {
       for (const node of items) {
-        nodes.set(node.id, { ...node, parent, children: node.children || [], warnings: [] });
         index(node.children || [], node.id);
+        const children = (node.children || []).map((child) => nodes.get(child.id));
+        nodes.set(node.id, { ...node, parent, children });
       }
     };
-    index(roots, "");
-    const addFlow = (from, to, flow) => {
-      const key = edgeKey(from, to, flow.schema);
-      if (!edges.has(key)) {
-        edges.set(key, { key, from, to, schema: flow.schema, descriptions: new Set() });
-        for (const endpoint of new Set([from, to])) {
-          if (!incident.has(endpoint)) incident.set(endpoint, []);
-          incident.get(endpoint).push(key);
-        }
-      }
-      edges.get(key).descriptions.add(flow.description);
-    };
-    for (const node of nodes.values()) {
-      for (const flow of node.inputs || []) addFlow(flow.from, node.id, flow);
-      for (const flow of node.outputs || []) {
-        addFlow(node.id, flow.to, flow);
-        if (node.type === "process" && nodes.get(flow.to)?.type === "store") {
-          if (!writers.has(flow.to)) writers.set(flow.to, new Set());
-          writers.get(flow.to).add(node.id);
-        }
+    index(data.nodes, "");
+    for (const edge of data.related_edges || []) {
+      edges.set(edgeKey(edge), edge);
+      const oldKey = legacyEdgeKey(edge);
+      if (!legacy.has(oldKey)) legacy.set(oldKey, edge);
+      for (const endpoint of [edge.from, edge.to]) {
+        if (!incident.has(endpoint)) incident.set(endpoint, []);
+        incident.get(endpoint).push(edge);
       }
     }
-    for (const node of nodes.values()) {
-      if (writers.get(node.id)?.size >= 2) node.warnings.push("多模块并发写入同一共享状态，注意锁与数据一致性");
-      if (node.type === "process" && !node.children.length && new Set((node.code_anchors || []).map((anchor) => anchor.path)).size > 5) {
-        node.warnings.push("绑定文件过多，职责可能过重，建议考虑下钻拆分");
-      }
-      if (!node.inputs?.length && !node.outputs?.length) node.warnings.push("无数据流入流出，可能为废弃模块或拓扑遗漏连线");
-    }
-    return { roots, nodes, edges, incident };
+    const roots = data.nodes.map((node) => nodes.get(node.id));
+    return { roots, nodes, edges, legacy, incident, legend: data.legend, levels: new Map([["", data]]) };
   }
 
   function graphAtLevel() {
+    const projection = graph.levels.get(level);
     const layer = level ? graph.nodes.get(level).children : graph.roots;
     const local = new Set(layer.map((node) => node.id));
+    const isolated = (node) => !graph.incident.has(node.id) && node.children.every(isolated);
     const nodes = layer.map((node) => ({
-      key: node.id, id: node.id, name: node.name, type: node.type, count: node.children?.length || 0,
-      warning: graph.nodes.get(node.id).warnings.join("；"), width: 210, height: 64,
+      key: "node:" + node.id, id: node.id, name: node.name, style: graph.legend.node_kinds?.[node.kind],
+      count: node.children.length, warning: isolated(node) ? "孤立节点：无任何连线" : "",
+      width: 210, height: 64,
     }));
-    const known = new Set(local);
+    const boundaries = new Map((projection.boundary_nodes || []).map((node) => [node.id, node]));
+    const stubs = new Map();
     const peer = (key, side) => {
-      if (local.has(key)) return key;
-      const boundary = side + ":" + key;
-      if (!known.has(boundary)) {
-        const name = key === "external" ? (side === "left" ? "外部输入" : "外部输出") : graph.nodes.get(key)?.name || key;
-        nodes.push({ key: boundary, id: key, name, side, type: "boundary", width: 120, height: 34 });
-        known.add(boundary);
+      if (local.has(key)) return "node:" + key;
+      const boundary = boundaries.get(key);
+      if (!stubs.has(key)) {
+        const stubKey = "boundary:" + key;
+        stubs.set(key, stubKey);
+        nodes.push({
+          key: stubKey, id: key, name: boundary?.name || peerName(key), side,
+          style: graph.legend.node_kinds?.[boundary?.kind], selectable: graph.nodes.has(key),
+          width: 145, height: 36,
+        });
       }
-      return boundary;
+      return stubs.get(key);
     };
-    const keys = new Set(layer.flatMap((node) => graph.incident.get(node.id) || []));
-    const edges = [...keys].map((key) => {
-      const flow = graph.edges.get(key);
-      return { ...flow, source: peer(flow.from, "left"), target: peer(flow.to, "right") };
-    });
+    const edges = (projection.edges || []).filter((edge) => visibleLayers.has(edge.layer)).map((edge) => ({
+      ...edge, key: edgeKey(edge), style: graph.legend.edge_layers[edge.layer],
+      caption: edge.rolled_up ? `${edgeLabel(edge)} ×${edge.count}` : edgeLabel(edge),
+      source: peer(edge.from, "left"), target: peer(edge.to, "right"),
+    }));
     return { nodes, edges };
+  }
+
+  function renderLayers() {
+    const styles = Object.entries(graph.legend.edge_layers || {});
+    id("layers").replaceChildren(...styles.map(([key, style]) => {
+      const pill = button(style.label, "topology-layer");
+      const swatch = element("i");
+      swatch.style.borderTopStyle = style.style;
+      if (CSS.supports("color", style.color)) swatch.style.borderTopColor = style.color;
+      pill.prepend(swatch);
+      pill.setAttribute("aria-pressed", String(visibleLayers.has(key)));
+      pill.addEventListener("click", () => {
+        const enabled = !visibleLayers.has(key);
+        if (enabled) visibleLayers.add(key);
+        else visibleLayers.delete(key);
+        pill.setAttribute("aria-pressed", String(enabled));
+        renderCanvas();
+        if (selected?.kind === "edge" && !visibleLayers.has(findEdge(selected)?.layer)) select(null);
+        else mark();
+      });
+      return pill;
+    }));
+    id("layers").hidden = styles.length === 0;
+  }
+
+  function renderCanvas() {
+    const { nodes, edges } = graphAtLevel();
+    canvas.render(nodes, edges, readStorage(storageKey("layout", repoKey(workdir), level), {}));
   }
 
   async function refreshRepos() {
@@ -158,7 +183,11 @@ const topologyPage = (() => {
       if (request !== currentRequest) return;
       if (!response.ok || !data.valid) throw new Error(data.error || data.validation_errors?.join(" · ") || "无法读取拓扑");
       const sameRepo = repoKey(workdir) === repoKey(data.repo_root);
-      graph = buildGraph(data.nodes);
+      const priorLevel = level;
+      graph = buildGraph(data);
+      visibleLayers = new Set(Object.entries(graph.legend.edge_layers || {})
+        .filter(([, style]) => style.default_visible !== false).map(([key]) => key));
+      renderLayers();
       workdir = data.repo_root;
       path.value = workdir;
       notes = readStorage(storageKey("notes", repoKey(workdir)), []);
@@ -166,8 +195,10 @@ const topologyPage = (() => {
       workbench.hidden = false;
       showBasket(false);
       updateTasks(taskSnapshot);
-      renderLevel(sameRepo && graph.nodes.get(level)?.children.length ? level : "");
+      await renderLevel("");
+      if (request !== currentRequest) return;
       status(response.headers.get("X-CC-Recent-Repos") ? "已加载拓扑，最近仓库保存失败" : "");
+      if (sameRepo && graph.nodes.get(priorLevel)?.children.length) await renderLevel(priorLevel);
       await refreshRepos();
     } catch (error) {
       if (request !== currentRequest) return;
@@ -207,8 +238,35 @@ const topologyPage = (() => {
     writeStorage(storageKey("layout", repoKey(workdir), level), positions);
   }
 
-  function renderLevel(next, selection = null) {
+  async function renderLevel(next, selection = null, reveal = false) {
+    const request = ++navigation;
+    const model = graph;
+    if (!model.levels.has(next)) {
+      try {
+        const query = new URLSearchParams({ workdir, node_id: next, depth: "1" });
+        const response = await fetch("/api/topology?" + query);
+        const data = await response.json();
+        if (graph !== model || request !== navigation) return false;
+        if (!response.ok || !data.valid) throw new Error(data.error || data.validation_errors?.join(" · ") || "无法读取当前层级");
+        model.levels.set(next, data);
+      } catch (error) {
+        if (graph === model && request === navigation) status(error.message, true);
+        return false;
+      }
+    }
     level = next;
+    projectedEdges = new Map((model.levels.get(level).edges || []).map((edge) => [edgeKey(edge), edge]));
+    if (selection?.kind === "edge") {
+      const source = findEdge(selection);
+      const directKey = source && edgeKey(source);
+      const representative = projectedEdges.get(selection.key) || projectedEdges.get(directKey) ||
+        [...projectedEdges.values()].find((edge) => edge.underlying_edges?.some((underlying) => edgeKey(underlying) === directKey));
+      if (reveal && representative && !visibleLayers.has(representative.layer)) {
+        visibleLayers.add(representative.layer);
+        renderLayers();
+      }
+      selection = representative ? { kind: "edge", key: edgeKey(representative) } : null;
+    }
     const crumbs = [];
     for (let node = graph.nodes.get(level); node; node = graph.nodes.get(node.parent)) crumbs.unshift([node.id, node.name]);
     crumbs.unshift(["", workdir]);
@@ -220,10 +278,10 @@ const topologyPage = (() => {
       else item.addEventListener("click", () => renderLevel(key));
       return i ? [element("span", "/", "crumb-divider"), item] : [item];
     }));
-    const { nodes, edges } = graphAtLevel();
-    canvas.render(nodes, edges, readStorage(storageKey("layout", repoKey(workdir), level), {}));
+    renderCanvas();
     select(selection?.kind, selection?.key);
     renderBasket();
+    return true;
   }
 
   function drill(key) {
@@ -241,7 +299,8 @@ const topologyPage = (() => {
   function mark() {
     const counts = new Map();
     for (const note of notes) {
-      const key = noteKey(note);
+      const target = note.kind === "edge" && findEdge(note);
+      const key = noteKey(target ? { kind: note.kind, key: edgeKey(target) } : note);
       counts.set(key, (counts.get(key) || 0) + 1);
     }
     canvas.mark(selected, lineageToggle.checked, counts, active);
@@ -282,52 +341,88 @@ const topologyPage = (() => {
     return item;
   }
 
+  function metaSection(meta) {
+    return contractSection("自定义属性", Object.entries(meta || {}).map(([key, value]) => {
+      const row = element("div", undefined, "topology-contract-item");
+      row.append(element("strong", key), element("pre", typeof value === "string" ? value : JSON.stringify(value, null, 2), "topology-meta-value"));
+      return row;
+    }));
+  }
+
+  function flowDetails(edge) {
+    return [
+      edge.response && "返回 · " + edge.response,
+      edge.description,
+    ].filter(Boolean);
+  }
+
+  function edgeItem(edge) {
+    const row = flowContract(edgeLabel(edge), [
+      peerName(edge.from) + (edge.direction === "roundtrip" ? " ⇄ " : " → ") + peerName(edge.to),
+      ...flowDetails(edge),
+    ]);
+    const copyButton = button("复制坐标", "topology-inline-copy");
+    copyButton.addEventListener("click", () => copy(edgeCoordinate(edge)));
+    row.append(copyButton);
+    return row;
+  }
+
   function nodeContract(node) {
-    const { inputs = [], outputs = [], code_anchors: anchors = [], transform, warnings } = node;
+    const { code_anchors: anchors = [], verify } = node;
     const tasks = element("div", undefined, "topology-active-tasks");
     tasks.dataset.nodeId = node.id;
+    const subtree = new Set();
+    const visit = (item) => { subtree.add(item.id); item.children.forEach(visit); };
+    visit(node);
+    const related = new Set([...subtree].flatMap((key) => graph.incident.get(key) || []));
+    const inbound = [], outbound = [], roundtrip = [], internal = [];
+    for (const edge of related) {
+      if (edge.direction === "roundtrip") roundtrip.push(edgeItem(edge));
+      else if (subtree.has(edge.from) && subtree.has(edge.to)) internal.push(edgeItem(edge));
+      else if (subtree.has(edge.to)) inbound.push(edgeItem(edge));
+      else outbound.push(edgeItem(edge));
+    }
     return [
-      contractSection("说明", [contractText(node.description)]),
-      contractSection("诊断", warnings.map((message) => element("p", message, "topology-warning-text"))),
-      contractSection("输入", inputs.map((flow) => flowContract(flow.from + " · " + flow.schema, [flow.description]))),
-      contractSection("转换", transform ? [contractText(transform.summary)] : []),
-      contractSection("约束", (transform?.constraints || []).map(contractText)),
-      contractSection("输出", outputs.map((flow) => flowContract(flow.to + " · " + flow.schema, [flow.description]))),
+      contractSection("说明", [...new Set([node.summary, node.description].filter(Boolean))].map(contractText)),
+      contractSection("约束", (node.constraints || []).map(contractText)),
+      metaSection(node.meta),
+      contractSection("入向连线", inbound),
+      contractSection("出向连线", outbound),
+      contractSection("往返连线", roundtrip),
+      contractSection("内部连线", internal),
+      contractSection("诊断", related.size ? [] : [element("p", "孤立节点：无任何连线", "topology-warning-text")]),
       contractSection("代码锚点", anchors.map((anchor) => flowContract(anchor.path, [...(anchor.symbols || []), ...(anchor.note ? [anchor.note] : [])]))),
+      contractSection("验收步骤", (verify?.steps || []).map((step) => flowContract(step.name, [
+        step.command || JSON.stringify(step.argv),
+        [step.workdir_rel || ".", (step.timeout_sec ?? 60) + " 秒", step.required === false ? "可选" : "必需"].join(" · "),
+      ]))),
       tasks,
     ].filter(Boolean);
+  }
+
+  function findEdge(target) {
+    return projectedEdges.get(target.key) || graph.edges.get(target.key) || graph.legacy.get(target.key);
   }
 
   function renderInspector() {
     id("inspector-empty").hidden = Boolean(selected);
     id("inspector-detail").hidden = !selected;
     if (!selected) return;
-    const isNode = selected.kind === "node";
-    const node = isNode ? graph.nodes.get(selected.key) : null;
-    const edge = isNode ? null : graph.edges.get(selected.key);
-    id("selection-kind").textContent = node ? (node.type === "store" ? "数据存储" : "模块") : "数据流";
-    id("selection-name").textContent = node?.name ?? edge.schema;
-    id("selection-id").textContent = node?.id ?? (edge.from + " → " + edge.to);
-    id("lineage-row").hidden = !isNode;
-    let sections;
-    if (node) {
-      sections = nodeContract(node);
-    } else {
-      const participants = [edge.from, edge.to].map((nodeId) => {
-        const peer = graph.nodes.get(nodeId);
-        return peer ? `${peer.name} (${peer.id})` : "外部 (external)";
-      });
-      const contracts = [...new Set([edge.from, edge.to])].map((nodeId) => graph.nodes.get(nodeId)).filter(Boolean).map((peer) => {
-        const details = element("details", undefined, "topology-peer");
-        details.append(element("summary", peer.name + " · " + peer.id), ...nodeContract(peer));
-        return details;
-      });
-      sections = [
-        contractSection("流向", [contractText(participants.join(" → "))]),
-        contractSection("数据契约", [...edge.descriptions].map(contractText)),
-        contractSection("两端节点", contracts),
-      ].filter(Boolean);
-    }
+    const node = selected.kind === "node" ? graph.nodes.get(selected.key) : null;
+    const edge = node ? null : findEdge(selected);
+    const kind = id("selection-kind");
+    const style = node ? graph.legend.node_kinds?.[node.kind] : graph.legend.edge_layers[edge.layer];
+    kind.textContent = style?.label || (node ? "节点" : "连线");
+    kind.style.color = CSS.supports("color", style?.color || "") ? style.color : "";
+    id("selection-name").textContent = node?.name ?? (edge.rolled_up ? `${edgeLabel(edge)} ×${edge.count}` : edgeLabel(edge));
+    id("selection-id").textContent = node?.id ?? (edge.from + (edge.direction === "roundtrip" ? " ⇄ " : " → ") + edge.to);
+    id("lineage-row").hidden = !node;
+    const sections = node ? nodeContract(node) : [
+      contractSection("流向", [contractText(peerName(edge.from) + (edge.direction === "roundtrip" ? " ⇄ " : " → ") + peerName(edge.to))]),
+      contractSection("说明", flowDetails(edge).map(contractText)),
+      metaSection(edge.meta),
+      contractSection("底层连线", (edge.underlying_edges || []).map(edgeItem)),
+    ].filter(Boolean);
     id("contract").replaceChildren(...sections);
     renderActiveTasks();
   }
@@ -347,8 +442,17 @@ const topologyPage = (() => {
       const name = graph.nodes.get(target.key)?.name;
       return name && `[cc-node: ${workdir} #${target.key} | ${name.replace(/\s+/g, " ")}]`;
     }
-    const edge = graph.edges.get(target.key);
-    return edge && `[cc-edge: ${workdir} | ${edge.from} -> ${edge.to} | ${edge.schema.replace(/\s+/g, " ")}]`;
+    const projection = graph.levels.get(target.level);
+    const edge = findEdge(target) || projection?.edges.find((candidate) => edgeKey(candidate) === target.key);
+    return edge && edgeCoordinate(edge);
+  }
+
+  function edgeCoordinate(edge) {
+    const label = edge.rolled_up ? `${edgeLabel(edge)} ×${edge.count}` : edgeLabel(edge);
+    const identity = edge.rolled_up
+      ? "rollup=" + encodeURIComponent(edge.id.slice("rollup:".length))
+      : "id=" + encodeURIComponent(edge.id);
+    return `[cc-edge: ${workdir} | ${edge.from} -> ${edge.to} | ${label.replace(/\s+/g, " ")} | ${identity}]`;
   }
 
   function notify(message) {
@@ -380,18 +484,24 @@ const topologyPage = (() => {
     id("inspector").hidden = open;
   }
 
-  function locate(note) {
+  async function locate(note) {
+    let next = note.level ?? "";
     if (note.kind === "node") {
       const node = graph.nodes.get(note.key);
       if (!node) return notify("当前拓扑中找不到该节点");
-      renderLevel(node.parent, note);
-    } else {
-      const edge = graph.edges.get(note.key);
-      if (!edge) return notify("当前拓扑中找不到该数据流");
+      next = node.parent;
+    } else if (!note.key.startsWith("rollup:")) {
+      const edge = findEdge(note);
+      if (!edge) return notify("当前拓扑中找不到该连线");
       const levels = [graph.nodes.get(edge.from)?.parent, graph.nodes.get(edge.to)?.parent];
-      renderLevel(levels.includes(note.level) ? note.level : levels.find((value) => value !== undefined), note);
+      if (!levels.includes(next)) next = levels.find((value) => value !== undefined) ?? "";
+    } else if (next && !graph.nodes.has(next)) {
+      return notify("当前拓扑中找不到该上卷连线");
     }
-    requestAnimationFrame(() => canvas.centerSelection(note));
+    if (await renderLevel(next, note, true)) {
+      if (!selected) return notify("当前拓扑中找不到该连线");
+      requestAnimationFrame(() => { if (selected) canvas.centerSelection(selected); });
+    }
   }
 
   function renderBasket() {

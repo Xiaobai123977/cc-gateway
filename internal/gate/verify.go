@@ -41,7 +41,10 @@ func (r *Report) SetStaticChecks(bound bool) {
 	r.StaticChecks[0].Status = state(len(r.OutOfBounds) != 0)
 	r.StaticChecks[1].Status = state(len(r.TopologyErrors) != 0)
 	r.StaticChecks[2].Status = state(len(r.AnchorErrors) != 0)
-	r.StaticChecks[3].Status = state(r.SignatureDrift && !r.Confirmed)
+	r.StaticChecks[3].Status = "passed"
+	if len(r.Advisories) != 0 {
+		r.StaticChecks[3].Status = "warning"
+	}
 	if !bound || r.StaticChecks[2].DurationMS == nil {
 		r.StaticChecks[2].Status = "skipped"
 	}

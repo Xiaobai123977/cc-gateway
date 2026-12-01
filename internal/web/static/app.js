@@ -301,8 +301,9 @@ function renderReview(data) {
   const messages = [
     ...(report?.out_of_bounds_files || []).map((file) => "越界文件 · " + file),
     ...(report?.topology_errors || []), ...(report?.anchor_errors || []),
-    ...(report?.signature_drift_detected ? [report.contract_unchanged_confirmed ? "签名漂移已确认" : "检测到签名漂移"] : []),
-    ...(report?.signature_lines || []), ...(data.conflict?.conflicting_files || []).map((file) => "冲突文件 · " + file),
+    ...(report?.advisories?.length
+      ? ["导出签名变化（参考）", ...report.advisories]
+      : report?.signature_lines || []), ...(data.conflict?.conflicting_files || []).map((file) => "冲突文件 · " + file),
     ...(report?.verify_error ? [report.verify_error] : []),
   ];
   for (const message of messages) {

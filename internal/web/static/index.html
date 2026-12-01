@@ -154,14 +154,10 @@
           <button type="button" id="topology-basket-toggle" class="control-button topo-action" aria-expanded="false" aria-controls="topology-basket"><svg class="icon" aria-hidden="true"><use href="#sticky-note"/></svg><span>批注篮 (0)</span></button>
         </div>
       </div>
+      <div id="topology-layers" class="topology-layers" role="group" aria-label="连线图层" hidden></div>
       <div class="topology-workspace">
         <div class="topology-viewport">
           <svg id="topology-canvas" aria-label="当前层级的节点和数据流"></svg>
-          <div class="topology-legend" aria-hidden="true">
-            <span><i class="topology-process-key"></i>模块</span>
-            <span><i class="topology-store-key"></i>存储</span>
-            <span><i class="topology-boundary-key"></i>边界</span>
-          </div>
           <output id="topology-zoom" class="mono" aria-label="画布缩放">100%</output>
         </div>
         <aside class="topology-side" aria-label="拓扑详情">

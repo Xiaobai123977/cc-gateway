@@ -121,11 +121,15 @@ func (m *Manager) prepareWorkspace(ctx context.Context, t *task, req StartReques
 }
 
 type TopologyView struct {
-	RepoRoot string              `json:"repo_root"`
-	RootName string              `json:"-"`
-	Nodes    []topology.ViewNode `json:"nodes"`
-	Valid    *bool               `json:"valid,omitempty"`
-	Errors   []string            `json:"validation_errors,omitempty"`
+	RepoRoot       string              `json:"repo_root"`
+	RootName       string              `json:"-"`
+	Nodes          []topology.ViewNode `json:"nodes"`
+	Legend         topology.Legend     `json:"legend"`
+	AuxiliaryPaths []string            `json:"auxiliary_paths,omitempty"`
+	RelatedEdges   []topology.Edge     `json:"related_edges,omitempty"`
+	Valid          *bool               `json:"valid,omitempty"`
+	Errors         []string            `json:"validation_errors,omitempty"`
+	topology.Projection
 }
 
 func (m *Manager) TopologyView(ctx context.Context, dir, id string, depth int, validate bool) (TopologyView, error) {
@@ -166,6 +170,18 @@ func (m *Manager) TopologyView(ctx context.Context, dir, id string, depth int, v
 	}
 	m.mu.Unlock()
 	out.Nodes, err = tree.View(id, depth, func(id string) bool { return occupied[id] })
+	if err != nil {
+		return out, err
+	}
+	out.Legend = tree.EffectiveLegend()
+	out.AuxiliaryPaths = tree.AuxiliaryPaths
+	if id != "" {
+		node, _ := tree.Node(id)
+		out.RelatedEdges = tree.RelatedEdges(node)
+	} else if depth == topology.MaxDepth {
+		out.RelatedEdges = tree.Edges
+	}
+	out.Projection, err = tree.ProjectLevel(id)
 	return out, err
 }
 
@@ -344,6 +360,7 @@ func (m *Manager) MergeWithOptions(ctx context.Context, id, message string, opti
 			report.StaticChecks = out.Gate.StaticChecks
 			report.OutOfBounds, report.TopologyErrors, report.AnchorErrors = out.Gate.OutOfBounds, out.Gate.TopologyErrors, out.Gate.AnchorErrors
 			report.SignatureLines, report.SignatureDrift, report.Confirmed = out.Gate.SignatureLines, out.Gate.SignatureDrift, out.Gate.Confirmed
+			report.Advisories = out.Gate.Advisories
 			return errGate
 		}
 		return nil

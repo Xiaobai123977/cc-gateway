@@ -19,14 +19,24 @@ description: 生成、更新或校验供 cc-gateway 使用的项目拓扑（.cc-
 1. 接手带拓扑文件的仓库，先用 `topology_view(workdir, depth=1)` 看一遍业务数据流，再按 `node_id` 往下钻。用契约里的上下游和锚点定位要动的地方，不要直接扫全库。
 2. 独立的写节点可以并行 `task_start(node_id=...)`。网关会给每个任务建隔离 Worktree、占住节点，并把最小契约注入进去。并行之前先比较相邻节点的锚点范围。仓库没有拓扑时，用 `isolate: true` 单独开 Git 隔离。
 3. `task_wait` 返回 `idle` 后，先用 `task_verify` 跑验收。要看改动就用 `task_diff` 查文件范围和 `gate_stale`，需要时再读补丁。验收通过后调 `task_merge`，网关会重查静态契约，代码和验收计划都对得上就复用测试回执。旧网关没有 `task_verify` 时，用 `task_diff` 审查，再用 `task_merge` 走该版本支持的门禁。
-4. 碰到 `gate_failed`，按 `stage` 取出静态错误或失败步骤的 `failure_digest`，用 `task_continue` 发回原子代理修。修完重新等、重新验收，全过了再合。旧版的 `drift_violation` 按静态错误处理。没有用户同意不要传 `skip_verify: true`。只有已经核对过签名变化、确认契约没变，才传 `confirm_contract_unchanged: true`。
+4. 碰到 `gate_failed`，按 `stage` 取出静态错误或失败步骤的 `failure_digest`，用 `task_continue` 发回原子代理修。修完重新等、重新验收，全过了再合。旧版的 `drift_violation` 按静态错误处理。没有用户同意不要传 `skip_verify: true`。检查 `advisories` 里的签名变化提示，并根据补丁判断是否需要同步契约。
 5. 碰到 `conflict` 时，基准分支已经回滚了。用 `task_continue` 把冲突路径、摘要和基准分支给子代理，让它在自己的 Worktree 里协调。重新跑验收，再审查、合入。
 6. 合入默认会清理工作区。放弃未合入的任务前，先确认还需要的结果有没有留下；真能丢的时候才调 `task_cleanup(force=true)`。
 
-## 编写拓扑与处理批注
+## 制图语法指南
 
-用户要你生成项目拓扑时，从入口、模块、数据存储和实际调用链入手，把节点和数据流理出来。仓库里已经有 `.cc-topology.json` 或 `.cc-topology.yaml` 就接着用，第一次生成就写到 Git 根目录的 `.cc-topology.json`。原有的节点 ID 不要改，给关键节点补上能核对的 `code_anchors`。用户指定了别的交付格式，就按他的要求来。
+按当前源码和实际调用链绘制 As-Is 拓扑。沿用仓库已有的 `.cc-topology.json` 或 `.cc-topology.yaml`，首次绘制时在 Git 根目录创建 `.cc-topology.json`。保留已有节点 ID，名称、说明和连线标签默认使用简洁中文，保留技术专有名词。
 
-节点的 `name`、`description`、`transform.summary` 和数据流描述默认写简洁的中文，技术专有名词照留。除非用户要求，否则不要用英文。写完用 `topology_view(workdir, validate=true)` 校验一遍，再核对关键节点。MCP 用不了的话，对着实际源码和[拓扑 Schema](https://github.com/Xiaobai123977/cc-gateway/blob/main/schemas/topology.schema.json)手工核对，并说明网关校验没跑。
+- 在 `nodes` 里声明卡片。每张卡片有全局唯一的 `id` 和显示用的 `name`。按需填写 `kind`、`summary`、`description`、`children` 和 `meta`。给主 Agent、浏览器、外部服务等角色各自建具名卡片。
+- 在 `legend.node_kinds` 为项目自定分类填写 `label`、`color` 和 `shape`。形状可用 `rect`、`cylinder`、`dashed` 和 `pill`。在 `legend.edge_layers` 为图层填写 `label`、`color` 和 `style`，线型可用 `solid`、`dashed` 和 `dotted`。日志、装配等图层可用 `default_visible: false` 默认隐藏。未声明的分类和图层使用稳定的默认样式。
+- 只在顶层 `edges` 写最底层真实连线，每条至少有 `from`、`to`。可用 `layer` 分类。同步调用用同一条 `direction: "roundtrip"` 边，`label` 写请求，`response` 写返回。上层汇总由网关自动上卷，省去手写汇总边。需要跨版本追踪的一条边可显式填写 `id`。
+- 用 `constraints` 记录可核对的硬边界，把内部调参留在代码中。按需为待审查或可派发的卡片设置 `code_anchors` 和 `verify`。锚点是相对仓库根目录的路径，可附 `symbols` 和 `note`。同一卡片可以组合目录通配范围与精确符号。将不归属运行时卡片的文件登记在 `auxiliary_paths`。
+- `verify.steps` 可挂在卡片或文档顶层。选中卡片时，验收从该卡片向祖先和根级继承。同名步骤采用离目标最近的定义，`inherit_root: false` 停止继承。
 
-收到 `[cc-node: <workdir> #<node_id> | <node_name>]`、`[cc-edge: <workdir> | <from> -> <to> | <flow_label>]` 或批注篮导出的编号清单时，第一步先 `topology_view(workdir, node_id)` 读出节点契约和 `code_anchors`。连线要分别查两端的仓库内节点；一端是 `external` 的，从另一端的输入或输出契约往上追。用锚点直接去看源码，不要反问用户文件在哪。坐标和当前拓扑对不上，就说明哪个 ID 失效了，再按现有拓扑核对相关节点。有多项互不依赖的修改，优先按 `node_id` 并发 `task_start` 派隔离任务。
+写入后调用 `topology_view(workdir, validate=true)` 检查验证结果，并用 `node_id` 核对关键层级的投影和边界。MCP 不可用时，对照源码与仓库内的 `schemas/topology.schema.json` 检查文件，说明网关校验的运行状态。仓库内的 `examples/topology.example.json` 提供完整写法。
+
+## 通过批注坐标定位
+
+收到 `[cc-node: <workdir> #<node_id> | <node_name>]` 时，用 `topology_view(workdir, node_id)` 读取卡片和代码锚点。按锚点检查源码。遇到过期 ID 时核对当前拓扑并说明哪项坐标已失效。
+
+收到 `[cc-edge: <workdir> | <from> -> <to> | <label>]` 或带 `id=` 的扩展坐标时，查询两端节点，用 `related_edges` 核对边和可选的百分号编码 ID。旧拓扑的 `external` 通过另一端的 `related_edges` 溯源。坐标含 `rollup=` 时，解码其 JSON 数组 `[parentID, from, to, layer, direction]`，查询父层（`parentID` 为空时查询根层），从 `edges[].underlying_edges` 找到实际端点。处理批注篮清单时逐条定位，再按代码锚点确定可独立派发的工作。

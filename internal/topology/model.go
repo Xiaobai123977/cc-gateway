@@ -6,38 +6,54 @@ const (
 )
 
 type Topology struct {
-	Nodes  []Node      `json:"nodes" yaml:"nodes"`
-	Verify *VerifySpec `json:"verify,omitempty" yaml:"verify"`
+	Legend         Legend      `json:"legend,omitzero" yaml:"legend,omitempty"`
+	Nodes          []Node      `json:"nodes" yaml:"nodes"`
+	Edges          []Edge      `json:"edges,omitempty" yaml:"edges,omitempty"`
+	Verify         *VerifySpec `json:"verify,omitempty" yaml:"verify,omitempty"`
+	AuxiliaryPaths []string    `json:"auxiliary_paths,omitempty" yaml:"auxiliary_paths,omitempty"`
 }
 
 type Node struct {
-	ID          string      `json:"id" yaml:"id"`
-	Name        string      `json:"name" yaml:"name"`
-	Type        string      `json:"type" yaml:"type"`
-	Description string      `json:"description" yaml:"description"`
-	Inputs      []Input     `json:"inputs,omitempty" yaml:"inputs"`
-	Transform   *Transform  `json:"transform,omitempty" yaml:"transform"`
-	Outputs     []Output    `json:"outputs,omitempty" yaml:"outputs"`
-	Anchors     []Anchor    `json:"code_anchors,omitempty" yaml:"code_anchors"`
-	Verify      *VerifySpec `json:"verify,omitempty" yaml:"verify"`
-	Children    []Node      `json:"children,omitempty" yaml:"children"`
+	ID          string         `json:"id" yaml:"id"`
+	Name        string         `json:"name" yaml:"name"`
+	Kind        string         `json:"kind,omitempty" yaml:"kind,omitempty"`
+	Summary     string         `json:"summary,omitempty" yaml:"summary,omitempty"`
+	Description string         `json:"description,omitempty" yaml:"description,omitempty"`
+	Constraints []string       `json:"constraints,omitempty" yaml:"constraints,omitempty"`
+	Meta        map[string]any `json:"meta,omitempty" yaml:"meta,omitempty"`
+	Anchors     []Anchor       `json:"code_anchors,omitempty" yaml:"code_anchors,omitempty"`
+	Verify      *VerifySpec    `json:"verify,omitempty" yaml:"verify,omitempty"`
+	Children    []Node         `json:"children,omitempty" yaml:"children,omitempty"`
 }
 
-type Input struct {
-	From        string `json:"from" yaml:"from"`
-	Schema      string `json:"schema" yaml:"schema"`
-	Description string `json:"description" yaml:"description"`
+type Edge struct {
+	ID          string         `json:"id,omitempty" yaml:"id,omitempty"`
+	From        string         `json:"from" yaml:"from"`
+	To          string         `json:"to" yaml:"to"`
+	Layer       string         `json:"layer,omitempty" yaml:"layer,omitempty"`
+	Direction   string         `json:"direction,omitempty" yaml:"direction,omitempty"`
+	Label       string         `json:"label,omitempty" yaml:"label,omitempty"`
+	Response    string         `json:"response,omitempty" yaml:"response,omitempty"`
+	Description string         `json:"description,omitempty" yaml:"description,omitempty"`
+	Meta        map[string]any `json:"meta,omitempty" yaml:"meta,omitempty"`
 }
 
-type Output struct {
-	To          string `json:"to" yaml:"to"`
-	Schema      string `json:"schema" yaml:"schema"`
-	Description string `json:"description" yaml:"description"`
+type Legend struct {
+	NodeKinds  map[string]NodeKind  `json:"node_kinds,omitempty" yaml:"node_kinds,omitempty"`
+	EdgeLayers map[string]EdgeLayer `json:"edge_layers,omitempty" yaml:"edge_layers,omitempty"`
 }
 
-type Transform struct {
-	Summary     string   `json:"summary" yaml:"summary"`
-	Constraints []string `json:"constraints,omitempty" yaml:"constraints"`
+type NodeKind struct {
+	Label string `json:"label,omitempty" yaml:"label,omitempty"`
+	Color string `json:"color,omitempty" yaml:"color,omitempty"`
+	Shape string `json:"shape,omitempty" yaml:"shape,omitempty"`
+}
+
+type EdgeLayer struct {
+	Label          string `json:"label,omitempty" yaml:"label,omitempty"`
+	Color          string `json:"color,omitempty" yaml:"color,omitempty"`
+	Style          string `json:"style,omitempty" yaml:"style,omitempty"`
+	DefaultVisible *bool  `json:"default_visible,omitempty" yaml:"default_visible,omitempty"`
 }
 
 type Anchor struct {
@@ -49,7 +65,7 @@ type Anchor struct {
 type NodeRef struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
-	Type string `json:"type"`
+	Kind string `json:"kind,omitempty"`
 }
 
 type ViewNode struct {
@@ -64,5 +80,6 @@ type ViewNode struct {
 type Contract struct {
 	Node         Node     `json:"node"`
 	Neighbors    []Node   `json:"neighbors,omitempty"`
+	Edges        []Edge   `json:"edges,omitempty"`
 	AllowedPaths []string `json:"allowed_paths"`
 }

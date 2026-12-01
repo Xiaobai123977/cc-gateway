@@ -111,7 +111,7 @@ sh scripts/build-linux.sh arm64        # 只构建 arm64
 
 ```sh
 sh scripts/install.sh
-sh scripts/install.sh --version v0.6.0 --dir "$HOME/bin"
+sh scripts/install.sh --version v0.7.0 --dir "$HOME/bin"
 ```
 
 默认装到 `~/.local/bin/cc-gateway`，可以用 `--dir` 或 `CC_GATEWAY_INSTALL_DIR` 换目录。`CC_GATEWAY_BASE_URL` 指向镜像或内网发布服务器，比如下载代理的根地址。Release 带了 `SHA256SUMS` 就校验，没有的话只打一条警告，不挡安装。
@@ -188,23 +188,25 @@ Windows 客户端把 `command` 换成 `cc-gateway.exe` 的绝对路径，比如 
 
 在仪表盘点「拓扑」并输入仓库目录。加载成功的合法拓扑会记进 `recent_repos.json`。点快捷仓库标签会重新读硬盘上的文件，点 × 从历史里移除。对应接口是 `GET /api/topology/repos` 和 `DELETE /api/topology/repos?workdir=...`，删除也支持 JSON 请求体 `{"workdir":"..."}`。
 
-画布一次显示一层。用节点上的「下钻」和面包屑切换层级，点节点或连线打开契约面板，节点还能按上游和下游高亮。拖动后的坐标和批注按仓库存在当前浏览器里，可以在批注篮里定位、删除和复制。把导出的语义坐标交给加载了 [cc-orchestrator Skill](skills/cc-orchestrator/SKILL.md) 的主 Agent，它就能按拓扑契约找到对应代码。
+拓扑以 `nodes` 声明卡片，以顶层 `edges` 记录实际连线。用 `legend` 定义卡片样式、连线图层和默认显隐，用 `auxiliary_paths` 登记仓库外围文件。网关读取旧版文件时会在内存中转换节点类型与连线。
+
+画布一次展示一层并自动聚合跨子树连线。用「下钻」和面包屑切换层级，点击汇总边查看底层连线。节点血缘高亮沿开启的图层追踪。拖动节点后的坐标和批注分别按仓库保存在当前浏览器，可在批注篮中定位、删除和复制。把导出的语义坐标交给加载了 [cc-orchestrator Skill](skills/cc-orchestrator/SKILL.md) 的主 Agent，即可按拓扑契约定位代码。
 
 | 工具 | 参数 | 行为 |
 | --- | --- | --- |
-| `topology_view` | `workdir`。可选 `node_id`、`depth`、`validate` | 看节点、数据流和运行占用，默认校验并返回两层。 |
-| `task_diff` | `task_id`。可选 `include_patch`、`max_bytes` | 看当前改动、最近一次验收回执和 `gate_stale`。补丁默认不返回，要的话默认上限 16,000 字节。 |
-| `task_verify` | `task_id`。可选 `force_rerun`、`extra_commands`、`verify_steps` | 给待命或已中断的任务跑静态检查和测试，返回精简回执。 |
-| `task_merge` | `task_id`。可选 `commit_message`、`cleanup`、`confirm_contract_unchanged`、`force_rerun`、`skip_verify` | 验收过了就自动提交，再串行合进本地分支，默认清理合完的工作区。 |
-| `task_cleanup` | `task_id`，可选 `force` | 删掉非活跃任务的工作区和分支。要丢未合入的提交或本地文件，得传 `force: true`。 |
+| `topology_view` | `workdir`。可选 `node_id`、`depth`、`validate` | 浏览节点树、动态图例、当前层投影及节点占用。默认校验并返回两层节点。 |
+| `task_diff` | `task_id`。可选 `include_patch`、`max_bytes` | 查看当前改动、最近验收回执和 `gate_stale`。补丁默认关闭，开启时默认最多 16,000 字节。 |
+| `task_verify` | `task_id`。可选 `force_rerun`、`extra_commands`、`verify_steps` | 对待命或已中断的任务运行静态检查和测试，返回精简回执。 |
+| `task_merge` | `task_id`。可选 `commit_message`、`cleanup`、`confirm_contract_unchanged`、`force_rerun`、`skip_verify` | 验收通过后自动提交并串行合入本地分支，默认清理已合入的工作区。 |
+| `task_cleanup` | `task_id`，可选 `force` | 移除非活跃任务的工作区和分支。丢弃未合入提交或本地文件需要 `force: true`。 |
 
-`task_start(node_id=...)` 会启用隔离和节点占用检查，并把目标节点、直属上下游和允许修改的路径写进 Claude 的系统提示。合入时依次检查原始锚点范围、候选拓扑和锚点是否还在，再比对常见源码签名有没有变。`confirm_contract_unchanged` 只跳过签名启发式检查。没有声明写入关系的 store 锚点文件会被门禁拦住。运行时的数据访问由节点提示和 Claude 的权限模式决定。
+`task_start(node_id=...)` 会启用隔离和节点占用检查，将目标、子树相关的真实连线和允许修改的路径附加到 Claude 的系统提示。合入检查原始节点子树的锚点范围、候选拓扑结构和锚点存活性。常见源码签名变化显示在 `advisories` 中，兼容参数 `confirm_contract_unchanged` 可记录确认。
 
 合入要求目标分支工作区干净。出现冲突时，网关回滚目标分支，任务工作区保留下来供修复。隔离任务的状态靠 `--history` 恢复，工作流要跨守护进程重启的话建议打开。
 
 ## 自动化验收
 
-在拓扑文档顶层或 `process` 节点里加 `verify`。步骤可以用 `argv` 直接执行，也可以用 `command` 交给系统 Shell（Linux/macOS 是 `sh -c`）。网关以当前用户身份在任务工作区里跑这些命令。
+在拓扑文档顶层或任意节点中加入 `verify`。步骤可用 `argv` 直接执行，或用 `command` 交给系统 Shell（Linux/macOS 使用 `sh -c`）。网关以当前用户身份在任务工作区运行命令。
 
 ```json
 {
