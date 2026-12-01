@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/signal"
 	"strings"
-	"syscall"
 
 	"cc-gateway/internal/mcp"
 	"cc-gateway/internal/tray"
@@ -22,7 +21,7 @@ const defaultAddr = "127.0.0.1:8765"
 
 func main() {
 	tray.AttachConsole()
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), shutdownSignals()...)
 	defer stop()
 	if err := run(ctx, os.Args[1:]); err != nil && !errors.Is(err, flag.ErrHelp) {
 		log.Print(err)
