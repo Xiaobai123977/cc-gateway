@@ -154,7 +154,7 @@
                 {"to": "external", "schema": "MCP tool results", "description": "返回结构化的任务、审查和拓扑结果。"},
                 {"to": "stdio", "schema": "Streamable HTTP responses", "description": "返回可用工具和调用结果。"},
                 {"to": "task-manager", "schema": "Task operation", "description": "发起创建、继续、列出、等待、查看或中断任务的操作。"},
-                {"to": "pr-manager", "schema": "Repository operation", "description": "请求浏览拓扑、查看任务差异、执行验收、合并或清理工作树。"}
+                {"to": "pr-manager", "schema": "Repository operation", "description": "请求浏览拓扑、查看差异、按 local 或 full 范围验收、合并或清理工作树。"}
               ],
               "code_anchors": [
                 {"path": "internal/mcp/server.go", "symbols": ["Register", "newServer"]},
@@ -272,12 +272,12 @@
                   "inputs": [
                     {"from": "web-task-board", "schema": "活跃任务快照", "description": "按仓库和节点匹配活跃任务，更新画布状态点和检查面板。"},
                     {"from": "web-topology-api", "schema": "已校验拓扑与仓库列表", "description": "返回完整拓扑、占用状态、语义告警和最近打开的仓库，失败时报告原因。"},
-                    {"from": "external", "schema": "拓扑审阅操作", "description": "选择仓库或层级，审阅节点和连线，添加、定位或删除批注。"},
+                    {"from": "external", "schema": "拓扑审阅操作", "description": "选择仓库或层级，切换装配边，审阅节点和连线，添加、定位或删除批注。"},
                     {"from": "web-topology-canvas", "schema": "画布选择与节点坐标", "description": "返回节点和连线选择、下钻操作及拖动后的布局坐标。"},
                     {"from": "web-review-storage", "schema": "当前仓库的批注与布局", "description": "打开仓库或切换层级时恢复已有批注与手动坐标。"}
                   ],
                   "transform": {
-                    "summary": "把完整拓扑整理成当前层级，生成可定位的节点和连线坐标，并汇总审阅批注。",
+                    "summary": "按层级整理拓扑与审阅批注，并按节点归集巡检告警及补边依据。",
                     "constraints": [
                       "批注和布局按标准化仓库路径隔离。",
                       "布局还按当前拓扑层级隔离。"
@@ -285,12 +285,12 @@
                   },
                   "outputs": [
                     {"to": "web-topology-api", "schema": "浏览拓扑与管理仓库", "description": "按仓库读取完整拓扑，读取或移除最近仓库标签。"},
-                    {"to": "external", "schema": "契约面板与复制内容", "description": "显示契约、诊断和代码锚点，将坐标与批注清单复制到剪贴板。"},
-                    {"to": "web-topology-canvas", "schema": "当前层图与画布标记", "description": "传入本层节点、边界、连线、用户坐标及批注和任务标记。"},
+                    {"to": "external", "schema": "契约面板与复制内容", "description": "显示契约、分组诊断和代码锚点，可复制坐标、补边建议与批注清单。"},
+                    {"to": "web-topology-canvas", "schema": "当前层图与画布标记", "description": "传入本层节点、可见连线及类型、边界、布局坐标和局部验收、批注、任务标记。"},
                     {"to": "web-review-storage", "schema": "批注与布局更新", "description": "新增、删除或清空批注，保存或重置当前层的手动布局。"}
                   ],
                   "code_anchors": [
-                    {"path": "internal/web/static/topology.js", "symbols": ["buildGraph", "graphAtLevel", "renderInspector", "coordinate", "locate"]},
+                    {"path": "internal/web/static/topology.js", "symbols": ["buildGraph", "graphAtLevel", "lintDiagnostics", "renderInspector", "coordinate", "locate"]},
                     {"path": "skills/cc-orchestrator/SKILL.md"}
                   ]
                 },
@@ -300,17 +300,18 @@
                   "type": "process",
                   "description": "把当前层级呈现为可拖动、缩放和下钻的有向图。",
                   "inputs": [
-                    {"from": "web-topology-review", "schema": "当前层图与画布标记", "description": "传入本层节点、边界、连线、用户坐标及批注和任务标记。"}
+                    {"from": "web-topology-review", "schema": "当前层图与画布标记", "description": "传入本层节点、可见连线及类型、边界、布局坐标和局部验收、批注、任务标记。"}
                   ],
                   "transform": {
-                    "summary": "布局并绘制节点、边界和数据流，按选择高亮上下游。",
+                    "summary": "绘制当前层级的节点、运行期数据边和启动装配边，并标记配置了局部验收的节点。",
                     "constraints": [
-                      "每次只绘制当前层级及其边界。"
+                      "每次只绘制当前层级及其边界。",
+                      "节点的上下游血缘只沿运行期数据边追踪。"
                     ]
                   },
                   "outputs": [
                     {"to": "web-topology-review", "schema": "画布选择与节点坐标", "description": "返回节点和连线选择、下钻操作及拖动后的布局坐标。"},
-                    {"to": "external", "schema": "当前层 SVG 图", "description": "显示可浏览的数据流、上下游高亮与节点状态。"}
+                    {"to": "external", "schema": "当前层 SVG 图", "description": "显示数据边、装配边、数据血缘高亮与节点状态。"}
                   ],
                   "code_anchors": [
                     {"path": "internal/web/static/topology_canvas.js", "symbols": ["TopologyCanvas", "layout", "lineage", "Canvas"]},
@@ -500,18 +501,19 @@
               "type": "process",
               "description": "协调拓扑绑定、节点占用、工作树创建、审查、合并和清理。",
               "inputs": [
-                {"from": "mcp", "schema": "Repository operation", "description": "请求浏览拓扑、查看任务差异、执行验收、合并或清理工作树。"},
+                {"from": "mcp", "schema": "Repository operation", "description": "请求浏览拓扑、查看差异、按 local 或 full 范围验收、合并或清理工作树。"},
                 {"from": "dashboard", "schema": "Topology query and verification log request", "description": "按仓库、节点和深度查询拓扑，按任务 ID、验收运行标识和步骤索引读取日志。"},
                 {"from": "task-manager", "schema": "Isolated start and run state", "description": "提供仓库路径、基准分支、可选节点 ID 和任务状态。"},
                 {"from": "git-worktree", "schema": "Git operation result", "description": "返回工作树信息、已提交的拓扑内容和合并结果。"},
-                {"from": "drift-gate", "schema": "gate.Report", "description": "返回门禁结果、验收回执、代码树指纹和候选拓扑的语义告警。"},
+                {"from": "drift-gate", "schema": "gate.Report", "description": "返回门禁结果、验收范围与回执、代码树指纹和候选拓扑的语义告警。"},
                 {"from": "topology-engine", "schema": "Topology view or node context", "description": "返回拓扑视图或节点契约，包含相邻节点或允许修改的路径，并提供独立的语义告警。"},
                 {"from": "web-topology-api", "schema": "网页拓扑查询", "description": "请求校验当前工作区的仓库拓扑，支持完整层级视图。"}
               ],
               "transform": {
                 "summary": "根据仓库拓扑准备隔离任务，检查变更后执行合入或返回问题。",
                 "constraints": [
-                  "以任务基准提交中的拓扑确定原始写入范围。",
+                  "以任务基准提交中的拓扑确定节点写入范围与辅助路径。",
+                  "合入只复用 full 验收回执。",
                   "仅合入当前轮次已完成的隔离任务。"
                 ]
               },
@@ -520,8 +522,8 @@
                 {"to": "dashboard", "schema": "Topology view and verification log", "description": "返回拓扑校验结果、节点占用状态和验收步骤的原始日志。"},
                 {"to": "task-manager", "schema": "Workspace, contract, and review metadata", "description": "提供运行目录、节点契约和本地合并状态。"},
                 {"to": "git-worktree", "schema": "Workspace and Git operation", "description": "执行仓库识别、工作树创建、检查、提交、合并或清理。"},
-                {"to": "drift-gate", "schema": "Bound workspace and original contract", "description": "提交待审查的任务工作树、基准拓扑、节点 ID 和审查选项。"},
-                {"to": "topology-engine", "schema": "Topology query and base blob", "description": "提供当前工作区的查询条件，或任务绑定所需的已提交拓扑。"},
+                {"to": "drift-gate", "schema": "Bound workspace and original contract", "description": "提交任务工作树、基准拓扑、节点 ID、审查选项和解析后的验收计划。"},
+                {"to": "topology-engine", "schema": "Topology query and base blob", "description": "提供工作区查询条件，或按基准拓扑、节点 ID 和验收范围请求任务契约与步骤。"},
                 {"to": "web-topology-api", "schema": "网页拓扑结果", "description": "返回规范仓库路径、分层节点、校验结果和语义告警。"}
               ],
               "code_anchors": [
@@ -566,29 +568,29 @@
               "type": "process",
               "description": "先检查改动范围和拓扑契约，再在工作区运行验收计划。",
               "inputs": [
-                {"from": "pr-manager", "schema": "Bound workspace and original contract", "description": "提交待审查的任务工作树、基准拓扑、节点 ID 和审查选项。"},
+                {"from": "pr-manager", "schema": "Bound workspace and original contract", "description": "提交任务工作树、基准拓扑、节点 ID、审查选项和解析后的验收计划。"},
                 {"from": "git-worktree", "schema": "Change set", "description": "提供文件状态、跟踪路径、差异行和可选的展示补丁。"},
                 {"from": "topology-engine", "schema": "Validation and path semantics", "description": "返回拓扑诊断和用于匹配代码路径的锚点规则。"},
                 {"from": "topology-file", "schema": "Candidate topology document", "description": "提供准备合入、需要校验的拓扑文件。"}
               ],
               "transform": {
-                "summary": "核验契约并顺序执行测试，以代码树和计划识别可复用的通过回执。",
+                "summary": "核验契约并顺序执行测试，按代码树、计划和验收范围匹配通过回执。",
                 "constraints": [
-                  "按原始代码锚点核定写入范围。",
+                  "按基准节点的代码锚点和根级辅助路径核定写入范围，仍须遵守共享链接和未声明存储的写入限制。",
                   "手动签名确认只适用于签名启发式检查。",
                   "静态失败时跳过动态验收，必选步骤失败时终止后续步骤。",
                   "拓扑语义告警只供审阅，合入结果由门禁检查决定。"
                 ]
               },
               "outputs": [
-                {"to": "pr-manager", "schema": "gate.Report", "description": "返回门禁结果、验收回执、代码树指纹和候选拓扑的语义告警。"},
+                {"to": "pr-manager", "schema": "gate.Report", "description": "返回门禁结果、验收范围与回执、代码树指纹和候选拓扑的语义告警。"},
                 {"to": "git-worktree", "schema": "Diff request", "description": "请求读取任务差异和可能涉及签名变化的行。"},
                 {"to": "topology-engine", "schema": "Candidate topology and anchors", "description": "校验准备合入的拓扑，核对锚点匹配的仓库路径。"}
               ],
               "code_anchors": [
                 {"path": "internal/gate/model.go", "symbols": ["Report", "Checker"]},
                 {"path": "internal/gate/check.go", "symbols": ["Review", "checkAnchors"]},
-                {"path": "internal/gate/verify.go", "symbols": ["RunVerification", "executeStep", "failureDigest"]},
+                {"path": "internal/gate/verify.go", "symbols": ["Matches", "RunVerification", "executeStep", "failureDigest"]},
                 {"path": "internal/subprocess/tree*.go"}
               ]
             },
@@ -599,16 +601,17 @@
               "type": "process",
               "description": "读取 JSON 或 YAML 拓扑，检查数据流和锚点，巡检拓扑文案，生成浏览视图或任务契约。",
               "inputs": [
-                {"from": "pr-manager", "schema": "Topology query and base blob", "description": "提供当前工作区的查询条件，或任务绑定所需的已提交拓扑。"},
+                {"from": "pr-manager", "schema": "Topology query and base blob", "description": "提供工作区查询条件，或按基准拓扑、节点 ID 和验收范围请求任务契约与步骤。"},
                 {"from": "drift-gate", "schema": "Candidate topology and anchors", "description": "校验准备合入的拓扑，核对锚点匹配的仓库路径。"},
                 {"from": "topology-file", "schema": "JSON or YAML document", "description": "提供工作区当前的拓扑文件供浏览与校验。"}
               ],
               "transform": {
-                "summary": "按用途返回拓扑、节点的代码范围或从节点向根继承的验收计划。",
+                "summary": "按用途返回拓扑视图、节点契约，或解析节点快检与继承并去重后的全量验收计划。",
                 "constraints": [
                   "节点 ID 唯一，数据流只能指向现有节点或 external。",
                   "模块须有转换说明，存储分组只包含存储后代。",
-                  "数据边与装配边分开表达，缺省类型按数据边处理。"
+                  "数据边与装配边分开表达，缺省类型按数据边处理。",
+                  "仓库级辅助路径供门禁使用，节点代码上下文仅包含节点契约范围。"
                 ]
               },
               "outputs": [
@@ -619,7 +622,7 @@
                 {"path": "internal/topology/model.go", "symbols": ["Topology", "Node", "Contract"]},
                 {"path": "internal/topology/topology.go", "symbols": ["Read", "Validate", "View", "BuildNodeContext"]},
                 {"path": "internal/topology/lint.go", "symbols": ["LintWarning", "Lint"]},
-                {"path": "internal/topology/verify.go", "symbols": ["VerifySpec", "ValidateVerifySteps", "ResolveVerifyPlan"]},
+                {"path": "internal/topology/verify.go", "symbols": ["VerifySpec", "ValidateVerifySteps", "ResolveVerifyPlanForScope"]},
                 {"path": "internal/topology/topology_test.go"},
                 {"path": "schemas/topology.schema.json"},
                 {"path": "examples/topology.example.json"}
