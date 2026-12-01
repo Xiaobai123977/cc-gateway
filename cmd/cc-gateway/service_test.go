@@ -2,8 +2,10 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"net"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 )
@@ -64,6 +66,33 @@ func TestServiceRestartReusesPortAndClosesSSE(t *testing.T) {
 		t.Fatalf("stop did not release %s: %v", first.addr, err)
 	}
 	listener.Close()
+}
+
+func TestServeOpensDashboardWhenRequested(t *testing.T) {
+	c := &serviceController{addr: "127.0.0.1:0", dataDir: t.TempDir(), openDashboard: true}
+	previous := openBrowser
+	opened := make(chan string, 1)
+	openBrowser = func(address string) error {
+		opened <- address
+		return nil
+	}
+	t.Cleanup(func() { openBrowser = previous })
+	t.Cleanup(func() { _ = c.Stop() })
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- c.Serve(ctx) }()
+	select {
+	case address := <-opened:
+		if !strings.HasPrefix(address, "http://127.0.0.1:") {
+			t.Fatalf("opened %q, want the dashboard URL", address)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("dashboard was not opened")
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestServiceCanRetryAfterBindFailure(t *testing.T) {

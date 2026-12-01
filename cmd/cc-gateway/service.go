@@ -19,8 +19,12 @@ import (
 // One goroutine owns the controller. HTTP handlers belong to one instance.
 type serviceController struct {
 	addr, claude, history, dataDir string
+	openDashboard                  bool
 	instance                       *serviceInstance
 }
+
+// openBrowser is replaceable in tests so Serve does not launch a browser.
+var openBrowser = tray.OpenURL
 
 type serviceInstance struct {
 	addr   string
@@ -101,6 +105,11 @@ func (c *serviceController) Restart() error {
 func (c *serviceController) Serve(ctx context.Context) error {
 	if err := c.Start(); err != nil {
 		return err
+	}
+	if c.openDashboard {
+		if err := openBrowser(tray.DashboardURL(c.instance.addr)); err != nil {
+			log.Print(err)
+		}
 	}
 	select {
 	case err := <-c.instance.done:

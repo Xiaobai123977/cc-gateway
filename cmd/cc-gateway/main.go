@@ -46,8 +46,9 @@ func run(ctx context.Context, args []string) error {
 	claude := flags.String("claude", "", "path to the Claude Code executable")
 	history := flags.String("history", "", "optional local JSONL history file")
 	dataDir := flags.String("data-dir", "", "override the daemon data directory")
-	noTray := flags.Bool("no-tray", false, "run in the terminal without a Windows tray icon")
+	noTray := flags.Bool("no-tray", false, "run in the terminal without the tray icon")
 	silent := flags.Bool("silent", false, "skip opening the dashboard when the tray starts")
+	open := flags.Bool("open", false, "open the dashboard in the default browser after starting")
 	version := flags.Bool("version", false, "print the version")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -74,7 +75,7 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return fmt.Errorf("resolve data directory (override with --data-dir): %w", err)
 	}
-	service := &serviceController{addr: *addr, claude: *claude, history: *history, dataDir: dir}
+	service := &serviceController{addr: *addr, claude: *claude, history: *history, dataDir: dir, openDashboard: *open}
 	if !desktop {
 		return service.Serve(ctx)
 	}
