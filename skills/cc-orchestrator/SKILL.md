@@ -5,28 +5,28 @@ description: 生成、更新或校验供 cc-gateway 使用的项目拓扑（.cc-
 
 # 通过 cc-gateway 编排 Claude Code
 
-把可独立验证、能用简短提示划清边界的工作交给子代理。适合并行的只读审查、独立模块的实现，以及可并行执行的验证。依赖彼此产物的任务按顺序安排。多个子代理同时修改时，优先使用各自的工作目录或工作树。收到 `concurrent_workdir_warning` 时检查文件范围，避免交叉修改。
+把可独立验证、能用简短提示划清边界的工作交给子代理。并行的只读审查、独立模块的实现、可以同时跑的验证都适合派出去；有前后依赖的任务按顺序排。几个子代理同时改同一个仓库时，尽量让它们各用各的工作目录或工作树；收到 `concurrent_workdir_warning` 就先核对文件范围，避免改到同一块。
 
-1. 用 `task_start` 提交工作。填写现有的 `workdir`、简短的 `title`、预期产物和验收命令，记录返回的 `task_id`。通常省略 `permission_mode`，由 Claude Code 的 `auto` 模式自动审批。只有用户明确要求特定模式时才设置。
-2. 调用 `task_wait` 等待当前轮次。使用默认的 25 秒或按客户端超时设置较长的等待。不要高频短轮询。超时后根据 `phase`、`current_tool` 和 `recent_actions` 判断进度，通常继续等待。
-3. 遇到持续无进展、越界工具调用或不明错误时，用 `task_inspect` 读取最近 10 到 20 条事件。确认需要纠偏时调用 `task_interrupt` 并传入 `redirect_prompt`，明确指出应停止的工作和下一步验收要求。若 `redirected` 为 true，用同一个 `task_id` 等待新轮次。没有会话 ID 时，按需用受限范围启动新任务。
-4. 在 `idle` 时检查最终摘要和实际产物。有验收遗漏时，在同一个任务上用 `task_continue` 补充收尾要求。对于可恢复且已有会话 ID 的 `aborted` 或 `failed` 任务，也可根据诊断继续。每次续跑后重新等待该轮结束。
+1. 用 `task_start` 提交工作。填 `workdir`、简短 `title`、预期产物和验收命令，记下返回的 `task_id`。`permission_mode` 一般不用填，Claude Code 的 `auto` 模式会自己审批；只有用户点名要某个模式时才设。
+2. 用 `task_wait` 等这一轮。用默认的 25 秒，或者按客户端的超时设长一点，别高频短轮询。超时后看 `phase`、`current_tool` 和 `recent_actions` 判断进度，一般继续等就行。
+3. 一直没进展、工具调用越界或报错看不懂时，用 `task_inspect` 读最近 10 到 20 条事件。确实要纠偏就调 `task_interrupt`，在 `redirect_prompt` 里写清楚该停什么、下一步验收什么。返回 `redirected: true` 的话，用同一个 `task_id` 等新一轮。没有会话 ID，就按需开一个范围更小的新任务。
+4. 状态到 `idle` 后检查最终摘要和实际产物。验收有遗漏，就在同一个任务上用 `task_continue` 补收尾要求；`aborted` 或 `failed` 但有会话 ID 且可以恢复的，也可以根据诊断接着跑。每次续跑都要重新等这一轮结束。
 
-派发和续跑通常省略 `max_turns`，由子代理按任务完成情况结束。只有用户明确要求轮数预算时才设置。用 `system_prompt` 写贯穿整个会话的边界，例如「只修改 `internal/runner/` 和对应测试，保留公共 API，不提交或推送。完成后报告修改文件、测试命令和未验证项」。用每轮 `prompt` 写具体目标、必要背景和验收条件。
+派发和续跑一般不用填 `max_turns`，让子代理做到任务完成自然结束；只有用户明确给了轮数预算才设。`system_prompt` 用来写贯穿整个会话的边界，比如「只改 `internal/runner/` 和对应测试，保留公共 API，不提交也不推送。完成后报告改了哪些文件、跑了什么测试、还有什么没验证」。每一轮的 `prompt` 写具体目标、必要背景和验收条件。
 
 ## 按拓扑派发并审查本地改动
 
-1. 接手带拓扑文件的仓库，先用 `topology_view(workdir, depth=1)` 浏览业务数据流，再按 `node_id` 下钻。用契约中的上下游和锚点定位工作，禁止盲目扫描全库。
-2. 为独立写节点并行调用 `task_start(node_id=...)`。网关会创建隔离 Worktree、占用节点并注入最小契约。先比较相邻节点的锚点范围，再并行安排写任务。没有拓扑时用 `isolate: true` 单独启用 Git 隔离。
-3. `task_wait` 返回 `idle` 后，先用 `task_verify` 跑验收。需要查看改动时，用 `task_diff` 检查文件范围和 `gate_stale`，按需读取补丁。验收通过后调用 `task_merge`，网关会重查静态契约，并在代码与验收计划一致时复用测试回执。旧网关缺少 `task_verify` 时，用 `task_diff` 审查并通过 `task_merge` 执行该版本支持的门禁。
-4. 遇到 `gate_failed`，按 `stage` 提取静态错误或失败步骤的 `failure_digest`，用 `task_continue` 发回原子代理修复。修复后重新等待与验收，全部通过再合入。旧版的 `drift_violation` 按静态错误处理。禁止未经用户同意传入 `skip_verify: true`。仅在已核对签名变化并确认契约未变时传入 `confirm_contract_unchanged: true`。
-5. 遇到 `conflict`，基准分支已回滚。用 `task_continue` 提供冲突路径、摘要和基准分支，引导子代理在自己的 Worktree 里协调变更。重新运行验收，再审查并合入。
-6. 合入默认清理工作区。放弃未合入任务前先保留仍需使用的结果，有权丢弃时才调用 `task_cleanup(force=true)`。
+1. 接手带拓扑文件的仓库，先用 `topology_view(workdir, depth=1)` 看一遍业务数据流，再按 `node_id` 往下钻。用契约里的上下游和锚点定位要动的地方，不要直接扫全库。
+2. 独立的写节点可以并行 `task_start(node_id=...)`。网关会给每个任务建隔离 Worktree、占住节点，并把最小契约注入进去。并行之前先比较相邻节点的锚点范围。仓库没有拓扑时，用 `isolate: true` 单独开 Git 隔离。
+3. `task_wait` 返回 `idle` 后，先用 `task_verify` 跑验收。要看改动就用 `task_diff` 查文件范围和 `gate_stale`，需要时再读补丁。验收通过后调 `task_merge`，网关会重查静态契约，代码和验收计划都对得上就复用测试回执。旧网关没有 `task_verify` 时，用 `task_diff` 审查，再用 `task_merge` 走该版本支持的门禁。
+4. 碰到 `gate_failed`，按 `stage` 取出静态错误或失败步骤的 `failure_digest`，用 `task_continue` 发回原子代理修。修完重新等、重新验收，全过了再合。旧版的 `drift_violation` 按静态错误处理。没有用户同意不要传 `skip_verify: true`。只有已经核对过签名变化、确认契约没变，才传 `confirm_contract_unchanged: true`。
+5. 碰到 `conflict` 时，基准分支已经回滚了。用 `task_continue` 把冲突路径、摘要和基准分支给子代理，让它在自己的 Worktree 里协调。重新跑验收，再审查、合入。
+6. 合入默认会清理工作区。放弃未合入的任务前，先确认还需要的结果有没有留下；真能丢的时候才调 `task_cleanup(force=true)`。
 
 ## 编写拓扑与处理批注
 
-用户要求生成项目拓扑时，结合入口、模块、数据存储和实际调用链梳理节点及数据流。沿用仓库已有的 `.cc-topology.json` 或 `.cc-topology.yaml`，首次生成则在 Git 根目录写入 `.cc-topology.json`。保持原有节点 ID，给关键节点添加可核对的 `code_anchors`。用户指定其他交付格式时按其要求执行。
+用户要你生成项目拓扑时，从入口、模块、数据存储和实际调用链入手，把节点和数据流理出来。仓库里已经有 `.cc-topology.json` 或 `.cc-topology.yaml` 就接着用，第一次生成就写到 Git 根目录的 `.cc-topology.json`。原有的节点 ID 不要改，给关键节点补上能核对的 `code_anchors`。用户指定了别的交付格式，就按他的要求来。
 
-节点的 `name`、`description`、`transform.summary` 和数据流描述默认使用简洁、易懂的中文，保留技术专有名词。仅在用户明确要求时使用英文。写入后用 `topology_view(workdir, validate=true)` 校验并核对关键节点。MCP 不可用时，对照实际源码与[拓扑 Schema](https://github.com/Xiaobai123977/cc-gateway/blob/main/schemas/topology.schema.json)核对文件，并说明网关校验未运行。
+节点的 `name`、`description`、`transform.summary` 和数据流描述默认写简洁的中文，技术专有名词照留。除非用户要求，否则不要用英文。写完用 `topology_view(workdir, validate=true)` 校验一遍，再核对关键节点。MCP 用不了的话，对着实际源码和[拓扑 Schema](https://github.com/Xiaobai123977/cc-gateway/blob/main/schemas/topology.schema.json)手工核对，并说明网关校验没跑。
 
-收到 `[cc-node: <workdir> #<node_id> | <node_name>]`、`[cc-edge: <workdir> | <from> -> <to> | <flow_label>]` 或批注篮导出的编号清单时，第一步调用 `topology_view(workdir, node_id)` 读取节点契约和 `code_anchors`。连线分别查询两端的仓库内节点。遇到 `external` 时，通过另一端的输入或输出契约溯源。使用锚点直接检查源码，禁止反问用户对应的文件路径。若坐标与当前拓扑对不上，说明失效的 ID 并根据当前拓扑核对相关节点。有多项独立修改时，优先按 `node_id` 并发调用 `task_start` 派发隔离任务。
+收到 `[cc-node: <workdir> #<node_id> | <node_name>]`、`[cc-edge: <workdir> | <from> -> <to> | <flow_label>]` 或批注篮导出的编号清单时，第一步先 `topology_view(workdir, node_id)` 读出节点契约和 `code_anchors`。连线要分别查两端的仓库内节点；一端是 `external` 的，从另一端的输入或输出契约往上追。用锚点直接去看源码，不要反问用户文件在哪。坐标和当前拓扑对不上，就说明哪个 ID 失效了，再按现有拓扑核对相关节点。有多项互不依赖的修改，优先按 `node_id` 并发 `task_start` 派隔离任务。
