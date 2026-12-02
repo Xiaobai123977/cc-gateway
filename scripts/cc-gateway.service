@@ -13,6 +13,7 @@ RestartSec=2
 # If Claude Code is not on the default service PATH, replace the ExecStart
 # line above with an absolute --claude path, for example:
 # ExecStart=%h/.local/bin/cc-gateway --no-tray --claude /absolute/path/to/claude
+# With mise, the native executable is under %h/.local/share/mise/installs/claude/*/claude.
 #
 # To keep task metadata across restarts, add --history (replace the line):
 # ExecStart=%h/.local/bin/cc-gateway --no-tray --history %h/.local/share/cc-gateway/history.jsonl
