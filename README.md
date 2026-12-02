@@ -54,7 +54,7 @@ Download the portable x64 executable and double-click it. The tray icon opens th
 
 ### Build from Source
 
-Use Go 1.25 or later. The executable embeds the dashboard assets.
+Use Go 1.25 or later. The executable embeds the dashboard assets. Pushing a `v*` tag runs `.github/workflows/release.yml`, which builds all three platforms, checks the injected version, and creates the GitHub Release; `main` and pull requests run `.github/workflows/ci.yml`. The AUR `cc-gateway-bin` package follows with `sh packaging/aur/bump.sh v<version>`.
 
 ```sh
 go test ./...

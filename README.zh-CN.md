@@ -103,6 +103,25 @@ Windows 上用 `powershell -File scripts/build-windows.ps1` 打包，Linux 和 m
 
 ## Linux 服务与后台运行
 
+### 发布流程
+
+推送 `v*` 标签后，GitHub Actions 自动跑测试、构建 linux/amd64、linux/arm64 和 Windows 产物、写入三平台 `SHA256SUMS`，再创建 GitHub Release：
+
+```sh
+git tag v0.9.0
+git push origin v0.9.0
+```
+
+工作流在 `.github/workflows/release.yml`，版本号从标签注入 `mcp.Version`，构建完成后会校验 `--version` 输出版本与标签一致。`main` 分支和 PR 由 `.github/workflows/ci.yml` 跑 vet、测试和三平台交叉编译。
+
+AUR 的 `cc-gateway-bin` 包在 Release 创建后更新：
+
+```sh
+sh packaging/aur/bump.sh v0.9.0          # 刷新 PKGBUILD 和 .SRCINFO
+# 把 PKGBUILD、bump.sh、cc-gateway.service、LICENSE、NOTICE、.SRCINFO 推到
+# ssh://aur@aur.archlinux.org/cc-gateway-bin.git
+```
+
 ### 构建与发布物
 
 ```sh
@@ -110,7 +129,7 @@ sh scripts/build-linux.sh              # amd64 + arm64
 sh scripts/build-linux.sh arm64        # 只构建 arm64
 ```
 
-输出 `dist/cc-gateway-linux-amd64`、`dist/cc-gateway-linux-arm64` 和 `dist/SHA256SUMS`。手动发布时把这三个文件一起传上 GitHub Release，安装脚本会到 `releases/latest/download` 或 `releases/download/<tag>` 找它们。这些二进制是 `CGO_ENABLED=0` 静态构建。
+输出 `dist/cc-gateway-linux-amd64`、`dist/cc-gateway-linux-arm64` 和 `dist/SHA256SUMS`（只包含本次构建的架构）。本地发布时把这三个文件一起传上 GitHub Release，安装脚本会到 `releases/latest/download` 或 `releases/download/<tag>` 找它们。这些二进制是 `CGO_ENABLED=0` 静态构建。
 
 ### 安装脚本
 
@@ -120,6 +139,8 @@ sh scripts/install.sh --version v0.8.0 --dir "$HOME/bin"
 ```
 
 默认装到 `~/.local/bin/cc-gateway`，可以用 `--dir` 或 `CC_GATEWAY_INSTALL_DIR` 换目录。`CC_GATEWAY_BASE_URL` 指向镜像或内网发布服务器，比如下载代理的根地址。Release 带了 `SHA256SUMS` 就校验，没有的话只打一条警告，不挡安装。
+
+Arch Linux 也可以从 AUR 装 `cc-gateway-bin`（预编译二进制，附带 systemd 用户服务）。
 
 ### systemd 用户服务
 
