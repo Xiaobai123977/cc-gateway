@@ -24,18 +24,20 @@ ldflags='-s -w'
 if [ -n "$version" ]; then
     ldflags="$ldflags -X cc-gateway/internal/mcp.Version=$version"
 fi
+outputs=
 for arch in $arches; do
     out="dist/cc-gateway-linux-$arch"
     CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags="$ldflags" -o "$out" ./cmd/cc-gateway
+    outputs="$outputs cc-gateway-linux-$arch"
     printf '%s (%s bytes)\n' "$out" "$(wc -c < "$out" | tr -d '[:space:]')"
 done
 
 (
     cd dist
     if command -v sha256sum >/dev/null 2>&1; then
-        sha256sum cc-gateway-linux-* > SHA256SUMS
+        sha256sum $outputs > SHA256SUMS
     elif command -v shasum >/dev/null 2>&1; then
-        shasum -a 256 cc-gateway-linux-* > SHA256SUMS
+        shasum -a 256 $outputs > SHA256SUMS
     else
         printf 'warning: sha256sum not found; skipped dist/SHA256SUMS\n' >&2
         exit 0
