@@ -1,0 +1,18 @@
+[Unit]
+Description=cc-gateway local Claude Code gateway
+Documentation=https://github.com/Xiaobai123977/cc-gateway
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/cc-gateway --no-tray
+Restart=on-failure
+RestartSec=2
+
+# If Claude Code is not on the default service PATH, add an absolute --claude
+# path, for example:
+# ExecStart=/usr/bin/cc-gateway --no-tray --claude /absolute/path/to/claude
+# With mise, the native executable is under %h/.local/share/mise/installs/claude/*/claude.
+
+[Install]
+WantedBy=default.target

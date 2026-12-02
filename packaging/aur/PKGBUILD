@@ -1,0 +1,41 @@
+# Maintainer: ethandong16 <https://github.com/Xiaobai123977/cc-gateway>
+pkgname=cc-gateway-bin
+pkgver=0.8.1
+pkgrel=1
+pkgdesc='Topology-driven dispatch and gated local merges for local coding agents'
+arch=('x86_64' 'aarch64')
+url='https://github.com/Xiaobai123977/cc-gateway'
+license=('Apache-2.0')
+depends=('git')
+provides=('cc-gateway')
+conflicts=('cc-gateway')
+options=('!strip' '!debug')
+source_x86_64=("${url}/releases/download/v${pkgver}/cc-gateway-linux-amd64"
+               "cc-gateway.service"
+               "LICENSE"
+               "NOTICE")
+source_aarch64=("${url}/releases/download/v${pkgver}/cc-gateway-linux-arm64"
+                "cc-gateway.service"
+                "LICENSE"
+                "NOTICE")
+sha256sums_x86_64=('fca8752d88e2d6a04a509db1ab06d4c10b06db9647f776a188996b2acc3e7701'
+                   'SKIP'
+                   'cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30'
+                   'a51e6104409b2536a6e95eea1b6f04e1b7ce3710e451facb38ea3609a1470d7c')
+sha256sums_aarch64=('405cdb52fce6c5407c2a664154099e282352f66e8760e531fd955384707b0ee0'
+                    'SKIP'
+                    'cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30'
+                    'a51e6104409b2536a6e95eea1b6f04e1b7ce3710e451facb38ea3609a1470d7c')
+
+package() {
+    local arch_binary
+    case "$CARCH" in
+        x86_64) arch_binary=cc-gateway-linux-amd64 ;;
+        aarch64) arch_binary=cc-gateway-linux-arm64 ;;
+        *) error "unsupported architecture: $CARCH" ;;
+    esac
+    install -Dm0755 "$srcdir/$arch_binary" "$pkgdir/usr/bin/cc-gateway"
+    install -Dm0644 "$srcdir/cc-gateway.service" "$pkgdir/usr/lib/systemd/user/cc-gateway.service"
+    install -Dm0644 "$srcdir/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+    install -Dm0644 "$srcdir/NOTICE" "$pkgdir/usr/share/licenses/$pkgname/NOTICE"
+}
