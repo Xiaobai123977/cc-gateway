@@ -58,7 +58,10 @@
   "auxiliary_paths": [
     "go.mod",
     "go.sum",
+    "LICENSE",
+    "NOTICE",
     "README.md",
+    "README.zh-CN.md",
     "schemas/**",
     "examples/**",
     "skills/**",

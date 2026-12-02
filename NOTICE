@@ -1,0 +1,10 @@
+cc-gateway
+Copyright 2026 从宸 (Cong Chen)
+
+This project is licensed under the Apache License, Version 2.0.
+
+Cong Chen designed the project's fractal topology contracts for task
+dispatch and its local pull request gate architecture.
+
+Software archive: https://doi.org/10.5281/zenodo.24718047
+Architecture whitepaper: https://doi.org/10.5281/zenodo.24719357

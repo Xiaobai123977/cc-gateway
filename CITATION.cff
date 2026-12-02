@@ -10,7 +10,7 @@ version: "v0.8.1"
 doi: "10.5281/zenodo.24718047"
 date-released: "2026-12-01"
 repository-code: "https://github.com/Xiaobai123977/cc-gateway"
-license-url: "https://github.com/Xiaobai123977/cc-gateway/blob/v0.8.1/README.md"
+license: Apache-2.0
 abstract: >-
   cc-gateway lets coding agents work concurrently on one repository. Each
   topology-bound task edits its own Git worktree. A local pull request checks
