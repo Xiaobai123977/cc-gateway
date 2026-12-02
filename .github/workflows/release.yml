@@ -1,0 +1,80 @@
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Vet
+        run: go vet ./...
+      - name: Test
+        run: go test -count=1 ./...
+
+  release:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build Linux binaries
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          mkdir -p dist
+          for arch in amd64 arm64; do
+            out="dist/cc-gateway-linux-$arch"
+            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
+              go build -trimpath -ldflags="-s -w -X cc-gateway/internal/mcp.Version=$version" \
+              -o "$out" ./cmd/cc-gateway
+          done
+
+      - name: Build Windows binary
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          mkdir -p dist
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 \
+            go build -trimpath -ldflags="-H=windowsgui -s -w -X cc-gateway/internal/mcp.Version=$version" \
+            -o dist/cc-gateway.exe ./cmd/cc-gateway
+
+      - name: Verify reported version
+        run: |
+          want="${GITHUB_REF_NAME#v}"
+          got="$(./dist/cc-gateway-linux-amd64 --version)"
+          if [ "$got" != "$want" ]; then
+            printf 'linux binary reports %s, want %s\n' "$got" "$want" >&2
+            exit 1
+          fi
+
+      - name: Write checksums
+        working-directory: dist
+        run: sha256sum cc-gateway-linux-amd64 cc-gateway-linux-arm64 cc-gateway.exe > SHA256SUMS
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "cc-gateway $GITHUB_REF_NAME" \
+            --generate-notes \
+            dist/cc-gateway-linux-amd64 \
+            dist/cc-gateway-linux-arm64 \
+            dist/cc-gateway.exe \
+            dist/SHA256SUMS
