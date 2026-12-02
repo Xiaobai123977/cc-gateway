@@ -69,7 +69,10 @@ asset="cc-gateway-linux-$arch"
 release_url="$base/$release_path"
 tmpdir=$(mktemp -d)
 staged=
-trap 'rm -rf "$tmpdir"; [ -z "$staged" ] || rm -f "$staged"' EXIT HUP INT TERM
+trap 'rm -rf "$tmpdir"; [ -z "$staged" ] || rm -f "$staged"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 download() {
     url=$1
