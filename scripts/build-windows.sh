@@ -12,5 +12,14 @@ if [ "$#" -ne 0 ]; then
 fi
 
 mkdir -p dist
-CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-H=windowsgui -s -w" -o dist/cc-gateway.exe ./cmd/cc-gateway
+version=${CC_GATEWAY_VERSION:-}
+if [ -z "$version" ] && command -v git >/dev/null 2>&1; then
+    version=$(git describe --tags --abbrev=0 2>/dev/null || true)
+fi
+version=${version#v}
+ldflags="-H=windowsgui -s -w"
+if [ -n "$version" ]; then
+    ldflags="$ldflags -X cc-gateway/internal/mcp.Version=$version"
+fi
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="$ldflags" -o dist/cc-gateway.exe ./cmd/cc-gateway
 printf 'dist/cc-gateway.exe (%s bytes)\n' "$(wc -c < dist/cc-gateway.exe | tr -d '[:space:]')"

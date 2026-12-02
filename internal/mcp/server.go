@@ -12,7 +12,9 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-const Version = "0.8.0"
+// Version is the fallback when the build does not inject one. Release builds
+// set it with -ldflags "-X cc-gateway/internal/mcp.Version=<tag>".
+var Version = "0.8.0"
 
 type startArgs struct {
 	Workdir        string   `json:"workdir" jsonschema:"Existing local directory for the Claude process"`
