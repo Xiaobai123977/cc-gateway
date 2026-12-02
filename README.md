@@ -72,7 +72,7 @@ go build -trimpath -o bin/cc-gateway.exe ./cmd/cc-gateway
 .\bin\cc-gateway.exe --no-tray
 ```
 
-Use `--addr 127.0.0.1:9000` to change the listening address, `--claude <path>` to point to the native Claude executable, and `--data-dir <path>` to set the directory for recent repositories and verification logs. To persist task metadata and recent events across restarts, create the parent directory and pass `--history ./history.jsonl`. [Windows packaging](./README.zh-CN.md#windows-绿色版) · [Linux systemd setup](./README.zh-CN.md#linux-服务与后台运行)
+Use `--addr 127.0.0.1:9000` to change the listening address, `--claude <path>` to point to the native Claude executable, and `--data-dir <path>` to set the directory for recent repositories and verification logs. To persist task metadata and recent events across restarts, create the parent directory and pass `--history ./history.jsonl`. Release binaries are built with `CGO_ENABLED=0` and static; `go build` alone may link dynamically. [Windows packaging](./README.zh-CN.md#windows-绿色版) · [Linux systemd setup](./README.zh-CN.md#linux-服务与后台运行)
 
 ## MCP Setup
 

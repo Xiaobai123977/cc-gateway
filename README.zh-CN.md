@@ -81,7 +81,7 @@ go build -trimpath -o bin/cc-gateway ./cmd/cc-gateway
 ./bin/cc-gateway --no-tray --open
 ```
 
-二进制内嵌了看板资源。Linux 的 amd64/arm64 发布物用 `sh scripts/build-linux.sh` 生成，见 [Linux 服务与后台运行](#linux-服务与后台运行)。
+二进制内嵌了看板资源。Linux 的 amd64/arm64 发布物用 `sh scripts/build-linux.sh` 生成，见 [Linux 服务与后台运行](#linux-服务与后台运行)。发布物是 `CGO_ENABLED=0` 静态构建；直接用 `go build` 可能得到动态链接的二进制。
 
 - 浏览器仪表盘默认位于 [127.0.0.1:8765](http://127.0.0.1:8765/)。
 - `--addr 127.0.0.1:9000` 修改监听地址。网关使用当前用户权限运行 Claude Code，提供无认证的本地 MCP 接口，适用于可信客户端。默认监听回环地址。
@@ -89,7 +89,7 @@ go build -trimpath -o bin/cc-gateway ./cmd/cc-gateway
 - `--claude <路径>` 指定 Claude 原生可执行文件。Windows 会自动在 npm 包里找 `claude.exe`；Linux/macOS 默认从 `PATH` 找 `claude`，用 mise、asdf 或其他包装脚本安装时可以直接指定原生可执行文件。
 - `--history ./history.jsonl` 把任务元数据、会话 ID 和事件摘要存到本地。默认只放在内存里。启用后，重启会恢复每个任务最近 200 条事件，并把意外退出时还没跑完的轮次标成 `failed`。一个历史文件只给一个守护进程用，里面可能有工作目录、工具参数、输出片段和追加的系统提示。历史文件所在的目录要事先建好。
 - `--data-dir <目录>` 换掉最近仓库记录、验收日志和托盘日志用的数据目录。Linux 默认是 `$XDG_CONFIG_HOME/cc-gateway`，通常是 `~/.config/cc-gateway`；macOS 用系统用户配置目录。一个数据目录只给一个守护进程用。
-- 用 Ctrl+C、`SIGTERM` 或关掉终端（`SIGHUP`）停服务。Unix 会给子进程组发 SIGINT，Windows 通过 Claude 的流式输入发中断请求；宽限期过了还没退出的 Claude 进程会被强制结束。
+- 用 Ctrl+C、`SIGTERM` 或关掉终端（`SIGHUP`）停服务。Unix 会给子进程组发 SIGINT，宽限期（默认 3 秒）过了还没退出的 Claude 进程会被强制结束。Windows 通过 Claude 的流式输入发中断请求。
 
 ## Windows 绿色版
 
@@ -130,7 +130,7 @@ systemctl --user daemon-reload
 systemctl --user enable --now cc-gateway
 ```
 
-服务默认执行 `~/.local/bin/cc-gateway --no-tray`，unit 里已经把 `~/.local/bin` 加进了服务的 `PATH`。装到别的位置，或者 `claude` 由 mise、asdf 这类版本管理器提供时，改 unit 的 `Environment` 和 `ExecStart`。看日志用 `journalctl --user -u cc-gateway -f`；想注销后继续跑，执行 `loginctl enable-linger "$USER"`。
+服务默认执行 `~/.local/bin/cc-gateway --no-tray`，unit 里已经把 `~/.local/bin` 加进了服务的 `PATH`。装到别的位置，或者 `claude` 由 mise、asdf 这类版本管理器提供时，改 unit 的 `Environment` 和 `ExecStart`。mise 管理的真实二进制在 `~/.local/share/mise/installs/claude/*/claude`，直接用它补 `--claude` 最省事。看日志用 `journalctl --user -u cc-gateway -f`；想注销后继续跑，执行 `loginctl enable-linger "$USER"`。
 
 数据目录是 `~/.config/cc-gateway`，放最近仓库记录和 `verify-logs`。要在重启后保留任务，先建好目录，再把 unit 里的 `ExecStart` 换成下面这行：
 
@@ -139,7 +139,7 @@ mkdir -p ~/.local/share/cc-gateway
 # ExecStart=%h/.local/bin/cc-gateway --no-tray --history %h/.local/share/cc-gateway/history.jsonl
 ```
 
-关掉终端（`SIGHUP`）、按 Ctrl+C 或执行 `systemctl --user stop`，都会先取消正在跑的任务，宽限期过后再强制结束 Claude 进程组。机器没有桌面环境时别传 `--open`。
+关掉终端（`SIGHUP`）、按 Ctrl+C 或执行 `systemctl --user stop`，都会先取消正在跑的任务，宽限期（默认 3 秒）过后再强制结束 Claude 进程组。前台运行时 `SIGHUP` 和 Ctrl+C 一样触发优雅停止；交给 systemd 托管后，停止请用 `systemctl --user stop`。机器没有桌面环境时别传 `--open`。
 
 ## MCP 接入
 
