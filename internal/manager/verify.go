@@ -19,27 +19,41 @@ type VerifyOptions struct {
 	ForceRerun    bool
 	ExtraCommands []string
 	Steps         []topology.VerifyStep
+	PatchBytes    int
 }
 
 func (m *Manager) Verify(ctx context.Context, id string, options VerifyOptions) (gate.Report, error) {
+	_, report, err := m.verify(ctx, id, options)
+	return report, err
+}
+
+type VerifyResult struct {
+	gate.Report
+	Patch          string `json:"patch,omitempty"`
+	PatchTruncated bool   `json:"patch_truncated,omitempty"`
+}
+
+func (m *Manager) VerifyWithPatch(ctx context.Context, id string, options VerifyOptions) (VerifyResult, error) {
+	diff, report, err := m.verify(ctx, id, options)
+	return VerifyResult{Report: report, Patch: diff.Patch, PatchTruncated: diff.PatchTruncated}, err
+}
+
+func (m *Manager) verify(ctx context.Context, id string, options VerifyOptions) (worktree.Diff, gate.Report, error) {
 	t, err := m.claimReview(id, false, true)
 	if err != nil {
-		return gate.Report{}, err
+		return worktree.Diff{}, gate.Report{}, err
 	}
 	defer m.finishReview(t)
 	ctx = m.reviewContext(ctx, t)
-	report, err := m.runGate(ctx, t, options, false, false)
+	diff, report, err := m.runGate(ctx, t, options, false, false)
 	if !report.CheckedAt.IsZero() {
-		status := "gate_failed"
-		if report.Passed {
-			status = "gate_passed"
-		}
+		status := reviewStatus(report)
 		if t.PRStatus == "merged" || t.PRStatus == "conflict" && report.Passed {
 			status = t.PRStatus
 		}
-		m.saveReview(t, status, &report, t.conflict)
+		m.saveReview(t, status, &report, diff.Conflict)
 	}
-	return report, err
+	return diff, report, err
 }
 
 func (m *Manager) reviewContext(parent context.Context, t *task) context.Context {
@@ -53,7 +67,7 @@ func (m *Manager) reviewContext(parent context.Context, t *task) context.Context
 	return ctx
 }
 
-func (m *Manager) runGate(ctx context.Context, t *task, options VerifyOptions, confirmed, skip bool) (gate.Report, error) {
+func (m *Manager) runGate(ctx context.Context, t *task, options VerifyOptions, confirmed, skip bool) (worktree.Diff, gate.Report, error) {
 	root, checkRoot := t.Workdir, ""
 	var links []string
 	var repo worktree.Repo
@@ -67,26 +81,24 @@ func (m *Manager) runGate(ctx context.Context, t *task, options VerifyOptions, c
 		before string
 		err    error
 		tree   *topology.Topology
+		diff   worktree.Diff
 	)
 	if checkRoot != "" {
-		before, err = m.git.SnapshotFingerprint(ctx, checkRoot, links)
-		if err != nil {
-			return gate.Report{}, err
+		if t.workspace == nil {
+			before, err = m.git.SnapshotFingerprint(ctx, checkRoot, links)
+			if err != nil {
+				return diff, gate.Report{}, err
+			}
 		}
 		tree, err = m.trackedTopology(ctx, repo, ref)
 	}
-	report := gate.Report{Passed: true, TreeHash: before}
-	if err != nil && !errors.Is(err, topology.ErrMissing) {
-		report.Passed = false
-		report.TopologyErrors = []string{runner.Clip(err.Error(), 512)}
-		tree = nil
-	} else if t.workspace != nil {
-		_, static, err := (gate.Gate{Git: &m.git}).Review(ctx, *t.workspace, tree, t.NodeID, 0, confirmed)
+	report := gate.Report{TreeHash: before}
+	if t.workspace != nil {
+		diff, report, err = (gate.Gate{Git: &m.git}).Review(ctx, *t.workspace, tree, t.NodeID, options.PatchBytes, confirmed)
 		if err != nil {
-			return report, err
+			return diff, report, err
 		}
-		report = static
-		report.TreeHash = before
+		before = report.TreeHash
 	} else {
 		rootToCheck := root
 		if checkRoot != "" {
@@ -94,36 +106,46 @@ func (m *Manager) runGate(ctx context.Context, t *task, options VerifyOptions, c
 		}
 		candidate, err := gate.ReadTopology(rootToCheck)
 		if err == nil {
-			report.Diagnostics = topology.Diagnose(candidate, rootToCheck)
-		} else if !errors.Is(err, topology.ErrMissing) || tree != nil {
-			report.Passed = false
+			report.AddDiagnostics(topology.Diagnose(candidate, rootToCheck))
+		} else if !errors.Is(err, topology.ErrMissing) {
 			report.TopologyErrors = []string{runner.Clip(err.Error(), 512)}
+			report.HardErrors = append(report.HardErrors, report.TopologyErrors...)
+		} else if tree != nil {
+			report.Warn("topology_quality", "medium", topology.JSONFile, "The candidate removes the repository topology.")
 		}
 	}
-	report.SetStaticChecks(t.NodeID != "")
+	report.SetStaticChecks()
 	plan := options.Steps
 	if plan == nil {
 		plan, err = tree.ResolveVerifyPlan(t.NodeID)
-		if err != nil && report.Passed {
-			return report, err
+		if err != nil {
+			report.Warn("topology_quality", "medium", "verify", "The declared verification plan needs attention.", err.Error())
+			valid := make([]topology.VerifyStep, 0, min(len(plan), topology.MaxVerifySteps))
+			for _, step := range plan {
+				if topology.ValidateVerifySteps([]topology.VerifyStep{step}) == nil && len(valid) < topology.MaxVerifySteps {
+					valid = append(valid, step)
+				}
+			}
+			plan = valid
 		}
 	}
 	for i, command := range options.ExtraCommands {
 		plan = append(plan, topology.VerifyStep{Name: fmt.Sprintf("Extra command %d", i+1), Command: command})
 	}
 	if err := topology.ValidateVerifySteps(plan); err != nil {
-		return report, err
+		return diff, report, err
 	}
 	if skip {
 		slog.Warn("verification skipped", "task_id", t.ID, "verify_skipped", true)
 	}
-	if report.Passed && checkRoot != "" {
+	report.ApplyDispositions(t.dispositions)
+	if len(report.HardErrors) == 0 && checkRoot != "" {
 		if err := m.checkTree(ctx, checkRoot, links, before); err != nil {
-			return report, err
+			return diff, report, err
 		}
 	}
 	report, err = gate.RunVerification(ctx, report, plan, root, filepath.Join(m.verifyLogs, t.ID),
-		t.report, options.ForceRerun, skip, func(view gate.Report) {
+		t.receipt, options.ForceRerun, skip, func(view gate.Report) {
 			m.mu.Lock()
 			t.verification = &view
 			message := "verification step completed"
@@ -137,17 +159,21 @@ func (m *Manager) runGate(ctx context.Context, t *task, options VerifyOptions, c
 			m.mu.Unlock()
 		})
 	if err != nil {
+		report.CopyVerificationWarnings(t.receipt)
+		report.ApplyDispositions(t.dispositions)
 		report.Passed, report.VerifyStatus = false, "failed"
 		report.VerifyError = runner.Clip(err.Error(), 512)
-		return report, err
+		return diff, report, err
 	}
-	if report.Passed && checkRoot != "" && report.VerifyStatus == "passed" && !report.Cached {
+	report.UpdateVerificationWarnings(t.receipt, plan)
+	report.ApplyDispositions(t.dispositions)
+	if len(report.HardErrors) == 0 && checkRoot != "" {
 		if err := m.checkTree(ctx, checkRoot, links, before); err != nil {
-			report.Passed, report.VerifyStatus = false, "failed"
 			report.VerifyError = runner.Clip(err.Error(), 512)
+			return diff, report, err
 		}
 	}
-	return report, nil
+	return diff, report, nil
 }
 
 func (m *Manager) checkTree(ctx context.Context, root string, links []string, want string) error {
@@ -171,8 +197,8 @@ func (m *Manager) OpenVerifyLog(id, run string, step int) (*os.File, error) {
 	if run == "" {
 		if t.verification != nil && t.verification.LogRun != "" {
 			run = t.verification.LogRun
-		} else if t.report != nil {
-			run = t.report.LogRun
+		} else if t.receipt != nil {
+			run = t.receipt.LogRun
 		}
 	}
 	m.mu.Unlock()

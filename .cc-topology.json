@@ -238,7 +238,7 @@
                 "status": "probed",
                 "note": "对隔离实例的 /mcp 实测 Streamable HTTP，initialize 成功，tools/list 返回 11 项，task_list 返回结构化结果。"
               },
-              "summary": "解析 MCP 工具参数，返回结构化的任务和审查结果。",
+              "summary": "解析 MCP 工具参数，返回异步任务、告警处置和本地合并结果。",
               "description": "通过 Streamable HTTP 和旧版 SSE 提供十一项任务、验收与审查工具。",
               "constraints": [
                 "限制等待时间、事件数量和展示的补丁大小。"
@@ -347,7 +347,7 @@
                     "status": "probed",
                     "note": "独立实例实测 GET /api/events，首个 SSE 消息为 event: tasks、data: []，对应空任务列表。"
                   },
-                  "summary": "通过 SSE 接收任务快照，按任务 ID 获取详情，并把快照同步给拓扑页。",
+                  "summary": "通过 SSE 接收任务快照，显示告警、处置理由和验收日志，并把快照同步给拓扑页。",
                   "description": "在浏览器展示任务状态、事件和隔离审查详情。",
                   "code_anchors": [
                     {
@@ -394,7 +394,7 @@
                     "status": "probed",
                     "note": "用 Chromium 打开临时 Git 仓库，实测已实测与未实测状态、缺少声明告警、窄屏换行和最近仓库移除。"
                   },
-                  "summary": "应用图层过滤，展示节点和上卷边的属性、底层连线与批注坐标。",
+                  "summary": "展示节点树、连线、拓扑诊断与绑定任务的告警处置记录。",
                   "description": "组织拓扑层级、契约检查、诊断提示、节点任务状态和批注篮。",
                   "constraints": [
                     "批注和布局按标准化仓库路径隔离。",
@@ -442,6 +442,7 @@
                   "id": "web-review-storage",
                   "name": "浏览器审阅记录",
                   "kind": "store",
+                  "summary": "按仓库保存浏览器中的拓扑布局与批注。",
                   "description": "浏览器 localStorage 中按仓库保存的批注，以及按仓库和层级保存的手动布局。"
                 }
               ],
@@ -463,6 +464,7 @@
               "id": "recent-repos",
               "name": "最近仓库记录",
               "kind": "store",
+              "summary": "保存仪表盘最近浏览的仓库路径、名称和时间。",
               "description": "在网关数据目录的 recent_repos.json 中保存仓库路径、名称和最近打开时间。",
               "code_anchors": [
                 {
@@ -492,7 +494,7 @@
               "id": "task-manager",
               "name": "任务生命周期",
               "kind": "service",
-              "summary": "把执行事件汇总成任务快照，并唤醒等待结果的客户端。",
+              "summary": "汇总异步任务状态，提示同节点并发并返回批量等待中最早完成的任务。",
               "description": "跟踪任务和轮次，处理事件、等待、继续与中断。",
               "constraints": [
                 "一次等待跟踪发起等待时的轮次。",
@@ -505,6 +507,7 @@
                     "Manager",
                     "StartContext",
                     "Wait",
+                    "WaitAny",
                     "Interrupt"
                   ]
                 },
@@ -601,13 +604,15 @@
               "id": "task-history",
               "name": "任务历史",
               "kind": "store",
-              "description": "可选的本地 JSONL 文件，保存任务快照、事件摘要和隔离任务的审查记录。",
+              "summary": "通过本地 JSONL 恢复任务快照、审查结果和绑定快照的告警处置。",
+              "description": "保存任务快照、事件、隔离审查记录和每次告警处置的理由。",
               "code_anchors": [
                 {
                   "path": "internal/manager/history.go",
                   "symbols": [
                     "loadHistory",
-                    "persist"
+                    "persist",
+                    "persistDispositions"
                   ]
                 }
               ]
@@ -618,17 +623,17 @@
           "id": "local-pr",
           "name": "本地合并与拓扑契约",
           "kind": "service",
-          "summary": "检查隔离任务的改动，通过后合入本地分支，失败时返回具体原因。",
+          "summary": "预检隔离任务，记录告警处置并通过 Git 合入代码和拓扑。",
           "description": "创建隔离 Worktree，在本地合入之前核对代码改动与拓扑契约。",
           "children": [
             {
               "id": "pr-manager",
               "name": "本地审查协调",
               "kind": "service",
-              "summary": "根据仓库拓扑准备隔离任务，检查变更后执行合入或返回问题。",
-              "description": "协调拓扑绑定、节点占用、工作树创建、审查、合并和清理。",
+              "summary": "协调拓扑绑定、并行工作树、验收、告警处置和本地合并。",
+              "description": "根据当前树指纹应用处置，告警闭环后将理由写进合并提交和任务历史。",
               "constraints": [
-                "以任务基准提交中的拓扑确定原始写入范围。",
+                "以任务基准提交中的拓扑作为范围和动态验收计划的来源。",
                 "仅合入当前轮次已完成的隔离任务。"
               ],
               "code_anchors": [
@@ -637,6 +642,7 @@
                   "symbols": [
                     "prepareWorkspace",
                     "TopologyView",
+                    "HandleWarnings",
                     "MergeWithOptions",
                     "Cleanup"
                   ]
@@ -674,10 +680,10 @@
               "id": "git-worktree",
               "name": "Git Worktree 管理",
               "kind": "service",
-              "summary": "创建任务分支和工作树，查看差异、提交改动并在本地合入。",
+              "summary": "创建任务工作树，用原生 Git 预检冲突、提交改动和合入本地分支。",
               "description": "对基准工作区及受管理的任务工作树执行 Git 操作。",
               "constraints": [
-                "使用临时 Git 索引预览改动。",
+                "使用临时 Git 索引和 merge-tree 预检当前快照，提交时按需提供作者身份。",
                 "要求基准工作区干净，合并失败时回滚。"
               ],
               "code_anchors": [
@@ -698,26 +704,31 @@
                     "Merge",
                     "Cleanup"
                   ]
+                },
+                {
+                  "path": "internal/worktree/git_test.go"
                 }
               ]
             },
             {
               "id": "drift-gate",
-              "name": "合入门禁与验收",
+              "name": "告警扫描与验收",
               "kind": "service",
-              "summary": "核验契约并顺序执行测试，以代码树和计划识别可复用的通过回执。",
-              "description": "先检查改动范围和拓扑契约，再在工作区运行验收计划。",
+              "summary": "扫描范围、拓扑覆盖、签名和 Git 冲突，并将验收失败汇入告警。",
+              "description": "在工作区执行基准验收计划，按代码树和计划复用通过回执。",
               "constraints": [
-                "按原始节点及其子树的代码锚点核定写入范围。",
-                "签名检测提供参考提示。",
-                "静态检查通过后运行验收。"
+                "用原始锚点评估范围，用候选拓扑评估代码覆盖。",
+                "业务告警出现时继续运行动态验收。",
+                "仅在树指纹匹配时使用已记录的处置。"
               ],
               "code_anchors": [
                 {
                   "path": "internal/gate/model.go",
                   "symbols": [
                     "Report",
-                    "Checker"
+                    "Checker",
+                    "Warning",
+                    "WarningDisposition"
                   ]
                 },
                 {
@@ -726,6 +737,9 @@
                     "Review",
                     "checkAnchors"
                   ]
+                },
+                {
+                  "path": "internal/gate/check_test.go"
                 },
                 {
                   "path": "internal/gate/verify.go",
@@ -744,11 +758,11 @@
               "id": "topology-engine",
               "name": "拓扑契约解析",
               "kind": "service",
-              "summary": "归一化旧拓扑，校验图结构，自动计算层级投影、节点契约与验收计划。",
+              "summary": "解析并归一化拓扑，生成层级投影、节点契约、质量诊断和验收计划。",
               "description": "读取 JSON 或 YAML 拓扑，检查数据流和锚点，生成浏览视图、任务契约与审查提示。",
               "constraints": [
-                "节点 ID 全局唯一。",
-                "连线端点引用已声明的节点，旧版 external 作为兼容边界。"
+                "解析边界由文件大小、节点结构和深度限制决定。",
+                "重复 ID、缺失说明和悬空端点作为拓扑诊断返回。"
               ],
               "code_anchors": [
                 {
@@ -826,7 +840,8 @@
               "id": "topology-file",
               "name": "仓库拓扑文件",
               "kind": "store",
-              "description": "存放在仓库根目录的拓扑契约。浏览读取当前文件，任务绑定读取基准分支的已提交版本。",
+              "summary": "随代码版本演进的仓库拓扑，保存节点、连线和可选的验收计划。",
+              "description": "浏览读取当前文件，任务绑定读取基准分支的已提交版本。",
               "code_anchors": [
                 {
                   "path": ".cc-topology.json"
@@ -837,7 +852,7 @@
               "id": "git-state",
               "name": "本地 Git 状态",
               "kind": "store",
-              "description": "Git 管理的分支引用、提交、索引和工作树登记信息。"
+              "summary": "保存原生 Git 的分支、提交对象、索引和工作树登记信息。"
             }
           ]
         }
@@ -1125,7 +1140,7 @@
       "layer": "control",
       "direction": "roundtrip",
       "label": "审查任务树并执行验收",
-      "response": "门禁报告与回执"
+      "response": "告警、验收回执和处置状态"
     },
     {
       "from": "pr-manager",
@@ -1146,10 +1161,11 @@
     {
       "from": "drift-gate",
       "to": "topology-engine",
-      "layer": "control",
+      "layer": "data",
+      "direction": "roundtrip",
       "direction": "roundtrip",
       "label": "校验候选拓扑并解析锚点",
-      "response": "结构校验结果"
+      "response": "拓扑结构与质量诊断"
     },
     {
       "from": "topology-file",

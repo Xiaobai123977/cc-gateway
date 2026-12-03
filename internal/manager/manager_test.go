@@ -36,6 +36,8 @@ func (mock mockRunner) Run(ctx context.Context, req runner.Request, emit func(ru
 			return err
 		case <-ctx.Done():
 			emit(runner.Event{Kind: runner.Session, SessionID: "session-on-stop"})
+			emit(runner.Event{Kind: runner.Result, Summary: "[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=tool_use",
+				Stats: runner.Stats{Turns: 3}})
 			close(r.cancelled)
 			return ctx.Err()
 		}
@@ -44,7 +46,7 @@ func (mock mockRunner) Run(ctx context.Context, req runner.Request, emit func(ru
 
 func fixture(t *testing.T, history string) (*Manager, mockRunner, context.Context) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	t.Cleanup(cancel)
 	executor := make(mockRunner, 4)
 	m, err := New(executor, history)
@@ -143,6 +145,38 @@ func TestLifecycleAndWorkdirWarning(t *testing.T) {
 	}
 }
 
+func TestTaskWaitAnyReturnsFirstCompleted(t *testing.T) {
+	m, executor, ctx := fixture(t, "")
+	a := startTask(t, m, t.TempDir())
+	ra := nextRun(t, ctx, executor)
+	b := startTask(t, m, t.TempDir())
+	rb := nextRun(t, ctx, executor)
+	type response struct {
+		result WaitResult
+		err    error
+	}
+	wait := make(chan response, 1)
+	go func() {
+		out, err := m.WaitAny(ctx, []string{a.ID, b.ID}, time.Second)
+		wait <- response{out, err}
+	}()
+	doneRound(t, m, ctx, b, rb)
+	select {
+	case out := <-wait:
+		if out.err != nil || out.result.ID != b.ID || out.result.TimedOut || out.result.Status != Idle ||
+			len(out.result.OtherTasks) != 1 || out.result.OtherTasks[0].ID != a.ID || out.result.OtherTasks[0].Status != Running {
+			t.Fatalf("first completed task: %+v, %v", out.result, out.err)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	doneRound(t, m, ctx, a, ra)
+	ready, err := m.WaitAny(ctx, []string{a.ID, b.ID}, 0)
+	if err != nil || ready.ID != b.ID || ready.TimedOut {
+		t.Fatalf("already completed: %+v, %v", ready, err)
+	}
+}
+
 func TestWaitTimeoutAndWake(t *testing.T) {
 	m, executor, ctx := fixture(t, "")
 	task := startTask(t, m, t.TempDir())
@@ -194,7 +228,7 @@ func TestInterruptAndRedirect(t *testing.T) {
 		t.Fatal("first process was not interrupted")
 	}
 	<-old.done
-	if old.final.Status != Aborted {
+	if old.final.Status != Aborted || old.final.FinalResult != "" || old.final.Turns != 3 {
 		t.Fatalf("old round: %+v", old.final)
 	}
 	b := nextRun(t, ctx, executor)

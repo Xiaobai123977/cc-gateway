@@ -126,26 +126,27 @@ Restart Codex and ask it to call `task_list` to verify the connection. Invoke `$
 | `task_start` | `workdir`, `prompt`. Optional `title`, `permission_mode`, `max_turns`, `system_prompt`, `isolate`, `base_branch`, `symlink_paths`, `node_id` | Start a task asynchronously. Claude Code uses its `auto` permission mode by default. Omit `max_turns` or set it to `0` for unlimited turns. |
 | `task_continue` | `task_id`, `prompt`. Optional `max_turns` | Resume an idle, aborted, or failed task with its existing permission mode. |
 | `task_list` | Optional `status_filter` | List all, active, or idle tasks. |
-| `task_wait` | `task_id`. Optional `timeout_sec` | Wait for the current round. The default is 25 seconds and the maximum is 55. On timeout, return progress and recent tool activity. |
+| `task_wait` | `task_id` or `task_ids`. Optional `timeout_sec` | Wait for one task or the first ready task in a batch of up to 32. Batch responses include `other_tasks`. The default wait is 25 seconds and the maximum is 55. |
 | `task_inspect` | `task_id`. Optional `tail` | Read recent structured events. The default is 20 and the maximum is 200. |
 | `task_interrupt` | `task_id`. Optional `redirect_prompt` | Stop the current process. With a captured session ID, resume with a redirect after it exits. |
 | `topology_view` | `workdir`. Optional `node_id`, `depth`, `validate` | Show the projected graph and node occupancy. Defaults to validation and two levels. |
 | `task_diff` | `task_id`. Optional `include_patch`, `max_bytes` | Review the changed files, verification receipt, and `gate_stale`. Request the patch explicitly. Its default display limit is 16,000 bytes. |
-| `task_verify` | `task_id`. Optional `force_rerun`, `extra_commands`, `verify_steps` | Run static checks and verification for an idle or aborted task. |
-| `task_merge` | `task_id`. Optional `commit_message`, `cleanup`, `confirm_contract_unchanged`, `force_rerun`, `skip_verify` | Commit and merge a verified task locally. Successful merges clean up the task worktree by default. |
+| `task_verify` | `task_id`. Optional `force_rerun`, `extra_commands`, `verify_steps`, `include_patch`, `max_bytes` | Scan for warnings and run verification for an idle or aborted task. |
+| `task_handle_warnings` | `task_id`, `dispositions` | Record an `ignore` action and a nonempty reason for each specified warning on the current tree. |
+| `task_merge` | `task_id`. Optional `dispositions`, `commit_message`, `cleanup`, `force_rerun`, `skip_verify` | Commit and merge once warnings are resolved or explicitly handled. Successful merges clean up by default. |
 | `task_cleanup` | `task_id`. Optional `force` | Remove an inactive task's worktree and branch. Discarding unmerged commits or local edits requires `force`. |
 
 When active tasks share a working directory, both report `concurrent_workdir_warning` and continue running. MCP responses include structured JSON and a JSON text copy for legacy clients.
 
 ## Git Isolation & Topology
 
-Isolated tasks require Git and a configured commit identity. Set `isolate: true` to create a temporary worktree on branch `cc-task/<task_id>`, based on the main checkout's active branch or an explicit `base_branch`. Set `node_id` to bind the task to a topology contract and enable isolation automatically. `symlink_paths` can make untracked dependencies such as `node_modules` available in the task worktree. These paths reference shared content and should be treated as read-only. Creating symlinks on Windows requires the appropriate system permissions.
+Isolated tasks require Git. When commit identity is missing, the gateway supplies a fallback for the Git command. Set `isolate: true` to create a temporary worktree on branch `cc-task/<task_id>`, based on the main checkout's active branch or an explicit `base_branch`. A `node_id` enables isolation and provides a planned scope. Concurrent tasks on that node receive independent worktrees, and a new task reports `concurrent_node_warning` and `concurrent_node_task_ids` when peers are active. `symlink_paths` can expose untracked dependencies such as `node_modules`. These links point to shared content and should be treated as read-only. Windows requires permission to create symlinks.
 
 Commit one `.cc-topology.json` or `.cc-topology.yaml` at the root of the base branch. Use repository-relative, slash-separated paths for code anchors. `*` and `?` match within one path segment and `**` spans directories. Define the hierarchy under `nodes` and declare each real connection once in the top-level `edges`. Use `legend` for node styles and edge layers and `auxiliary_paths` for supporting files. [Example topology](./examples/topology.example.json) · [JSON Schema](./schemas/topology.schema.json)
 
-Open the dashboard's topology view and select a repository to browse one level at a time. Drill down into nodes or inspect a rolled-up edge to see its underlying connections. Node placement and review annotations are saved per repository in the browser. In the task review, topology diagnostics flag incomplete flows, unclaimed companion files, and missing dynamic probes. Set `probe.status` to `probed` and record the evidence in `note`, or use `unprobeable` and document why.
+Open the dashboard's topology view and select a repository to browse one level at a time. Drill down into nodes or inspect a rolled-up edge to see its underlying connections. Node placement and review annotations are saved per repository in the browser. Topology diagnostics flag issues such as dangling references and unclaimed companion files. Optional `probe` notes can record real observations or explain why a probe was unavailable.
 
-Before merging, keep the target checkout clean. If Git detects a conflict, the gateway aborts the merge and retains the task worktree for repair. Use `--history` to recover isolated task records across daemon restarts.
+Keep the target checkout clean for merges. Git preflight highlights conflicts in code and topology, and an actual merge conflict rolls back the target checkout. Use `--history` to recover isolated task records and warning dispositions across daemon restarts.
 
 ## Automated Verification
 
@@ -163,7 +164,11 @@ Declare `verify` at the topology root or on a node. A step's `argv` runs directl
 
 Verification inherits steps from the target node through its ancestors and then the root. The nearest definition wins for duplicate step names. Set `inherit_root: false` to stop inheritance at that level. `workdir_rel` selects a subdirectory within the worktree. Steps default to a 60-second timeout with a maximum of 300 seconds. A failed `required: false` step is reported as a warning. A task with no configured steps skips dynamic verification.
 
-Isolated tasks read their plan from the base revision. Ordinary Git tasks use `HEAD`. `task_verify` can replace the plan with `verify_steps` or append `extra_commands`. Merge always rechecks the static contract and reuses a passing receipt when both the code tree and plan match. Use `force_rerun: true` if checks depend on ignored files or linked content outside the tree fingerprint. Use `skip_verify: true` only with explicit user approval. On `gate_failed`, review the reported stage and the step logs under `verify-logs` in the data directory.
+Isolated tasks read their plan from the base revision. Ordinary Git tasks use `HEAD`. `task_verify` can replace the plan with `verify_steps` or append `extra_commands`. Verification runs with open warnings and reports failures as `verify_failed`. Merge rescans the changes and can reuse a passing verification run for an identical tree and plan. Use `force_rerun: true` when checks depend on ignored files or shared links. Explicitly skipping a declared plan adds a `verify_skipped` warning.
+
+Failures from additional checks stay on the current tree until the matching check passes or its warning is handled.
+
+Review `hard_errors`, `warnings` and `open_warning_count` from `task_diff` and `task_verify`. Merge code and the accompanying topology together. Fix each warning or supply `{warning_id, action: "ignore", reason}` to record the decision against the current `tree_hash`. If the tree changes, review its warnings again. A `warnings_open` merge result includes the unresolved warnings. Successful merges return the handled warnings and record their reasons in Git trailers and task history. Verification logs live under `verify-logs`.
 
 ## Architecture Whitepaper & Citation
 

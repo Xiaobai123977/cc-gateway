@@ -3,6 +3,7 @@ package topology
 import (
 	"encoding/json"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -130,6 +131,27 @@ func TestInvalidTopology(t *testing.T) {
 		name, document, message string
 	}{
 		{"missing nodes", `{}`, "nodes must be an array"},
+		{"non-array nodes", `{"nodes":{}}`, "cannot unmarshal"},
+		{"invalid JSON", `{"nodes":[`, "unexpected EOF"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Read(func(name string) ([]byte, error) {
+				if name == JSONFile {
+					return []byte(tc.document), nil
+				}
+				return nil, os.ErrNotExist
+			})
+			if err == nil || !strings.Contains(err.Error(), tc.message) {
+				t.Fatalf("read: %v, want %q", err, tc.message)
+			}
+		})
+	}
+}
+
+func TestIncompleteTopologyDiagnostics(t *testing.T) {
+	for _, tc := range []struct {
+		name, document, message string
+	}{
 		{"duplicate", `{"nodes":[{"id":"a","name":"A","children":[{"id":"a","name":"Nested"}]}]}`, "duplicate node"},
 		{"name", `{"nodes":[{"id":"a","name":" "}]}`, "nonempty id and name"},
 		{"dangling", `{"nodes":[{"id":"a","name":"A"}],"edges":[{"from":"a","to":"missing"}]}`, "unknown node"},
@@ -139,10 +161,35 @@ func TestInvalidTopology(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tree := readDocument(t, JSONFile, tc.document)
-			if err := tree.Validate(); err == nil || !strings.Contains(err.Error(), tc.message) {
-				t.Fatalf("validate: %v, want %q", err, tc.message)
+			if err := tree.Validate(); err != nil {
+				t.Fatal(err)
+			}
+			if diagnostics := Diagnose(tree, ""); !slices.ContainsFunc(diagnostics, func(d Diagnostic) bool {
+				return strings.Contains(d.Message, tc.message)
+			}) {
+				t.Fatalf("diagnostics: %v, want %q", diagnostics, tc.message)
 			}
 		})
+	}
+}
+
+func TestMultipleTopologyFilesAreAdvisory(t *testing.T) {
+	documents := map[string]string{
+		JSONFile: `{"nodes":[{"id":"json","name":"JSON","summary":"Canonical map"}]}`,
+		YAMLFile: "nodes: []\n",
+	}
+	read := func(name string) ([]byte, error) { return []byte(documents[name]), nil }
+	tree, err := Read(read)
+	if err != nil || tree.Nodes[0].ID != "json" {
+		t.Fatalf("preferred topology: %+v, %v", tree, err)
+	}
+	diagnostics := Diagnose(tree, "")
+	if len(diagnostics) != 1 || diagnostics[0].Code != "multiple_topology_files" {
+		t.Fatalf("topology diagnostics: %+v", diagnostics)
+	}
+	documents[YAMLFile] = "nodes: {"
+	if _, err := Read(read); err == nil {
+		t.Fatal("invalid secondary topology was accepted")
 	}
 }
 func TestNormalizePartiallyMigratedYAML(t *testing.T) {

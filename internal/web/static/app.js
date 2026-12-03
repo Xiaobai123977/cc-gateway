@@ -2,7 +2,7 @@
 
 const byID = (id) => document.getElementById(id);
 const statusLabels = { queued: "排队", running: "运行中", idle: "待命", aborted: "已中断", failed: "失败" };
-const prLabels = { unmerged: "待合入", gate_passed: "门禁通过", gate_failed: "验收未通过", drift_violation: "门禁拦截", conflict: "合入冲突", merged: "已合入" };
+const prLabels = { unmerged: "待合入", gate_passed: "告警已闭环", warnings_open: "待处理告警", gate_failed: "验收未通过", drift_violation: "待审查", conflict: "合入冲突", merged: "已合入" };
 const eventLabels = {
   session: "会话", status: "状态", turn: "模型轮次", thinking: "思考", text: "输出",
   tool_start: "工具开始", tool_update: "工具参数", tool_end: "工具结束", result: "最终结果", error: "错误", verify: "门禁验收",
@@ -249,6 +249,32 @@ function contractFlow(node) {
   return flow;
 }
 
+function renderWarning(warning) {
+  const item = document.createElement("li");
+  item.className = "review-warning";
+  const badge = document.createElement("span");
+  badge.className = "warning-status";
+  badge.dataset.status = warning.status;
+  badge.textContent = warning.status === "handled" ? "已处置" : "待处理";
+  const title = document.createElement("strong");
+  title.textContent = [warning.code, warning.target].filter(Boolean).join(" · ");
+  const message = document.createElement("div");
+  message.textContent = warning.message;
+  item.append(badge, title, message);
+  if (warning.disposition?.reason) {
+    const reason = document.createElement("div");
+    reason.textContent = "处置理由 · " + warning.disposition.reason;
+    item.append(reason);
+  }
+  if (warning.evidence?.some(Boolean)) {
+    const evidence = document.createElement("pre");
+    evidence.className = "warning-evidence";
+    evidence.textContent = warning.evidence.filter(Boolean).join("\n");
+    item.append(evidence);
+  }
+  return item;
+}
+
 function renderReview(data) {
   const contract = byID("review-contract");
   const gate = byID("review-gate");
@@ -261,7 +287,7 @@ function renderReview(data) {
   const header = document.createElement("div");
   header.className = "checks-heading";
   const heading = document.createElement("strong");
-  heading.textContent = "门禁验收 Checks";
+  heading.textContent = "告警与验收";
   header.append(heading);
   if (report?.cached || report?.verify_skipped) {
     const badge = document.createElement("span");
@@ -298,7 +324,7 @@ function renderReview(data) {
     checks.append(details);
   });
   const list = document.createElement("ul");
-  const messages = [
+  const legacy = Array.isArray(report?.warnings) ? [] : [
     ...(report?.out_of_bounds_files || []).map((file) => "越界文件 · " + file),
     ...(report?.topology_errors || []), ...(report?.anchor_errors || []),
     ...(report?.diagnostics || []).map(({ node_id, message, paths }) =>
@@ -306,13 +332,14 @@ function renderReview(data) {
     ...(report?.advisories?.length
       ? ["导出签名变化（参考）", ...report.advisories]
       : report?.signature_lines || []), ...(data.conflict?.conflicting_files || []).map((file) => "冲突文件 · " + file),
-    ...(report?.verify_error ? [report.verify_error] : []),
   ];
+  const messages = [...(report?.hard_errors || []), ...legacy, ...(report?.verify_error ? [report.verify_error] : [])];
   for (const message of messages) {
     const item = document.createElement("li");
     item.textContent = message;
     list.append(item);
   }
+  list.append(...(report?.warnings || []).map(renderWarning));
   gate.replaceChildren(header, checks);
   if (list.childElementCount) gate.append(list);
 }

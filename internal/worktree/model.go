@@ -25,12 +25,16 @@ type Change struct {
 }
 
 type Diff struct {
-	Files          []Change `json:"files"`
-	Added          int      `json:"added"`
-	Deleted        int      `json:"deleted"`
-	Patch          string   `json:"patch,omitempty"`
-	PatchTruncated bool     `json:"patch_truncated,omitempty"`
-	Tracked        []string `json:"-"`
+	Files          []Change     `json:"files"`
+	Added          int          `json:"added"`
+	Deleted        int          `json:"deleted"`
+	Patch          string       `json:"patch,omitempty"`
+	PatchTruncated bool         `json:"patch_truncated,omitempty"`
+	Tracked        []string     `json:"-"`
+	TreeHash       string       `json:"-"`
+	BaseHead       string       `json:"-"`
+	PathErrors     []string     `json:"-"`
+	Conflict       *MergeResult `json:"-"`
 }
 
 type MergeResult struct {

@@ -26,29 +26,36 @@ func PlanHash(plan []topology.VerifyStep) string {
 	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 
-func (r *Report) SetStaticChecks(bound bool) {
-	state := func(failed bool) string {
-		if failed {
-			return "failed"
-		}
-		return "passed"
-	}
+func (r *Report) SetStaticChecks() {
 	if len(r.StaticChecks) == 0 {
 		r.StaticChecks = []Check{
 			{Name: "file_scope"}, {Name: "topology_schema"}, {Name: "code_anchors"}, {Name: "exported_signatures"},
 		}
 	}
-	r.StaticChecks[0].Status = state(len(r.OutOfBounds) != 0)
-	r.StaticChecks[1].Status = state(len(r.TopologyErrors) != 0)
-	r.StaticChecks[2].Status = state(len(r.AnchorErrors) != 0)
-	r.StaticChecks[3].Status = "passed"
+	for i := range r.StaticChecks {
+		r.StaticChecks[i].Status = "passed"
+	}
+	if len(r.HardErrors) > 0 && len(r.TopologyErrors) == 0 {
+		r.StaticChecks[0].Status = "failed"
+	} else if len(r.OutOfBounds) != 0 {
+		r.StaticChecks[0].Status = "warning"
+	}
+	if len(r.TopologyErrors) != 0 {
+		r.StaticChecks[1].Status = "warning"
+		if len(r.HardErrors) != 0 {
+			r.StaticChecks[1].Status = "failed"
+		}
+	}
+	if len(r.AnchorErrors) != 0 {
+		r.StaticChecks[2].Status = "warning"
+	}
 	if len(r.Advisories) != 0 {
 		r.StaticChecks[3].Status = "warning"
 	}
-	if !bound || r.StaticChecks[2].DurationMS == nil {
+	if r.StaticChecks[2].DurationMS == nil {
 		r.StaticChecks[2].Status = "skipped"
 	}
-	if !bound || r.StaticChecks[3].DurationMS == nil {
+	if r.StaticChecks[3].DurationMS == nil {
 		r.StaticChecks[3].Status = "skipped"
 	}
 }
@@ -58,7 +65,7 @@ func (r Report) Matches(tree, plan string) bool {
 }
 
 // RunVerification completes the dynamic stage and publishes immutable
-// progress snapshots. A static failure or bypass never starts a command.
+// progress snapshots. Hard errors prevent commands from starting.
 func RunVerification(ctx context.Context, report Report, plan []topology.VerifyStep, root, logRoot string, prior *Report, force, skip bool, publish func(Report)) (Report, error) {
 	report.PlanHash, report.CheckedAt = PlanHash(plan), time.Now().UTC()
 	report.VerifyStatus = "skipped"
@@ -67,10 +74,10 @@ func RunVerification(ctx context.Context, report Report, plan []topology.VerifyS
 		report.VerifySteps[i] = StepResult{Name: step.Name, Status: "skipped"}
 	}
 	report.VerifySkipped = skip
-	if !report.Passed || skip || len(plan) == 0 {
+	if len(report.HardErrors) > 0 || skip || len(plan) == 0 {
 		return report, nil
 	}
-	if !force && prior != nil && prior.Passed && prior.VerifyStatus == "passed" && prior.Matches(report.TreeHash, report.PlanHash) {
+	if !force && prior != nil && prior.VerifyStatus == "passed" && prior.Matches(report.TreeHash, report.PlanHash) {
 		report.VerifyStatus, report.Cached, report.CheckedAt = "passed", true, prior.CheckedAt
 		report.VerifySteps, report.LogRun = slices.Clone(prior.VerifySteps), prior.LogRun
 		return report, nil
@@ -110,6 +117,48 @@ func RunVerification(ctx context.Context, report Report, plan []topology.VerifyS
 	}
 	report.VerifyStatus, report.CheckedAt = "passed", time.Now().UTC()
 	return report, nil
+}
+
+// UpdateVerificationWarnings retains failures on the same tree until the
+// matching step runs again. A different verification plan may omit that step.
+func (r *Report) UpdateVerificationWarnings(prior *Report, plan []topology.VerifyStep) {
+	if r.VerifySkipped && len(r.VerifySteps) > 0 && len(r.HardErrors) == 0 {
+		r.Warn("verify_skipped", "high", "verification", "The declared verification plan was explicitly skipped.")
+	}
+	ran := make(map[string]bool)
+	for i, step := range r.VerifySteps {
+		switch step.Status {
+		case "passed", "failed", "warning":
+			target := step.Name + "@" + PlanHash(plan[i : i+1])[:16]
+			ran[target] = true
+			if prior != nil && prior.PlanHash == r.PlanHash {
+				// Earlier reports used the step name as the target.
+				ran[step.Name] = true
+			}
+			if step.Status != "passed" {
+				r.Warn("verify_failed", "high", target, "Verification step failed.",
+					step.FailureDigest, fmt.Sprintf("log_run=%s step=%d", r.LogRun, i))
+			}
+		}
+	}
+	if prior != nil && r.TreeHash != "" && prior.TreeHash == r.TreeHash {
+		for _, warning := range prior.Warnings {
+			if warning.Code == "verify_failed" && !ran[warning.Target] {
+				r.Warnings = append(r.Warnings, warning)
+			}
+		}
+	}
+}
+
+func (r *Report) CopyVerificationWarnings(prior *Report) {
+	if prior == nil || r.TreeHash == "" || r.TreeHash != prior.TreeHash {
+		return
+	}
+	for _, warning := range prior.Warnings {
+		if warning.Code == "verify_failed" || warning.Code == "verify_skipped" {
+			r.Warnings = append(r.Warnings, warning)
+		}
+	}
 }
 
 func LogPath(dir string, step int) string { return filepath.Join(dir, fmt.Sprintf("%d.log", step)) }

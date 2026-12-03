@@ -83,7 +83,7 @@ func TestRecentReposHTTP(t *testing.T) {
 		{ID: "b", Name: "B", Kind: "store", Description: "B data"},
 	})
 	load(invalid, "", false)
-	if err := os.WriteFile(filepath.Join(invalid, topology.JSONFile), []byte(`{"nodes":[{"id":"x","name":"X"}],"edges":[{"from":"x","to":"missing"}]}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(invalid, topology.JSONFile), []byte(`{"nodes":{}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	load(invalid, "&full=1", false)
@@ -162,8 +162,8 @@ func TestTopologyHTTPProjection(t *testing.T) {
 	dir := newTopologyRepo(t)
 	tree := topology.Topology{
 		Nodes: []topology.Node{
-			{ID: "caller", Name: "Caller", Kind: "client"},
-			{ID: "container", Name: "Parent", Children: []topology.Node{{ID: "child", Name: "Child"}}},
+			{ID: "caller", Name: "Caller", Kind: "client", Summary: "Sends notifications"},
+			{ID: "container", Name: "Parent", Summary: "Groups consumers", Children: []topology.Node{{ID: "child", Name: "Child", Summary: "Receives notifications"}}},
 		},
 		Edges: []topology.Edge{
 			{From: "caller", To: "child", Layer: "calls", Direction: "roundtrip", Label: "Request", Response: "Reply"},

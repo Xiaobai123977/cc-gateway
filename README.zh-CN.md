@@ -198,7 +198,7 @@ Windows 客户端把 `command` 换成 `cc-gateway.exe` 的绝对路径，比如 
 | `task_start` | `workdir`, `prompt`。可选 `title`, `permission_mode`, `max_turns`, `system_prompt` | 异步启动，立刻返回任务 ID。默认走 Claude Code 的 `auto` 权限模式，由 Claude Code 自己审批。`max_turns` 省略或传 `0` 就不限轮数。 |
 | `task_continue` | `task_id`, `prompt`。可选 `max_turns` | 给 `idle`、`aborted` 或 `failed` 任务再开一轮，沿用原来的权限模式。`max_turns` 规则和 `task_start` 相同。 |
 | `task_list` | 可选 `status_filter` | 列出任务摘要，`status_filter` 可以取 `all`、`active`、`idle`。 |
-| `task_wait` | `task_id`。可选 `timeout_sec` | 等当前这一轮结束，默认 25 秒，上限 55 秒。超时的话返回进度和最近三次工具调用。 |
+| `task_wait` | `task_id` 或 `task_ids`。可选 `timeout_sec` | 等单任务或最多 32 个任务中最早就绪的结果。批量等待同时返回 `other_tasks`。默认 25 秒，上限 55 秒。 |
 | `task_inspect` | `task_id`。可选 `tail` | 查最近的结构化事件，默认 20 条，最多 200 条。 |
 | `task_interrupt` | `task_id`。可选 `redirect_prompt` | 先等旧进程退出；有会话 ID 时可以带纠偏提示恢复。 |
 
@@ -208,7 +208,7 @@ Windows 客户端把 `command` 换成 `cc-gateway.exe` 的绝对路径，比如 
 
 ## Git 隔离与拓扑
 
-隔离任务需要本机装了 Git，并且有有效的提交身份。给 `task_start` 传 `isolate: true`，网关会从当前主工作区的分支或显式指定的 `base_branch` 出发，在系统临时目录建一个 `cc-task/<task_id>`。`symlink_paths` 可以把主工作区里没进任务分支的路径映射过去，比如 `.env` 或 `node_modules`；链接指向共享内容，适合只读的依赖。Windows 上建链接需要相应的系统权限。
+隔离任务需要本机装有 Git。缺少提交身份时，网关会为该次 Git 命令补上默认身份。给 `task_start` 传 `isolate: true`，网关会从当前主工作区的分支或显式指定的 `base_branch` 出发，在系统临时目录建一个 `cc-task/<task_id>`。`symlink_paths` 可以映射 `node_modules` 等未跟踪的依赖。链接指向共享内容，应按只读依赖使用。Windows 上建链接需要相应的系统权限。
 
 把拓扑文件以 `.cc-topology.json` 或 `.cc-topology.yaml` 的名字提交到基准分支根目录。可以从[拓扑示例](examples/topology.example.json)起步，编辑器可以加载 [JSON Schema](schemas/topology.schema.json)。锚点路径相对仓库根目录，用斜杠分隔；`*` 和 `?` 匹配一个路径段，`**` 跨目录，目录路径可以以 `/` 结尾。
 
@@ -216,7 +216,7 @@ Windows 客户端把 `command` 换成 `cc-gateway.exe` 的绝对路径，比如 
 
 拓扑以 `nodes` 声明卡片，以顶层 `edges` 记录实际连线。用 `legend` 定义卡片样式、连线图层和默认显隐，用 `auxiliary_paths` 登记仓库外围文件。网关读取旧版文件时会在内存中转换节点类型与连线。
 
-拓扑视图和任务审查报告的 `diagnostics` 提示链路断头、未覆盖的配套文件以及缺少动态探测声明的节点。可在节点的 `probe` 中用 `status: probed` 和 `note` 记录真实探测证据，或用 `status: unprobeable` 写明无法实测的原因。仪表盘在节点详情中显示探测状态和说明。
+拓扑视图和任务审查报告的 `diagnostics` 提示链路断头、悬空引用和未覆盖的配套文件等问题。可选的 `probe` 用来记录真实观察或无法探测的原因。仪表盘在绑定任务的详情中显示告警状态和处置理由。
 
 画布一次展示一层并自动聚合跨子树连线。用「下钻」和面包屑切换层级，点击汇总边查看底层连线。节点血缘高亮沿开启的图层追踪。拖动节点后的坐标和批注分别按仓库保存在当前浏览器，可在批注篮中定位、删除和复制。把导出的语义坐标交给加载了 [cc-orchestrator Skill](skills/cc-orchestrator/SKILL.md) 的主 Agent，即可按拓扑契约定位代码。
 
@@ -224,13 +224,14 @@ Windows 客户端把 `command` 换成 `cc-gateway.exe` 的绝对路径，比如 
 | --- | --- | --- |
 | `topology_view` | `workdir`。可选 `node_id`、`depth`、`validate` | 浏览节点树、动态图例、当前层投影及节点占用。默认校验并返回两层节点。 |
 | `task_diff` | `task_id`。可选 `include_patch`、`max_bytes` | 看当前改动、最近一次验收回执和 `gate_stale`。补丁默认不返回，要的话默认上限 16,000 字节。 |
-| `task_verify` | `task_id`。可选 `force_rerun`、`extra_commands`、`verify_steps` | 给待命或已中断的任务跑静态检查和测试，返回精简回执。 |
-| `task_merge` | `task_id`。可选 `commit_message`、`cleanup`、`confirm_contract_unchanged`、`force_rerun`、`skip_verify` | 验收过了就自动提交，再串行合进本地分支，默认清理合完的工作区。 |
+| `task_verify` | `task_id`。可选 `force_rerun`、`extra_commands`、`verify_steps`、`include_patch`、`max_bytes` | 扫描告警并执行待命或已中断任务的验收计划。 |
+| `task_handle_warnings` | `task_id`、`dispositions` | 为当前快照上的告警记录 `ignore` 处置和非空理由。 |
+| `task_merge` | `task_id`。可选 `dispositions`、`commit_message`、`cleanup`、`force_rerun`、`skip_verify` | 告警闭环后合入本地分支，默认清理合完的工作区。 |
 | `task_cleanup` | `task_id`，可选 `force` | 删掉非活跃任务的工作区和分支。要丢未合入的提交或本地文件，得传 `force: true`。 |
 
-`task_start(node_id=...)` 会启用隔离和节点占用检查，将目标、子树相关的真实连线和允许修改的路径附加到 Claude 的系统提示。合入检查原始节点子树的锚点范围、候选拓扑结构和锚点存活性。常见源码签名变化显示在 `advisories` 中，兼容参数 `confirm_contract_unchanged` 可记录确认。
+`task_start(node_id=...)` 会启用隔离，并把目标、相关连线和原定范围附加到 Claude 的系统提示。同节点的任务各有独立工作树，新启动任务通过 `concurrent_node_warning` 和 `concurrent_node_task_ids` 获知活跃任务。
 
-合入要求目标分支工作区干净。出现冲突时，网关回滚目标分支，任务工作区保留下来供修复。隔离任务的状态靠 `--history` 恢复，工作流要跨守护进程重启的话建议打开。
+合入要求目标分支工作区干净。Git 预检会高亮代码和拓扑里的冲突，实际合并遇到冲突时会回滚目标工作区。使用 `--history` 可在进程重启后恢复任务和处置记录。
 
 ## 自动化验收
 
@@ -248,9 +249,11 @@ Windows 客户端把 `command` 换成 `cc-gateway.exe` 的绝对路径，比如 
 
 验收会从目标节点一路往祖先和文档顶层收集步骤，同名的只留离目标最近的那一项。`inherit_root: false` 让继承停在这里。`workdir_rel` 指定工作区内的子目录，超时默认 60 秒、最长 300 秒。`required: false` 的步骤失败只显示警告。没声明任何步骤就跳过动态验收。
 
-隔离任务用基准提交里的验收计划，普通 Git 任务看当前 `HEAD`。`task_verify` 可以用 `verify_steps` 临时换掉计划，也可以用 `extra_commands` 追加临时检查。合入时静态契约一定会重查；代码树和验收计划都没变时，动态回执直接复用。Git 忽略的文件和配置的共享链接不算进代码树指纹，测试依赖这些内容时可以传 `force_rerun: true` 强制重跑。用户同意后可以传 `skip_verify: true` 跳过动态验收。
+隔离任务用基准提交里的验收计划，普通 Git 任务用当前 `HEAD`。`task_verify` 支持用 `verify_steps` 临时替换计划，或用 `extra_commands` 追加步骤。业务告警出现时验收照常运行，失败步骤产生 `verify_failed`。合入会重查静态告警，代码树和计划一致时可以复用通过的验收。测试依赖 Git 忽略的文件或共享链接时，可传 `force_rerun: true`。显式跳过已声明计划会产生一条 `verify_skipped` 告警。
 
-合入被拒时返回 `gate_failed` 和失败阶段，工作区保留下来供修复。任务详情里的「门禁验收 Checks」能展开每一步的原始日志，日志写在数据目录的 `verify-logs` 下。
+追加验收失败也会保留在当前代码树的告警中。可重跑同一步骤消除失败，或附理由处置。
+
+用 `task_diff` 和 `task_verify` 查看 `hard_errors`、`warnings` 和 `open_warning_count`。同次合并应包含代码与对应拓扑。警告可通过修复消除，也可提交 `{warning_id, action: "ignore", reason}` 记录处置。处置绑定 `tree_hash`，工作树变更后重新审查。仍有待处理项时，合入返回 `warnings_open` 和具体明细。成功合入会返回已处置告警，并把理由写入 Git 合并提交和任务历史。任务详情能展开原始验收日志，文件位于数据目录的 `verify-logs`。
 
 ## Architecture Whitepaper & Citation
 

@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"cc-gateway/internal/gate"
 	"cc-gateway/internal/manager"
 	"cc-gateway/internal/runner"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -49,7 +48,7 @@ func TestTransports(t *testing.T) {
 			}
 			defer client.Close()
 			tools, err := client.ListTools(ctx, nil)
-			if err != nil || len(tools.Tools) != 11 {
+			if err != nil || len(tools.Tools) != 12 {
 				t.Fatalf("tools: %+v, %v", tools, err)
 			}
 			call := func(name string, args map[string]any) *sdk.CallToolResult {
@@ -70,25 +69,31 @@ func TestTransports(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			var started started
-			decode(call("task_start", map[string]any{"workdir": t.TempDir(), "prompt": "mock"}), &started)
+			var start started
+			decode(call("task_start", map[string]any{"workdir": t.TempDir(), "prompt": "mock"}), &start)
 			var wait manager.WaitResult
-			decode(call("task_wait", map[string]any{"task_id": started.ID}), &wait)
+			decode(call("task_wait", map[string]any{"task_id": start.ID}), &wait)
 			if wait.Status != manager.Idle || wait.FinalResult != "verified" || wait.SessionID != "mock-session" || wait.Turns != 2 {
 				t.Fatalf("wait: %+v", wait)
 			}
+			var peer started
+			decode(call("task_start", map[string]any{"workdir": t.TempDir(), "prompt": "peer"}), &peer)
+			decode(call("task_wait", map[string]any{"task_ids": []string{peer.ID, start.ID}}), &wait)
+			if wait.ID != start.ID || len(wait.OtherTasks) != 1 || wait.OtherTasks[0].ID != peer.ID {
+				t.Fatalf("batch wait: %+v", wait)
+			}
 			var list listed
 			decode(call("task_list", map[string]any{"status_filter": "idle"}), &list)
-			if len(list.Tasks) == 0 || list.Tasks[0].ID != started.ID {
+			if len(list.Tasks) == 0 {
 				t.Fatalf("list: %+v", list)
 			}
 			var detail manager.Inspection
-			decode(call("task_inspect", map[string]any{"task_id": started.ID, "tail": 2}), &detail)
+			decode(call("task_inspect", map[string]any{"task_id": start.ID, "tail": 2}), &detail)
 			if len(detail.Events) != 2 || detail.Events[0].Kind != runner.Result {
 				t.Fatalf("inspect: %+v", detail)
 			}
 			var resume continued
-			decode(call("task_continue", map[string]any{"task_id": started.ID, "prompt": "finish"}), &resume)
+			decode(call("task_continue", map[string]any{"task_id": start.ID, "prompt": "finish"}), &resume)
 			if resume.SessionID != "mock-session" || resume.Status != manager.Running {
 				t.Fatalf("continue: %+v", resume)
 			}
@@ -123,7 +128,7 @@ func TestLocalPRThroughMCP(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, ".cc-topology.yaml"), []byte(
-		"nodes:\n  - id: example\n    type: process\n    name: Example\n    code_anchors:\n      - path: example.txt\n    inputs:\n      - {from: external, schema: Message, description: Incoming data}\n"), 0600); err != nil {
+		"nodes:\n  - id: example\n    type: process\n    name: Example\n    summary: Receives incoming data\n    code_anchors:\n      - path: example.txt\n    inputs:\n      - {from: external, schema: Message, description: Incoming data}\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	git("add", "-A")
@@ -161,11 +166,10 @@ func TestLocalPRThroughMCP(t *testing.T) {
 	}
 	var topology manager.TopologyView
 	call("topology_view", map[string]any{"workdir": dir}, &topology)
-	if topology.Valid == nil || !*topology.Valid || len(topology.Nodes) != 1 || len(topology.Diagnostics) != 3 ||
+	if topology.Valid == nil || !*topology.Valid || len(topology.Nodes) != 1 || len(topology.Diagnostics) != 2 ||
 		topology.Diagnostics[0].Code != "flow_dead_end" || topology.Diagnostics[0].NodeID != "example" ||
 		topology.Diagnostics[1].Code != "unclaimed_sibling_file" || len(topology.Diagnostics[1].Paths) != 1 ||
-		topology.Diagnostics[1].Paths[0] != "example_test.txt" ||
-		topology.Diagnostics[2].Code != "missing_dynamic_probe" || topology.Diagnostics[2].NodeID != "example" {
+		topology.Diagnostics[1].Paths[0] != "example_test.txt" {
 		t.Fatalf("topology: %+v", topology)
 	}
 	var start started
@@ -189,25 +193,38 @@ func TestLocalPRThroughMCP(t *testing.T) {
 	}
 	var diff manager.DiffResult
 	call("task_diff", map[string]any{"task_id": start.ID, "include_patch": true}, &diff)
-	if !diff.Gate.Passed || !strings.Contains(diff.Patch, "+updated") || len(diff.Gate.Diagnostics) != 3 ||
-		diff.Gate.Diagnostics[2].Code != "missing_dynamic_probe" {
+	if diff.Gate.Passed || !strings.Contains(diff.Patch, "+updated") || len(diff.Gate.Diagnostics) != 2 ||
+		diff.OpenWarningCount != 2 || len(diff.HardErrors) != 0 {
 		t.Fatalf("diff: %+v", diff)
 	}
-	candidate := "auxiliary_paths: [example_test.txt]\nnodes:\n  - id: example\n    name: Example\n    code_anchors: [{path: example.txt}]\nedges:\n  - {from: external, to: example, layer: data}\n"
+	candidate := "auxiliary_paths: [example_test.txt]\nnodes:\n  - id: example\n    name: Example\n    summary: Receives updated messages\n    code_anchors: [{path: example.txt}]\nedges:\n  - {from: external, to: example, layer: data}\n"
 	if err := os.WriteFile(filepath.Join(start.WorktreePath, ".cc-topology.yaml"), []byte(candidate), 0600); err != nil {
 		t.Fatal(err)
 	}
-	var verified gate.Report
+	var verified manager.VerifyResult
 	call("task_verify", id, &verified)
-	if !verified.Passed || len(verified.Diagnostics) != 2 || verified.Diagnostics[0].Code != "flow_dead_end" ||
-		verified.Diagnostics[1].Code != "missing_dynamic_probe" {
+	if verified.Passed || len(verified.Diagnostics) != 1 || verified.Diagnostics[0].Code != "flow_dead_end" ||
+		verified.OpenWarningCount != 1 || verified.Patch != "" {
 		t.Fatalf("verify: %+v", verified)
+	}
+	call("task_verify", map[string]any{"task_id": start.ID, "include_patch": true, "max_bytes": 10}, &verified)
+	if !verified.PatchTruncated || len(verified.Patch) > 10 {
+		t.Fatalf("verify patch: %+v", verified)
+	}
+	var handled manager.DiffResult
+	call("task_handle_warnings", map[string]any{
+		"task_id": start.ID, "dispositions": []map[string]any{
+			{"warning_id": verified.Warnings[0].ID, "action": "ignore", "reason": "The example is a terminal consumer."},
+		},
+	}, &handled)
+	if handled.OpenWarningCount != 0 || len(handled.Warnings) != 1 || handled.Warnings[0].Status != "handled" {
+		t.Fatalf("handle: %+v", handled)
 	}
 	var merged manager.ReviewMerge
 	call("task_merge", id, &merged)
 	if merged.Status != "merged" || !merged.Cleaned || git("rev-parse", "HEAD") != merged.Commit ||
-		merged.Gate == nil || !merged.Gate.Passed || len(merged.Gate.Diagnostics) != 2 ||
-		merged.Gate.Diagnostics[1].Code != "missing_dynamic_probe" {
+		merged.Gate == nil || !merged.Gate.Passed || len(merged.HandledWarnings) != 1 ||
+		merged.HandledWarnings[0].Code != "topology_quality" {
 		t.Fatalf("merge: %+v", merged)
 	}
 	var cleaned cleanupResult

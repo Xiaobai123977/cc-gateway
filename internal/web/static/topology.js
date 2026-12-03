@@ -31,7 +31,10 @@ const topologyPage = (() => {
   const diagnosticLabels = {
     flow_dead_end: "链路断头",
     unclaimed_sibling_file: "配套文件漏管",
-    missing_dynamic_probe: "缺少动态探测声明",
+    invalid_probe: "动态探测说明不完整",
+    vague_summary: "职责说明不完整",
+    isolated_node: "孤立节点",
+    unmatched_anchor: "锚点无匹配文件",
   };
   let graph;
   let navigation = 0;
@@ -55,17 +58,22 @@ const topologyPage = (() => {
     const incident = new Map();
     const diagnostics = new Map();
     for (const warning of data.diagnostics || []) {
-      if (!diagnostics.has(warning.node_id)) diagnostics.set(warning.node_id, []);
-      diagnostics.get(warning.node_id).push(warning);
+      const key = warning.node_id || warning.target;
+      if (!diagnostics.has(key)) diagnostics.set(key, []);
+      diagnostics.get(key).push(warning);
     }
     const index = (items, parent) => {
+      const indexed = [];
       for (const node of items) {
-        index(node.children || [], node.id);
-        const children = (node.children || []).map((child) => nodes.get(child.id));
-        nodes.set(node.id, { ...node, parent, children });
+        if (!node.id?.trim() || nodes.has(node.id)) continue;
+        const item = { ...node, parent, children: [] };
+        nodes.set(node.id, item);
+        item.children = index(node.children || [], node.id);
+        indexed.push(item);
       }
+      return indexed;
     };
-    index(data.nodes, "");
+    const roots = index(data.nodes, "");
     for (const edge of data.related_edges || []) {
       edges.set(edgeKey(edge), edge);
       const oldKey = legacyEdgeKey(edge);
@@ -75,7 +83,6 @@ const topologyPage = (() => {
         incident.get(endpoint).push(edge);
       }
     }
-    const roots = data.nodes.map((node) => nodes.get(node.id));
     return { roots, nodes, edges, legacy, incident, diagnostics, legend: data.legend, levels: new Map([["", data]]) };
   }
 
@@ -391,6 +398,8 @@ const topologyPage = (() => {
     const { code_anchors: anchors = [], verify } = node;
     const tasks = element("div", undefined, "topology-active-tasks");
     tasks.dataset.nodeId = node.id;
+    const reviews = element("div", undefined, "topology-task-reviews");
+    reviews.dataset.nodeId = node.id;
     const subtree = new Set();
     const visit = (item) => { subtree.add(item.id); item.children.forEach(visit); };
     visit(node);
@@ -402,18 +411,7 @@ const topologyPage = (() => {
       else if (subtree.has(edge.to)) inbound.push(edgeItem(edge));
       else outbound.push(edgeItem(edge));
     }
-    const diagnostics = (graph.diagnostics.get(node.id) || []).map((warning) => {
-      const item = element("div", undefined, "topology-contract-item");
-      item.append(element("p", diagnosticLabels[warning.code] || warning.code, "topology-warning-text"));
-      item.append(contractText(warning.message));
-      if (warning.paths?.length) {
-        const paths = element("ul", undefined, "topology-diagnostic-paths mono");
-        paths.append(...warning.paths.map((path) => element("li", path)));
-        item.append(paths);
-      }
-      return item;
-    });
-    if (!related.size) diagnostics.push(element("p", "孤立节点：无任何连线", "topology-warning-text"));
+    const diagnostics = diagnosticItems([node.id]);
     return [
       contractSection("说明", [...new Set([node.summary, node.description].filter(Boolean))].map(contractText)),
       probeSection(node.probe),
@@ -430,7 +428,22 @@ const topologyPage = (() => {
         [step.workdir_rel || ".", (step.timeout_sec ?? 60) + " 秒", step.required === false ? "可选" : "必需"].join(" · "),
       ]))),
       tasks,
+      reviews,
     ].filter(Boolean);
+  }
+
+  function diagnosticItems(keys) {
+    return keys.flatMap((key) => graph.diagnostics.get(key) || []).map((warning) => {
+      const item = element("div", undefined, "topology-contract-item");
+      item.append(element("p", "待处理 · " + (diagnosticLabels[warning.code] || warning.code), "topology-warning-text"));
+      item.append(contractText(warning.message));
+      if (warning.paths?.length) {
+        const paths = element("ul", undefined, "topology-diagnostic-paths mono");
+        paths.append(...warning.paths.map((path) => element("li", path)));
+        item.append(paths);
+      }
+      return item;
+    });
   }
 
   function findEdge(target) {
@@ -455,6 +468,7 @@ const topologyPage = (() => {
       contractSection("说明", flowDetails(edge).map(contractText)),
       metaSection(edge.meta),
       contractSection("底层连线", (edge.underlying_edges || []).map(edgeItem)),
+      contractSection("诊断", diagnosticItems([edge.id, ...(edge.underlying_edges || []).map((item) => item.id)])),
     ].filter(Boolean);
     id("contract").replaceChildren(...sections);
     renderActiveTasks();
@@ -467,6 +481,41 @@ const topologyPage = (() => {
       if (tasks && !tasks.length) current.push(contractText("当前节点有活跃任务"));
       if (!tasks) current.push(contractText("暂无活跃任务"));
       holder.replaceChildren(contractSection("绑定任务", current));
+    }
+    for (const holder of id("contract").querySelectorAll(".topology-task-reviews")) {
+      const tasks = (taskSnapshot || []).filter((task) => task.node_id === holder.dataset.nodeId &&
+        repoKey(task.repo_root || "") === repoKey(workdir) && task.pr_status && task.pr_status !== "unmerged").slice(0, 5);
+      const key = tasks.map((task) => task.task_id + ":" + task.revision).join(",");
+      if (holder.dataset.reviewKey === key) continue;
+      holder.dataset.reviewKey = key;
+      const open = new Set([...holder.querySelectorAll("details[open]")].map((entry) => entry.dataset.task));
+      const entries = tasks.map((task) => {
+        const details = element("details");
+        const output = element("div");
+        details.dataset.task = task.task_id;
+        details.append(element("summary", task.title), output);
+        details.addEventListener("toggle", async () => {
+          if (!details.open || output.dataset.loaded) return;
+          output.dataset.loaded = "true";
+          output.textContent = "正在读取告警";
+          try {
+            const response = await fetch("/api/tasks/" + encodeURIComponent(task.task_id), {cache: "no-store"});
+            if (!response.ok) throw new Error("读取任务失败");
+            const data = await response.json();
+            const warnings = data.gate_report?.warnings || [];
+            const list = element("ul");
+            list.append(...warnings.map(renderWarning));
+            output.replaceChildren(warnings.length ? list : contractText("无告警"));
+          } catch {
+            delete output.dataset.loaded;
+            output.textContent = "读取告警失败";
+          }
+        });
+        details.open = open.has(task.task_id);
+        return details;
+      });
+      const section = contractSection("任务告警", entries);
+      holder.replaceChildren(...(section ? [section] : []));
     }
   }
 

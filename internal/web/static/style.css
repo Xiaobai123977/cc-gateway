@@ -97,7 +97,7 @@ h1 { font-size: 28px; font-weight: 650; margin-bottom: 19px; }
 .task-review { grid-column: 1 / -1; display: flex; align-items: center; gap: 5px 8px; flex-wrap: wrap; min-width: 0; }
 .task-binding { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
 .pr-badge { border: 1px solid var(--line); border-radius: 4px; padding: 1px 4px; color: var(--secondary); font-size: 10px; white-space: nowrap; }
-.pr-badge[data-state="drift_violation"], .pr-badge[data-state="gate_failed"], .pr-badge[data-state="conflict"] { color: var(--failed); }
+.pr-badge[data-state="drift_violation"], .pr-badge[data-state="gate_failed"], .pr-badge[data-state="warnings_open"], .pr-badge[data-state="conflict"] { color: var(--failed); }
 .task-path, .task-id, .task-phase, .task-duration, .task-turns { font-size: 11px; color: var(--muted); }
 .task-id { white-space: nowrap; }
 .task-phase { color: var(--secondary); }
@@ -150,6 +150,11 @@ h1 { font-size: 28px; font-weight: 650; margin-bottom: 19px; }
 .contract dl { display: grid; gap: 5px; }
 .contract dd { margin-inline-start: 0; color: var(--secondary); }
 .gate ul { margin: 0; padding-inline-start: 20px; }
+.review-warning { padding: 6px 0; overflow-wrap: anywhere; }
+.review-warning .warning-status { margin-inline-end: 6px; }
+.warning-status[data-status="open"] { color: var(--aborted); }
+.warning-status[data-status="handled"] { color: var(--running); }
+.warning-evidence { margin: 3px 0 0; color: var(--secondary); white-space: pre-wrap; overflow-wrap: anywhere; }
 .checks-heading { display: flex; gap: 8px; align-items: center; }
 .check-row { display: inline-grid; width: 100%; grid-template-columns: 62px minmax(0, 1fr) max-content; gap: 5px; align-items: center; padding: 5px 0; border-bottom: 1px solid var(--rule); overflow-wrap: anywhere; }
 .gate details > summary { cursor: pointer; display: block; }

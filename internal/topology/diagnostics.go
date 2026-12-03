@@ -1,6 +1,7 @@
 package topology
 
 import (
+	"fmt"
 	"io/fs"
 	"maps"
 	"os"
@@ -13,6 +14,7 @@ import (
 type Diagnostic struct {
 	Code    string   `json:"code"`
 	NodeID  string   `json:"node_id"`
+	Target  string   `json:"target,omitempty"`
 	Message string   `json:"message"`
 	Paths   []string `json:"paths,omitempty"`
 }
@@ -36,7 +38,7 @@ func Diagnose(t *Topology, repoRoot string) []Diagnostic {
 		}
 	}
 
-	var diagnostics []Diagnostic
+	diagnostics := slices.Concat(t.sourceDiagnostics, qualityDiagnostics(t, nodes, repoRoot))
 	for _, id := range ids {
 		n := nodes[id]
 		if len(n.Children) == 0 && incoming[id] && !outgoing[id] && !terminal(n) {
@@ -49,47 +51,98 @@ func Diagnose(t *Topology, repoRoot string) []Diagnostic {
 	if repoRoot != "" {
 		diagnostics = append(diagnostics, siblingDiagnostics(t, nodes, ids, repoRoot)...)
 	}
-	diagnostics = append(diagnostics, probeDiagnostics(t.Edges, nodes, ids)...)
 	return diagnostics
 }
 
-func probeDiagnostics(edges []Edge, nodes map[string]*Node, ids []string) []Diagnostic {
-	boundaries := make(map[string]map[string]bool)
-	add := func(id, peer string) {
-		if name, ok := externalBoundaryName(nodes, peer); ok {
-			if boundaries[id] == nil {
-				boundaries[id] = make(map[string]bool)
+func qualityDiagnostics(t *Topology, nodes map[string]*Node, repoRoot string) []Diagnostic {
+	var out []Diagnostic
+	add := func(code, node, target, message string, paths ...string) {
+		out = append(out, Diagnostic{Code: code, NodeID: node, Target: target, Message: message, Paths: paths})
+	}
+	if err := t.Verify.validate(); err != nil {
+		add("invalid_verify", "", "verify", err.Error())
+	}
+	for _, name := range t.AuxiliaryPaths {
+		if _, err := CompilePath(name); err != nil {
+			add("invalid_auxiliary_path", "", name, err.Error(), name)
+		}
+	}
+	incident, edgeIDs := make(map[string]bool), make(map[string]bool)
+	for i, raw := range t.Edges {
+		e := raw.withDefaults(i)
+		if blank(e.ID) || edgeIDs[e.ID] {
+			add("duplicate_or_blank_edge_id", "", e.ID, fmt.Sprintf("blank or duplicate edge id %q", e.ID))
+		}
+		edgeIDs[e.ID] = true
+		for _, id := range []string{e.From, e.To} {
+			if id != "external" && nodes[id] == nil {
+				add("unknown_edge_endpoint", "", e.ID, fmt.Sprintf("edge %q references unknown node %q", e.ID, id))
 			}
-			boundaries[id][name] = true
+		}
+		if e.From == e.To {
+			add("self_loop", "", e.ID, fmt.Sprintf("edge %q is a self-loop", e.ID))
+		} else if (e.From == "external" || nodes[e.From] != nil) && (e.To == "external" || nodes[e.To] != nil) {
+			incident[e.From], incident[e.To] = true, true
+		}
+		if e.Direction != "oneway" && e.Direction != "roundtrip" {
+			add("invalid_edge_direction", "", e.ID, fmt.Sprintf("edge %q has invalid direction %q", e.ID, e.Direction))
 		}
 	}
-	for _, e := range edges {
-		add(e.From, e.To)
-		add(e.To, e.From)
+	var root *os.Root
+	if repoRoot != "" {
+		root, _ = os.OpenRoot(repoRoot)
+		if root != nil {
+			defer root.Close()
+		}
 	}
-
-	var diagnostics []Diagnostic
-	for _, id := range ids {
-		n := nodes[id]
-		kind := strings.ToLower(n.Kind)
-		if len(n.Children) != 0 || strings.Contains(kind, "external") ||
-			strings.Contains(kind, "store") || strings.Contains(kind, "storage") {
-			continue
+	seen := make(map[string]bool)
+	var walk func([]Node, string)
+	walk = func(list []Node, parent string) {
+		for i, n := range list {
+			location := fmt.Sprintf("%s/%d", parent, i)
+			target := n.ID
+			if blank(n.ID) {
+				target = location
+			}
+			if blank(n.ID) || blank(n.Name) {
+				add("missing_node_field", n.ID, target, "node requires a nonempty id and name")
+			}
+			if seen[n.ID] && !blank(n.ID) {
+				add("duplicate_node_id", n.ID, target, fmt.Sprintf("duplicate node id %q", n.ID))
+			}
+			seen[n.ID] = true
+			switch strings.ToLower(strings.TrimSpace(n.Summary)) {
+			case "", "-", "todo", "tbd", "n/a", "placeholder", "待补充", "暂无":
+				add("vague_summary", n.ID, target, "describe the node's responsibility in summary")
+			}
+			if len(nodes) > 1 && len(n.Children) == 0 && !incident[n.ID] {
+				add("isolated_node", n.ID, target, "node has no connections")
+			}
+			if err := n.Verify.validate(); err != nil {
+				add("invalid_verify", n.ID, target, err.Error())
+			}
+			if n.Probe != nil && !n.Probe.valid() {
+				add("invalid_probe", n.ID, target, "probe requires a status and note when supplied")
+			}
+			for _, a := range n.Anchors {
+				if _, err := CompilePath(a.Path); err != nil {
+					add("invalid_anchor", n.ID, target, err.Error(), a.Path)
+					continue
+				}
+				if slices.ContainsFunc(a.Symbols, blank) {
+					add("blank_anchor_symbol", n.ID, target, "anchor contains a blank symbol", a.Path)
+				}
+				if root != nil && !strings.ContainsAny(a.Path, "*?") && !strings.HasSuffix(a.Path, "/") {
+					if info, err := root.Stat(a.Path); err != nil || !info.Mode().IsRegular() {
+						add("unmatched_anchor", n.ID, target, "anchor has no matching regular file", a.Path)
+					}
+				}
+			}
+			walk(n.Children, location)
 		}
-		dynamic, _ := n.Meta["dynamic"].(bool)
-		if (!dynamic && len(boundaries[id]) == 0) || n.Probe.valid() {
-			continue
-		}
-		message := "动态模块需声明探测状态。"
-		if names := slices.Sorted(maps.Keys(boundaries[id])); len(names) != 0 {
-			message = "关联外部边界：" + strings.Join(names, "、") + "。"
-		}
-		diagnostics = append(diagnostics, Diagnostic{
-			Code: "missing_dynamic_probe", NodeID: id,
-			Message: message + "请设置 probe.status 为 probed 或 unprobeable，并在 probe.note 中填写实测证据或未实测原因。",
-		})
 	}
-	return diagnostics
+	walk(t.Nodes, "nodes")
+	return out
 }
 
 func (p *ProbeSpec) valid() bool {

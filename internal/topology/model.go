@@ -6,11 +6,12 @@ const (
 )
 
 type Topology struct {
-	Legend         Legend      `json:"legend,omitzero" yaml:"legend,omitempty"`
-	Nodes          []Node      `json:"nodes" yaml:"nodes"`
-	Edges          []Edge      `json:"edges,omitempty" yaml:"edges,omitempty"`
-	Verify         *VerifySpec `json:"verify,omitempty" yaml:"verify,omitempty"`
-	AuxiliaryPaths []string    `json:"auxiliary_paths,omitempty" yaml:"auxiliary_paths,omitempty"`
+	Legend            Legend      `json:"legend,omitzero" yaml:"legend,omitempty"`
+	Nodes             []Node      `json:"nodes" yaml:"nodes"`
+	Edges             []Edge      `json:"edges,omitempty" yaml:"edges,omitempty"`
+	Verify            *VerifySpec `json:"verify,omitempty" yaml:"verify,omitempty"`
+	AuxiliaryPaths    []string    `json:"auxiliary_paths,omitempty" yaml:"auxiliary_paths,omitempty"`
+	sourceDiagnostics []Diagnostic
 }
 
 type Node struct {

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -34,20 +35,22 @@ const (
 func (s Status) Active() bool { return s == Queued || s == Running }
 
 type Snapshot struct {
-	ID          string    `json:"task_id"`
-	Title       string    `json:"title"`
-	Workdir     string    `json:"workdir"`
-	Status      Status    `json:"status"`
-	Phase       string    `json:"phase"`
-	CurrentTool string    `json:"current_tool"`
-	SessionID   string    `json:"session_id,omitempty"`
-	Concurrent  bool      `json:"concurrent_workdir_warning"`
-	CreatedAt   time.Time `json:"created_at"`
-	StartedAt   time.Time `json:"started_at,omitzero"`
-	FinishedAt  time.Time `json:"finished_at,omitzero"`
-	ElapsedSec  int64     `json:"elapsed_sec"`
-	Revision    uint64    `json:"revision"`
-	Round       int       `json:"round"`
+	ID                  string    `json:"task_id"`
+	Title               string    `json:"title"`
+	Workdir             string    `json:"workdir"`
+	Status              Status    `json:"status"`
+	Phase               string    `json:"phase"`
+	CurrentTool         string    `json:"current_tool"`
+	SessionID           string    `json:"session_id,omitempty"`
+	Concurrent          bool      `json:"concurrent_workdir_warning"`
+	ConcurrentNode      bool      `json:"concurrent_node_warning,omitempty"`
+	ConcurrentNodeTasks []string  `json:"concurrent_node_task_ids,omitempty"`
+	CreatedAt           time.Time `json:"created_at"`
+	StartedAt           time.Time `json:"started_at,omitzero"`
+	FinishedAt          time.Time `json:"finished_at,omitzero"`
+	ElapsedSec          int64     `json:"elapsed_sec"`
+	Revision            uint64    `json:"revision"`
+	Round               int       `json:"round"`
 	runner.Stats
 	Error        string `json:"error_message,omitempty"`
 	FinalResult  string `json:"final_result"`
@@ -74,9 +77,17 @@ type Event struct {
 
 type WaitResult struct {
 	Snapshot
-	RecentActions []string `json:"recent_actions"`
-	TimedOut      bool     `json:"timed_out"`
-	Hint          string   `json:"hint,omitempty"`
+	RecentActions []string   `json:"recent_actions"`
+	TimedOut      bool       `json:"timed_out"`
+	Hint          string     `json:"hint,omitempty"`
+	OtherTasks    []WaitTask `json:"other_tasks,omitempty"`
+}
+
+type WaitTask struct {
+	ID          string `json:"task_id"`
+	Status      Status `json:"status"`
+	Phase       string `json:"phase"`
+	CurrentTool string `json:"current_tool"`
 }
 
 type Inspection struct {
@@ -138,6 +149,7 @@ type round struct {
 	interrupted  bool
 	resultSeen   bool
 	resultFailed bool
+	finished     uint64
 }
 
 type task struct {
@@ -153,9 +165,11 @@ type task struct {
 	workspace      *worktree.Workspace
 	contract       *topology.Contract
 	report         *gate.Report
+	receipt        *gate.Report
 	verification   *gate.Report
 	reviewCancel   context.CancelFunc
 	conflict       *worktree.MergeResult
+	dispositions   map[string]gate.WarningDisposition
 	busy           bool
 }
 
@@ -166,11 +180,12 @@ type Manager struct {
 	workdirs   map[string]map[*task]struct{}
 	changed    chan struct{}
 	history    *os.File
+	historyErr error
 	closing    bool
 	workers    sync.WaitGroup
 	git        worktree.Git
-	nodes      map[nodeKey]string
 	verifyLogs string
+	completed  uint64
 }
 
 func New(executor Executor, historyPath string) (*Manager, error) {
@@ -179,7 +194,7 @@ func New(executor Executor, historyPath string) (*Manager, error) {
 
 func NewWithData(executor Executor, historyPath, dataDir string) (*Manager, error) {
 	m := &Manager{executor: executor, tasks: make(map[string]*task),
-		workdirs: make(map[string]map[*task]struct{}), changed: make(chan struct{}), nodes: make(map[nodeKey]string),
+		workdirs: make(map[string]map[*task]struct{}), changed: make(chan struct{}),
 		verifyLogs: filepath.Join(dataDir, "verify-logs")}
 	if historyPath != "" {
 		if err := m.loadHistory(historyPath); err != nil {
@@ -271,7 +286,6 @@ func (m *Manager) StartContext(ctx context.Context, req StartRequest) (Snapshot,
 	defer m.mu.Unlock()
 	if m.closing {
 		if t.workspace != nil {
-			m.releaseNode(t)
 			m.mu.Unlock()
 			cleanErr := m.git.Cleanup(context.WithoutCancel(ctx), *t.workspace, true)
 			m.mu.Lock()
@@ -314,9 +328,6 @@ func (m *Manager) Continue(id, prompt string, maxTurns *int) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
-	if err := m.claimNode(t); err != nil {
-		return Snapshot{}, err
-	}
 	if t.Isolated {
 		t.PRStatus, t.report, t.conflict = "unmerged", nil, nil
 	}
@@ -338,6 +349,17 @@ func (m *Manager) begin(t *task, prompt string, status Status) {
 	t.CurrentTool, t.Error, t.FinalResult = "", "", ""
 	t.Stats = runner.Stats{}
 	t.actions, t.activeTools = nil, nil
+	t.ConcurrentNodeTasks = nil
+	if t.NodeID != "" {
+		for _, other := range m.tasks {
+			if other != t && other.Status.Active() && other.NodeID == t.NodeID &&
+				workdirKey(other.RepoRoot) == workdirKey(t.RepoRoot) {
+				t.ConcurrentNodeTasks = append(t.ConcurrentNodeTasks, other.ID)
+			}
+		}
+		slices.Sort(t.ConcurrentNodeTasks)
+	}
+	t.ConcurrentNode = len(t.ConcurrentNodeTasks) != 0
 	if status == Running {
 		t.Phase, t.StartedAt = "thinking", time.Now()
 	}
@@ -411,14 +433,14 @@ func (m *Manager) execute(ctx context.Context, t *task, r *round, req runner.Req
 	}
 	m.transition(t, message)
 	r.final = t.waitResult(false)
+	m.completed++
+	r.finished = m.completed
 	close(r.done)
 	if r.redirect != "" && t.SessionID != "" && !m.closing {
 		t.maxTurns = 0
 		m.begin(t, r.redirect, Running)
 		warning := t.Concurrent
 		r.redirected = &warning
-	} else {
-		m.releaseNode(t)
 	}
 }
 
@@ -454,7 +476,12 @@ func (m *Manager) onEvent(t *task, r *round, e runner.Event) {
 		}
 	case runner.Result:
 		r.resultSeen, r.resultFailed = true, e.Failed
-		t.Stats, t.FinalResult = e.Stats, runner.Clip(e.Summary, runner.ResultLimit)
+		t.Stats = e.Stats
+		if r.interrupted {
+			e.Summary = "Claude Code stopped"
+		} else {
+			t.FinalResult = runner.Clip(e.Summary, runner.ResultLimit)
+		}
 	}
 	if t.Status == Running {
 		t.Phase, t.CurrentTool = "thinking", ""
@@ -474,8 +501,96 @@ func (m *Manager) record(t *task, event Event, saveSnapshot bool) {
 	event.Sequence, event.Round, event.Time = t.Revision, t.Round, time.Now()
 	t.events.add(event)
 	m.persist(t, event, saveSnapshot)
+	m.broadcast()
+}
+
+func (m *Manager) broadcast() {
 	close(m.changed)
 	m.changed = make(chan struct{})
+}
+
+const WaitTaskLimit = 32
+
+func (m *Manager) WaitAny(ctx context.Context, ids []string, timeout time.Duration) (WaitResult, error) {
+	if len(ids) == 0 || len(ids) > WaitTaskLimit {
+		return WaitResult{}, fmt.Errorf("task_ids must contain 1 to %d task IDs", WaitTaskLimit)
+	}
+	if len(ids) == 1 {
+		return m.Wait(ctx, ids[0], timeout)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	tasks := make([]*task, 0, len(ids))
+	rounds := make(map[*task]*round, len(ids))
+	for _, id := range ids {
+		t, err := m.find(id)
+		if err != nil {
+			return WaitResult{}, fmt.Errorf("task %q: %w", id, err)
+		}
+		if _, duplicate := rounds[t]; duplicate {
+			return WaitResult{}, errors.New("task_ids contains a duplicate ID")
+		}
+		tasks = append(tasks, t)
+		rounds[t] = t.current
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	timedOut := false
+	for {
+		var completed, failed, active WaitResult
+		var first uint64
+		others := make([]WaitTask, 0, len(tasks))
+		for _, t := range tasks {
+			view := t.waitResult(false)
+			var finished uint64
+			if r := rounds[t]; r != nil {
+				select {
+				case <-r.done:
+					view = r.final
+					finished = r.finished
+				default:
+				}
+			}
+			switch view.Status {
+			case Idle, Aborted:
+				if completed.ID == "" || finished < first ||
+					finished == first && view.FinishedAt.Before(completed.FinishedAt) {
+					completed, first = view, finished
+				}
+			case Failed:
+				if failed.ID == "" {
+					failed = view
+				}
+			default:
+				if active.ID == "" {
+					active = t.waitResult(true)
+				}
+			}
+			others = append(others, WaitTask{t.ID, t.Status, t.Phase, t.CurrentTool})
+		}
+		out := completed
+		if out.ID == "" && active.ID == "" {
+			out = failed
+		}
+		if out.ID == "" && timedOut {
+			out = active
+		}
+		if out.ID != "" {
+			out.OtherTasks = slices.DeleteFunc(others, func(task WaitTask) bool { return task.ID == out.ID })
+			return out, nil
+		}
+		changed := m.changed
+		m.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			m.mu.Lock()
+			return WaitResult{}, ctx.Err()
+		case <-timer.C:
+			timedOut = true
+		case <-changed:
+		}
+		m.mu.Lock()
+	}
 }
 
 func (t *task) snapshot() Snapshot {

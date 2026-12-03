@@ -327,16 +327,29 @@ func (g *Git) Diff(ctx context.Context, w Workspace, maxBytes int, observe func(
 		return Diff{}, err
 	}
 	defer cleanup()
-	base, err := run(ctx, w.Path, "", "merge-base", baseRef(w.Repo), "HEAD")
+	baseHead, err := run(ctx, w.Path, "", "rev-parse", "--verify", baseRef(w.Repo))
 	if err != nil {
 		return Diff{}, err
+	}
+	base, err := run(ctx, w.Path, "", "merge-base", line(baseHead), "HEAD")
+	canPreflight := err == nil
+	if err != nil {
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+			return Diff{}, err
+		}
+		base = []byte(w.BaseCommit)
 	}
 	args := []string{"diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color", "--ignore-submodules=none"}
 	raw, err := run(ctx, w.Path, index, append(slices.Clone(args), "--numstat", "-z", line(base), "--")...)
 	if err != nil {
 		return Diff{}, err
 	}
-	out := Diff{Files: make([]Change, 0)}
+	tree, err := run(ctx, w.Path, index, "write-tree")
+	if err != nil {
+		return Diff{}, err
+	}
+	out := Diff{Files: make([]Change, 0), TreeHash: line(tree), BaseHead: line(baseHead)}
 	for _, entry := range fields(raw) {
 		parts := strings.SplitN(entry, "\t", 3)
 		if len(parts) != 3 {
@@ -347,6 +360,16 @@ func (g *Git) Diff(ctx context.Context, w Workspace, maxBytes int, observe func(
 		out.Files = append(out.Files, Change{Path: parts[2], Added: add, Deleted: deleted, Binary: parts[0] == "-"})
 		out.Added += add
 		out.Deleted += deleted
+	}
+	out.PathErrors, err = checkPaths(ctx, w, index, line(base), out.Files)
+	if err != nil {
+		return out, err
+	}
+	if canPreflight && line(base) != out.BaseHead && len(out.Files) > 0 && len(out.PathErrors) == 0 {
+		out.Conflict = previewMerge(ctx, w.Path, out.BaseHead, out.TreeHash)
+		if err := ctx.Err(); err != nil {
+			return out, err
+		}
 	}
 	if observe != nil {
 		tracked, err := run(ctx, w.Path, index, "ls-files", "--cached", "-z")
@@ -364,6 +387,132 @@ func (g *Git) Diff(ctx context.Context, w Workspace, maxBytes int, observe func(
 		out.Patch, out.PatchTruncated, err = patch(ctx, w.Path, index, maxBytes, append(args, "--patch", line(base), "--")...)
 	}
 	return out, err
+}
+
+func linkedChange(name, linked string) bool {
+	if runtime.GOOS == "windows" {
+		name, linked = strings.ToLower(name), strings.ToLower(linked)
+	}
+	return name == linked || strings.HasPrefix(name, linked+"/") || strings.HasPrefix(linked, name+"/")
+}
+
+func checkPaths(ctx context.Context, w Workspace, index, base string, changes []Change) ([]string, error) {
+	var hard []string
+	if len(w.LinkedPaths) != 0 {
+		staged, err := run(ctx, w.Path, "", "diff", "--cached", "--name-only", "-z", "--")
+		if err != nil {
+			return nil, err
+		}
+		for _, linked := range w.LinkedPaths {
+			source, sourceErr := filepath.EvalSymlinks(filepath.Join(w.Root, filepath.FromSlash(linked)))
+			destination := filepath.Join(w.Path, filepath.FromSlash(linked))
+			resolved, resolveErr := filepath.EvalSymlinks(destination)
+			linkInfo, statErr := os.Lstat(destination)
+			if sourceErr != nil || resolveErr != nil || statErr != nil || linkInfo.Mode()&os.ModeSymlink == 0 ||
+				!within(w.Root, source) || !samePath(resolved, source) ||
+				slices.ContainsFunc(fields(staged), func(name string) bool { return linkedChange(name, linked) }) ||
+				slices.ContainsFunc(changes, func(c Change) bool { return linkedChange(c.Path, linked) }) {
+				hard = append(hard, fmt.Sprintf("shared linked path %q was modified", linked))
+			}
+		}
+	}
+	if len(changes) == 0 {
+		return hard, nil
+	}
+	links, err := run(ctx, w.Path, index, "diff", "--cached", "--raw", "--no-renames", "-z", base, "--")
+	if err != nil {
+		return nil, err
+	}
+	records := fields(links)
+	for i := 0; i+1 < len(records); i += 2 {
+		meta := strings.Fields(records[i])
+		if len(meta) < 2 || meta[1] != "120000" {
+			continue
+		}
+		name := records[i+1]
+		data, err := run(ctx, w.Path, index, "show", ":"+name)
+		if err != nil {
+			return nil, err
+		}
+		target := filepath.FromSlash(string(data))
+		destination := filepath.Join(w.Path, filepath.Dir(filepath.FromSlash(name)), target)
+		resolved, resolveErr := filepath.EvalSymlinks(destination)
+		if filepath.IsAbs(target) || filepath.VolumeName(target) != "" || !within(w.Path, destination) ||
+			resolveErr == nil && !within(w.Path, resolved) {
+			hard = append(hard, fmt.Sprintf("symlink %q escapes the task worktree", name))
+		}
+	}
+	return hard, nil
+}
+
+// merge-tree writes Git objects without changing refs, checkouts or indexes.
+// Older Git versions fall back to the conflict check in Merge.
+func previewMerge(ctx context.Context, dir, base, tree string) *MergeResult {
+	head, err := run(ctx, dir, "", "rev-parse", "--verify", "HEAD^{tree}")
+	if err != nil {
+		return nil
+	}
+	target := "HEAD"
+	if line(head) != tree {
+		ref, err := run(ctx, dir, "", "-c", "user.name=cc-gateway", "-c", "user.email=cc-gateway@local",
+			"commit-tree", tree, "-p", "HEAD", "-m", "cc-gateway merge preview", "--no-gpg-sign")
+		if err != nil {
+			return nil
+		}
+		target = line(ref)
+	}
+	var output capped
+	output.limit = 1 << 20
+	err = stream(ctx, dir, "", &output, "merge-tree", "--write-tree", "--name-only", "--messages", "-z", base, target)
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		return nil
+	}
+	records := fields(output.data.Bytes())
+	if len(records) < 2 {
+		return nil
+	}
+	result := &MergeResult{Status: "conflict"}
+	i := 1
+	for ; i < len(records) && records[i] != ""; i++ {
+		result.ConflictingFiles = append(result.ConflictingFiles, records[i])
+	}
+	const summaryLimit = 6000
+	summary := capped{limit: summaryLimit}
+	for i++; i < len(records); {
+		count, err := strconv.Atoi(records[i])
+		if err != nil || count < 0 || count > len(records)-i-3 {
+			break
+		}
+		i += count + 3
+		_, _ = io.WriteString(&summary, records[i-1])
+	}
+	for _, name := range result.ConflictingFiles {
+		if summary.data.Len() >= summaryLimit {
+			break
+		}
+		var blob capped
+		blob.limit = 256 << 10
+		if err := stream(ctx, dir, "", &blob, "cat-file", "blob", records[0]+":"+name); err != nil {
+			continue
+		}
+		lines := strings.Split(blob.data.String(), "\n")
+		inConflict := false
+		for _, line := range lines {
+			if strings.HasPrefix(line, "<<<<<<< ") {
+				if !inConflict {
+					_, _ = fmt.Fprintf(&summary, "\n--- %s\n", name)
+				}
+				inConflict = true
+			}
+			if inConflict {
+				_, _ = fmt.Fprintln(&summary, line)
+				inConflict = !strings.HasPrefix(line, ">>>>>>> ")
+			}
+		}
+	}
+	result.ConflictSummary = strings.ToValidUTF8(summary.data.String(), "?")
+	return result
 }
 
 type capped struct {
@@ -428,6 +577,12 @@ func diffLines(ctx context.Context, dir, index string, observe func(string), arg
 }
 
 func (g *Git) AutoCommit(ctx context.Context, w Workspace, message string) error {
+	return g.CommitSnapshot(ctx, w, message, false)
+}
+
+// CommitSnapshot can create a commit for a review that needs merge trailers
+// even though the task tree is unchanged.
+func (g *Git) CommitSnapshot(ctx context.Context, w Workspace, message string, allowEmpty bool) error {
 	if err := w.Check(ctx); err != nil {
 		return err
 	}
@@ -435,12 +590,12 @@ func (g *Git) AutoCommit(ctx context.Context, w Workspace, message string) error
 		return err
 	}
 	staged, err := run(ctx, w.Path, "", "diff", "--cached", "--name-only", "-z", "--")
-	if err != nil || len(staged) == 0 {
+	if err != nil || len(staged) == 0 && !allowEmpty {
 		return err
 	}
 	for _, name := range fields(staged) {
 		for _, link := range w.LinkedPaths {
-			if name == link || strings.HasPrefix(name, link+"/") {
+			if linkedChange(name, link) {
 				return fmt.Errorf("linked path %q is staged; unstage it before merging", name)
 			}
 		}
@@ -448,8 +603,24 @@ func (g *Git) AutoCommit(ctx context.Context, w Workspace, message string) error
 	if message == "" {
 		message = "cc-gateway: task " + w.ID
 	}
-	_, err = run(ctx, w.Path, "", "commit", "-m", message)
+	args := []string{"commit", "-m", message}
+	if allowEmpty {
+		args = append(args, "--allow-empty")
+	}
+	_, err = runWithIdentity(ctx, w.Path, args...)
 	return err
+}
+
+func runWithIdentity(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	var config []string
+	for _, setting := range []string{"user.name=cc-gateway", "user.email=cc-gateway@local"} {
+		key, _, _ := strings.Cut(setting, "=")
+		value, err := run(ctx, dir, "", "config", "--get", key)
+		if err != nil || strings.TrimSpace(string(value)) == "" {
+			config = append(config, "-c", setting)
+		}
+	}
+	return run(ctx, dir, "", append(config, args...)...)
 }
 
 // Merge expects the caller to hold the repository lock through commit, gate and merge.
@@ -514,7 +685,7 @@ func (g *Git) Merge(ctx context.Context, w Workspace, message string, verify fun
 		}
 		return cause
 	}
-	if _, err := run(mutation, dir, "", "merge", "--no-ff", "--no-commit", "--no-overwrite-ignore", "--", line(target)); err != nil {
+	if _, err := runWithIdentity(mutation, dir, "merge", "--no-ff", "--no-commit", "--no-overwrite-ignore", "--", line(target)); err != nil {
 		rollback, stop := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer stop()
 		conflicts, _ := run(rollback, dir, "", "diff", "--name-only", "--diff-filter=U", "-z", "--")
@@ -538,7 +709,7 @@ func (g *Git) Merge(ctx context.Context, w Workspace, message string, verify fun
 				return MergeResult{}, abort(err)
 			}
 		}
-		if _, err := run(mutation, dir, "", "commit", "--no-edit", "-m", message); err != nil {
+		if _, err := runWithIdentity(mutation, dir, "commit", "--no-edit", "-m", message); err != nil {
 			return MergeResult{}, abort(err)
 		}
 	} else if _, err := run(mutation, dir, "", "merge-base", "--is-ancestor", line(target), "HEAD"); err != nil {

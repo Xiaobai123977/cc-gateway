@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
-	"strings"
 	"testing"
 )
 
@@ -44,7 +43,7 @@ func TestFlowDeadEnd(t *testing.T) {
 			if err := tree.Validate(); err != nil {
 				t.Fatal(err)
 			}
-			found := Diagnose(tree, "")
+			found := slices.DeleteFunc(Diagnose(tree, ""), func(d Diagnostic) bool { return d.Code != "flow_dead_end" })
 			if !tt.warn {
 				if len(found) != 0 {
 					t.Fatalf("unexpected diagnostics: %+v", found)
@@ -59,24 +58,23 @@ func TestFlowDeadEnd(t *testing.T) {
 	}
 }
 
-func TestMissingDynamicProbe(t *testing.T) {
+func TestOptionalDynamicProbe(t *testing.T) {
 	probed := &ProbeSpec{Status: "probed", Note: "curl returned HTTP 200"}
 	unprobeable := &ProbeSpec{Status: "unprobeable", Note: "requires an interactive desktop"}
 	for _, tt := range []struct {
-		name     string
-		node     Node
-		edge     Edge
-		boundary string
-		warn     bool
+		name string
+		node Node
+		edge Edge
+		warn bool
 	}{
-		{name: "incoming", edge: Edge{From: "outside", To: "target", Layer: "wiring"}, boundary: "Claude CLI", warn: true},
-		{name: "outgoing", edge: Edge{From: "target", To: "outside"}, boundary: "Claude CLI", warn: true},
-		{name: "roundtrip", edge: Edge{From: "outside", To: "target", Direction: "roundtrip"}, boundary: "Claude CLI", warn: true},
-		{name: "legacy boundary", edge: Edge{From: "target", To: "external"}, boundary: "外部", warn: true},
-		{name: "explicit dynamic", node: Node{Meta: map[string]any{"dynamic": true}}, warn: true},
+		{name: "incoming", edge: Edge{From: "outside", To: "target", Layer: "wiring"}},
+		{name: "outgoing", edge: Edge{From: "target", To: "outside"}},
+		{name: "roundtrip", edge: Edge{From: "outside", To: "target", Direction: "roundtrip"}},
+		{name: "legacy boundary", edge: Edge{From: "target", To: "external"}},
+		{name: "explicit dynamic", node: Node{Meta: map[string]any{"dynamic": true}}},
 		{name: "boolean required", node: Node{Meta: map[string]any{"dynamic": "true"}}},
-		{name: "empty note", node: Node{Probe: &ProbeSpec{Status: "unprobeable", Note: " \t \n"}}, edge: Edge{From: "target", To: "outside"}, boundary: "Claude CLI", warn: true},
-		{name: "invalid status", node: Node{Probe: &ProbeSpec{Status: "pending", Note: "result"}}, edge: Edge{From: "target", To: "outside"}, boundary: "Claude CLI", warn: true},
+		{name: "empty note", node: Node{Probe: &ProbeSpec{Status: "unprobeable", Note: " \t \n"}}, edge: Edge{From: "target", To: "outside"}, warn: true},
+		{name: "invalid status", node: Node{Probe: &ProbeSpec{Status: "pending", Note: "result"}}, edge: Edge{From: "target", To: "outside"}, warn: true},
 		{name: "probed", node: Node{Probe: probed}, edge: Edge{From: "target", To: "outside"}},
 		{name: "unprobeable", node: Node{Probe: unprobeable}, edge: Edge{From: "target", To: "outside"}},
 		{name: "internal peer", edge: Edge{From: "target", To: "internal"}},
@@ -96,16 +94,15 @@ func TestMissingDynamicProbe(t *testing.T) {
 			if err := tree.Validate(); err != nil {
 				t.Fatal(err)
 			}
-			matches := slices.DeleteFunc(Diagnose(tree, ""), func(d Diagnostic) bool { return d.Code != "missing_dynamic_probe" })
+			matches := slices.DeleteFunc(Diagnose(tree, ""), func(d Diagnostic) bool { return d.Code != "invalid_probe" })
 			if !tt.warn {
 				if len(matches) != 0 {
 					t.Fatalf("unexpected diagnostics: %+v", matches)
 				}
 				return
 			}
-			if len(matches) != 1 || matches[0].NodeID != "target" ||
-				!strings.Contains(matches[0].Message, tt.boundary) || !strings.Contains(matches[0].Message, "probe.note") {
-				t.Fatalf("missing probe diagnostics: %+v", matches)
+			if len(matches) != 1 || matches[0].NodeID != "target" {
+				t.Fatalf("invalid probe diagnostics: %+v", matches)
 			}
 		})
 	}
@@ -133,7 +130,7 @@ func TestRepositoryProbeDeclarations(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, d := range Diagnose(tree, "../..") {
-		if d.Code == "missing_dynamic_probe" {
+		if d.Code == "invalid_probe" {
 			t.Errorf("%s: %s", d.NodeID, d.Message)
 		}
 	}
@@ -162,7 +159,7 @@ func TestUnclaimedSiblingFile(t *testing.T) {
 		if err := tree.Validate(); err != nil {
 			t.Fatal(err)
 		}
-		got := Diagnose(tree, repo)
+		got := slices.DeleteFunc(Diagnose(tree, repo), func(d Diagnostic) bool { return d.Code != "unclaimed_sibling_file" })
 		if len(want) == 0 {
 			if len(got) != 0 {
 				t.Fatalf("unexpected diagnostics: %+v", got)

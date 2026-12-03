@@ -14,7 +14,7 @@ import (
 
 // Version is the fallback when the build does not inject one. Release builds
 // set it with -ldflags "-X cc-gateway/internal/mcp.Version=<tag>".
-var Version = "0.8.0"
+var Version = "0.8.2"
 
 type startArgs struct {
 	Workdir        string   `json:"workdir" jsonschema:"Existing local directory for the Claude process"`
@@ -36,8 +36,9 @@ type continueArgs struct {
 }
 
 type waitArgs struct {
-	ID      string `json:"task_id"`
-	Timeout *int   `json:"timeout_sec,omitempty" jsonschema:"Wait from 0 to 55 seconds (default 25)"`
+	ID      string   `json:"task_id,omitempty"`
+	IDs     []string `json:"task_ids,omitempty" jsonschema:"Wait for the first finished round among up to 32 task IDs; use task_id for a single task"`
+	Timeout *int     `json:"timeout_sec,omitempty" jsonschema:"Wait from 0 to 55 seconds (default 25)"`
 }
 
 type inspectArgs struct {
@@ -55,14 +56,16 @@ type listArgs struct {
 }
 
 type started struct {
-	ID           string         `json:"task_id"`
-	Status       manager.Status `json:"status"`
-	Workdir      string         `json:"workdir"`
-	Concurrent   bool           `json:"concurrent_workdir_warning"`
-	Isolated     bool           `json:"isolated,omitempty"`
-	WorktreePath string         `json:"worktree_path,omitempty"`
-	Branch       string         `json:"branch,omitempty"`
-	NodeID       string         `json:"node_id,omitempty"`
+	ID                  string         `json:"task_id"`
+	Status              manager.Status `json:"status"`
+	Workdir             string         `json:"workdir"`
+	Concurrent          bool           `json:"concurrent_workdir_warning"`
+	Isolated            bool           `json:"isolated,omitempty"`
+	WorktreePath        string         `json:"worktree_path,omitempty"`
+	Branch              string         `json:"branch,omitempty"`
+	NodeID              string         `json:"node_id,omitempty"`
+	ConcurrentNode      bool           `json:"concurrent_node_warning,omitempty"`
+	ConcurrentNodeTasks []string       `json:"concurrent_node_task_ids,omitempty"`
 }
 
 type continued struct {
@@ -103,13 +106,13 @@ func Register(mux *http.ServeMux, tasks *manager.Manager) {
 
 func newServer(tasks *manager.Manager) *sdk.Server {
 	s := sdk.NewServer(&sdk.Implementation{Name: "cc-gateway", Version: Version}, nil)
-	add(s, "task_start", "Start a Claude Code task asynchronously, optionally in an isolated Git worktree.", func(ctx context.Context, args startArgs) (started, error) {
+	add(s, "task_start", "Start a Claude Code task asynchronously. Node tasks use independent worktrees and report same-node peers for review.", func(ctx context.Context, args startArgs) (started, error) {
 		t, err := tasks.StartContext(ctx, manager.StartRequest{
 			Workdir: args.Workdir, Prompt: args.Prompt, Title: args.Title,
 			PermissionMode: args.PermissionMode, MaxTurns: args.MaxTurns, SystemPrompt: args.SystemPrompt,
 			Isolate: args.Isolate, BaseBranch: args.BaseBranch, SymlinkPaths: args.SymlinkPaths, NodeID: args.NodeID,
 		})
-		return started{t.ID, t.Status, t.Workdir, t.Concurrent, t.Isolated, t.WorktreePath, t.Branch, t.NodeID}, err
+		return started{t.ID, t.Status, t.Workdir, t.Concurrent, t.Isolated, t.WorktreePath, t.Branch, t.NodeID, t.ConcurrentNode, t.ConcurrentNodeTasks}, err
 	})
 	add(s, "task_continue", "Resume a finished task with a captured session ID.", func(_ context.Context, args continueArgs) (continued, error) {
 		t, err := tasks.Continue(args.ID, args.Prompt, args.MaxTurns)
@@ -130,7 +133,10 @@ func newServer(tasks *manager.Manager) *sdk.Server {
 		}
 		return out, nil
 	})
-	add(s, "task_wait", "Wait for the current round to finish, or return progress on timeout.", func(ctx context.Context, args waitArgs) (manager.WaitResult, error) {
+	add(s, "task_wait", "Wait for one task or the first finished round in task_ids. Batch waits also return the other tasks' progress.", func(ctx context.Context, args waitArgs) (manager.WaitResult, error) {
+		if (args.ID == "") == (len(args.IDs) == 0) {
+			return manager.WaitResult{}, errors.New("specify exactly one of task_id or task_ids")
+		}
 		seconds := 25
 		if args.Timeout != nil {
 			if *args.Timeout < 0 {
@@ -138,7 +144,11 @@ func newServer(tasks *manager.Manager) *sdk.Server {
 			}
 			seconds = min(*args.Timeout, 55)
 		}
-		out, err := tasks.Wait(ctx, args.ID, time.Duration(seconds)*time.Second)
+		ids := args.IDs
+		if args.ID != "" {
+			ids = []string{args.ID}
+		}
+		out, err := tasks.WaitAny(ctx, ids, time.Duration(seconds)*time.Second)
 		if out.TimedOut {
 			out.FinalResult = ""
 		}

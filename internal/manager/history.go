@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"time"
 
@@ -16,16 +17,17 @@ import (
 )
 
 type historyRecord struct {
-	ID             string                `json:"task_id"`
-	Event          Event                 `json:"event"`
-	Task           *Snapshot             `json:"task,omitempty"`
-	PermissionMode string                `json:"permission_mode,omitempty"`
-	MaxTurns       int                   `json:"max_turns,omitempty"`
-	SystemPrompt   string                `json:"system_prompt,omitempty"`
-	Workspace      *worktree.Workspace   `json:"workspace,omitempty"`
-	Contract       *topology.Contract    `json:"contract,omitempty"`
-	Report         *gate.Report          `json:"gate_report,omitempty"`
-	Conflict       *worktree.MergeResult `json:"conflict,omitempty"`
+	ID             string                             `json:"task_id"`
+	Event          Event                              `json:"event"`
+	Task           *Snapshot                          `json:"task,omitempty"`
+	PermissionMode string                             `json:"permission_mode,omitempty"`
+	MaxTurns       int                                `json:"max_turns,omitempty"`
+	SystemPrompt   string                             `json:"system_prompt,omitempty"`
+	Workspace      *worktree.Workspace                `json:"workspace,omitempty"`
+	Contract       *topology.Contract                 `json:"contract,omitempty"`
+	Report         *gate.Report                       `json:"gate_report,omitempty"`
+	Conflict       *worktree.MergeResult              `json:"conflict,omitempty"`
+	Dispositions   map[string]gate.WarningDisposition `json:"warning_dispositions,omitempty"`
 }
 
 func (m *Manager) loadHistory(path string) error {
@@ -88,12 +90,21 @@ func (m *Manager) replayHistory(f *os.File) error {
 			t.permissionMode, t.maxTurns, t.systemPrompt = record.PermissionMode, record.MaxTurns, record.SystemPrompt
 			t.key = workdirKey(t.Workdir)
 			t.workspace, t.contract, t.report, t.conflict = record.Workspace, record.Contract, record.Report, record.Conflict
+			if t.report != nil && !t.report.CheckedAt.IsZero() {
+				t.receipt = t.report
+			}
 			if t.workspace != nil {
 				t.key = workdirKey(t.workspace.RunDir)
 			}
 		}
 		t.Revision = record.Event.Sequence
 		t.events.add(record.Event)
+		if len(record.Dispositions) > 0 {
+			if t.dispositions == nil {
+				t.dispositions = make(map[string]gate.WarningDisposition)
+			}
+			maps.Copy(t.dispositions, record.Dispositions)
+		}
 	}
 }
 
@@ -108,9 +119,36 @@ func (m *Manager) persist(t *task, event Event, saveSnapshot bool) {
 		record.PermissionMode, record.MaxTurns, record.SystemPrompt = t.permissionMode, t.maxTurns, t.systemPrompt
 		record.Workspace, record.Contract, record.Report, record.Conflict = t.workspace, t.contract, t.report, t.conflict
 	}
-	if err := json.NewEncoder(m.history).Encode(record); err != nil {
+	if err := m.writeHistory(record); err != nil {
 		slog.Error("write history", "error", err)
+	}
+}
+
+func (m *Manager) writeHistory(record historyRecord) error {
+	if m.historyErr != nil || m.history == nil {
+		return m.historyErr
+	}
+	if err := json.NewEncoder(m.history).Encode(record); err != nil {
+		m.historyErr = fmt.Errorf("write task history: %w", err)
 		_ = m.history.Close()
 		m.history = nil
+		return m.historyErr
 	}
+	return nil
+}
+
+func (m *Manager) persistDispositions(t *task, dispositions map[string]gate.WarningDisposition) error {
+	event := Event{Sequence: t.Revision + 1, Time: time.Now(), Round: t.Round, Kind: "warnings",
+		Summary: "warning dispositions recorded"}
+	if err := m.writeHistory(historyRecord{ID: t.ID, Event: event, Dispositions: dispositions}); err != nil {
+		return err
+	}
+	if t.dispositions == nil {
+		t.dispositions = make(map[string]gate.WarningDisposition)
+	}
+	maps.Copy(t.dispositions, dispositions)
+	t.Revision = event.Sequence
+	t.events.add(event)
+	m.broadcast()
+	return nil
 }

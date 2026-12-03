@@ -2,6 +2,9 @@ package gate
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
+	"slices"
 	"time"
 
 	"cc-gateway/internal/topology"
@@ -9,6 +12,7 @@ import (
 )
 
 type Report struct {
+	WarningSummary
 	Passed          bool                  `json:"passed"`
 	OutOfBounds     []string              `json:"out_of_bounds_files,omitempty"`
 	TopologyErrors  []string              `json:"topology_errors,omitempty"`
@@ -29,6 +33,63 @@ type Report struct {
 	VerifyError     string                `json:"verify_error,omitempty"`
 	VerifySteps     []StepResult          `json:"verify_steps"`
 	LogRun          string                `json:"log_run,omitempty"`
+}
+
+type WarningSummary struct {
+	HardErrors       []string  `json:"hard_errors"`
+	Warnings         []Warning `json:"warnings"`
+	OpenWarningCount int       `json:"open_warning_count"`
+}
+
+type WarningDisposition struct {
+	Action    string    `json:"action"`
+	Reason    string    `json:"reason"`
+	Actor     string    `json:"actor"`
+	TreeHash  string    `json:"tree_hash"`
+	HandledAt time.Time `json:"handled_at"`
+}
+
+type Warning struct {
+	ID          string              `json:"id"`
+	Code        string              `json:"code"`
+	Severity    string              `json:"severity"`
+	Target      string              `json:"target"`
+	Message     string              `json:"message"`
+	Evidence    []string            `json:"evidence"`
+	Status      string              `json:"status"`
+	Disposition *WarningDisposition `json:"disposition"`
+}
+
+func (r *Report) Warn(code, severity, target, message string, evidence ...string) {
+	hash := sha256.Sum256([]byte(code + ":" + target))
+	id := fmt.Sprintf("%x", hash[:8])
+	for i, w := range r.Warnings {
+		if w.ID == id {
+			w.Evidence = slices.Concat(w.Evidence, []string{message}, evidence)
+			r.Warnings[i] = w
+			return
+		}
+	}
+	r.Warnings = append(r.Warnings, Warning{
+		ID: id, Code: code, Severity: severity, Target: target, Message: message,
+		Evidence: append([]string{}, evidence...), Status: "open",
+	})
+}
+
+func (r *Report) ApplyDispositions(dispositions map[string]WarningDisposition) {
+	r.HardErrors = append([]string{}, r.HardErrors...)
+	r.Warnings = append([]Warning{}, r.Warnings...)
+	r.OpenWarningCount = 0
+	for i := range r.Warnings {
+		w := &r.Warnings[i]
+		w.Status, w.Disposition = "open", nil
+		if d, ok := dispositions[w.ID]; ok && r.TreeHash != "" && d.TreeHash == r.TreeHash {
+			w.Status, w.Disposition = "handled", &d
+		} else {
+			r.OpenWarningCount++
+		}
+	}
+	r.Passed = len(r.HardErrors) == 0 && r.OpenWarningCount == 0
 }
 
 type Check struct {
