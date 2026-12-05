@@ -419,3 +419,58 @@ func TestBroadAnchorAndExactSymbolCanOverlap(t *testing.T) {
 		t.Fatalf("overlapping anchors: %+v %v", merge, err)
 	}
 }
+
+func TestCommittedTopologyDependencies(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is required")
+	}
+	m, _, ctx := fixture(t, "")
+	dir := t.TempDir()
+	gitTest(t, dir, "init", "-b", "main")
+	gitTest(t, dir, "config", "user.name", "Gateway Test")
+	gitTest(t, dir, "config", "user.email", "gateway@example.invalid")
+	gitTest(t, dir, "config", "core.autocrlf", "false")
+	if err := os.MkdirAll(filepath.Join(dir, topology.Dir), 0700); err != nil {
+		t.Fatal(err)
+	}
+	put(t, dir, topology.DirJSONFile, `{"nodes":[{"id":"root","name":"Root","children":[{"id":"leaf","name":"Leaf"}]}]}`)
+	put(t, dir, topology.DirDepsJSONFile, `{"dependencies":[{"id":"go","kind":"runtime","name":"go","version":"1.25.0"}]}`)
+	gitTest(t, dir, "add", "-A")
+	gitTest(t, dir, "commit", "-m", "first dependency document")
+	first := gitTest(t, dir, "rev-parse", "HEAD")
+	repo, err := m.git.Detect(ctx, dir, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := committedTopologySource{ctx: ctx, git: &m.git, repo: repo, ref: first}
+	files, err := source.ListDir(topology.Dir)
+	if err != nil || !slices.Contains(files, topology.DirDepsJSONFile) {
+		t.Fatalf("committed dependency file was not listed: %v, %v", files, err)
+	}
+	read := func(ref string) *topology.Topology {
+		t.Helper()
+		tree, err := m.trackedTopology(ctx, repo, ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tree
+	}
+	tree := read(first)
+	if tree.DepsFile() != topology.DirDepsJSONFile || len(tree.Dependencies) != 1 || tree.Dependencies[0].ID != "go" ||
+		!slices.Contains(tree.SourceFiles(), topology.DirDepsJSONFile) {
+		t.Fatalf("committed dependencies: %q %+v %v", tree.DepsFile(), tree.Dependencies, tree.SourceFiles())
+	}
+	// Uncommitted working-tree edits must not leak into a historical read.
+	put(t, dir, topology.DirDepsJSONFile, `{"dependencies":[{"id":"go","kind":"runtime","name":"go","version":"1.25.0"},{"id":"git","kind":"cli","name":"git"}]}`)
+	if got := read(first); len(got.Dependencies) != 1 {
+		t.Fatalf("historical read used the working tree: %+v", got.Dependencies)
+	}
+	gitTest(t, dir, "add", "-A")
+	gitTest(t, dir, "commit", "-m", "add git dependency")
+	second := gitTest(t, dir, "rev-parse", "HEAD")
+	tree = read(second)
+	if len(tree.Dependencies) != 2 || tree.Dependencies[1].ID != "git" || tree.Dependencies[1].Kind != "cli" ||
+		tree.Dependencies[1].Version != "" {
+		t.Fatalf("updated committed dependencies: %+v", tree.Dependencies)
+	}
+}

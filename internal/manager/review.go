@@ -126,22 +126,25 @@ func (m *Manager) prepareWorkspace(ctx context.Context, t *task, req StartReques
 }
 
 type TopologyView struct {
-	RepoRoot       string                      `json:"repo_root"`
-	RootName       string                      `json:"-"`
-	Nodes          []topology.ViewNode         `json:"nodes"`
-	Legend         topology.Legend             `json:"legend"`
-	AuxiliaryPaths []string                    `json:"auxiliary_paths,omitempty"`
-	RelatedEdges   []topology.Edge             `json:"related_edges,omitempty"`
-	Diagnostics    []topology.Diagnostic       `json:"diagnostics,omitempty"`
-	Valid          *bool                       `json:"valid,omitempty"`
-	Errors         []string                    `json:"validation_errors,omitempty"`
-	Layout         string                      `json:"layout,omitempty"`
-	Granularity    string                      `json:"granularity,omitempty"`
-	ShardCount     int                         `json:"shard_count"`
-	Node           *topology.ViewNode          `json:"node,omitempty"`
-	Ancestors      []topology.NodeRef          `json:"ancestors,omitempty"`
-	PeerNames      map[string]topology.NodeRef `json:"peer_names,omitempty"`
-	RelatedInside  map[string]bool             `json:"related_inside,omitempty"`
+	RepoRoot        string                      `json:"repo_root"`
+	RootName        string                      `json:"-"`
+	Nodes           []topology.ViewNode         `json:"nodes"`
+	Legend          topology.Legend             `json:"legend"`
+	AuxiliaryPaths  []string                    `json:"auxiliary_paths,omitempty"`
+	RelatedEdges    []topology.Edge             `json:"related_edges,omitempty"`
+	Diagnostics     []topology.Diagnostic       `json:"diagnostics,omitempty"`
+	Valid           *bool                       `json:"valid,omitempty"`
+	Errors          []string                    `json:"validation_errors,omitempty"`
+	Layout          string                      `json:"layout,omitempty"`
+	Granularity     string                      `json:"granularity,omitempty"`
+	ShardCount      int                         `json:"shard_count"`
+	DepsFile        string                      `json:"deps_file,omitempty"`
+	DependencyCount int                         `json:"dependency_count"`
+	Dependencies    []topology.Dependency       `json:"dependencies,omitempty"`
+	Node            *topology.ViewNode          `json:"node,omitempty"`
+	Ancestors       []topology.NodeRef          `json:"ancestors,omitempty"`
+	PeerNames       map[string]topology.NodeRef `json:"peer_names,omitempty"`
+	RelatedInside   map[string]bool             `json:"related_inside,omitempty"`
 	topology.Projection
 }
 
@@ -169,6 +172,7 @@ func (m *Manager) TopologyView(ctx context.Context, dir, id string, depth int, v
 	tree := index.Tree()
 	stats := index.Stats()
 	out.Layout, out.Granularity, out.ShardCount = stats.Layout, stats.Granularity, stats.ShardCount
+	out.DepsFile, out.DependencyCount = stats.DepsFile, stats.DependencyCount
 	if len(tree.Nodes) == 1 {
 		out.RootName = tree.Nodes[0].Name
 	}
@@ -176,6 +180,9 @@ func (m *Manager) TopologyView(ctx context.Context, dir, id string, depth int, v
 	out.Nodes, out.Node, out.Ancestors, err = index.View(id, depth, func(id string) bool { return occupied[id] })
 	if err != nil {
 		return out, err
+	}
+	if id != "" {
+		out.Dependencies = index.SubtreeDeps(id)
 	}
 	out.Legend = index.Legend()
 	out.AuxiliaryPaths = tree.AuxiliaryPaths

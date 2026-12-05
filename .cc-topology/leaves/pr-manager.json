@@ -162,13 +162,21 @@
   ],
   "edges": [
     {
+      "id": "pr-manager-pr-workspace->git-worktree-worktree-create@control",
+      "from": "pr-manager-pr-workspace",
+      "to": "git-worktree-worktree-create",
+      "layer": "control",
+      "direction": "oneway",
+      "label": "读取基准提交中的拓扑与外部依赖清单"
+    },
+    {
       "id": "pr-manager-pr-topology-view->topology-engine-topo-index-cache@data",
       "from": "pr-manager-pr-topology-view",
       "to": "topology-engine-topo-index-cache",
       "layer": "data",
       "direction": "roundtrip",
-      "label": "加载当前仓库的分片索引",
-      "response": "层级视图与连线投影所用索引"
+      "label": "加载分片索引并解析节点继承的外部依赖",
+      "response": "层级视图、连线投影与依赖摘要所用索引"
     },
     {
       "id": "pr-manager->worker-review@control#36",

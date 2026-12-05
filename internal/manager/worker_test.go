@@ -73,7 +73,8 @@ func TestWorkerHistoryRestoresScopeAndRejectsStaleSubmission(t *testing.T) {
 	checkProtocol := func(prompt string) {
 		t.Helper()
 		if strings.Contains(prompt, bin) || !strings.Contains(prompt, `"$CC_GATEWAY_BIN" worker`) ||
-			!strings.Contains(prompt, `& $env:CC_GATEWAY_BIN worker`) || !strings.Contains(prompt, "installation, source, or data directories") {
+			!strings.Contains(prompt, `& $env:CC_GATEWAY_BIN worker`) || !strings.Contains(prompt, "installation, source, or data directories") ||
+			!strings.Contains(prompt, "worker topology --mode deps") || !strings.Contains(prompt, ".cc-topology/dependencies.json") {
 			t.Fatalf("worker prompt: %s", prompt)
 		}
 	}

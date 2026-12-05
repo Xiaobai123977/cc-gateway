@@ -47,7 +47,7 @@
       "to": "topology-query-topo-query-entry",
       "layer": "control",
       "direction": "roundtrip",
-      "label": "凭轮次令牌查询任务拓扑"
+      "label": "凭轮次令牌查询任务拓扑与外部依赖"
     }
   ]
 }

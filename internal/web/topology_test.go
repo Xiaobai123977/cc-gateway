@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -303,7 +304,12 @@ func TestDirectoryTopologyHTTPNavigationAndSearch(t *testing.T) {
 		topology.DirJSONFile:                `{"granularity":"leaf","nodes":[{"id":"root","name":"Root","summary":"Architecture","children":[{"id":"module","name":"Module","summary":"Implementation"}]},{"id":"peer","name":"Peer","kind":"external","summary":"Client"}]}`,
 		topology.LeavesDir + "/module.json": `{"parent":"module","nodes":[{"id":"leaf","name":"CompilePath","kind":"symbol","code_anchors":[{"path":"source.go","symbols":["CompilePath"],"lines":[[3,3]]}]}],"edges":[{"from":"peer","to":"leaf","direction":"roundtrip"}]}`,
 		topology.DirProbeJSONFile:           `{"nodes":{"leaf":{"status":"probed","note":"directory probe"}}}`,
-		"source.go":                         "package fixture\n\nfunc CompilePath() {}\n",
+		topology.DirDepsJSONFile: `{"dependencies":[` +
+			`{"id":"go","kind":"runtime","name":"go","version":"1.25.0"},` +
+			`{"id":"user32","kind":"native_lib","name":"user32.dll","platforms":["windows"],"probeability":"platform_only","consumers":["leaf"]},` +
+			`{"id":"yaml","kind":"library","name":"gopkg.in/yaml.v3","version":"v3.0.1","manifest":"go.mod","consumers":["module"]},` +
+			`{"id":"git","kind":"cli","name":"git","consumers":["peer"]}]}`,
+		"source.go": "package fixture\n\nfunc CompilePath() {}\n",
 	} {
 		if err := os.WriteFile(filepath.Join(dir, file), []byte(data), 0600); err != nil {
 			t.Fatal(err)
@@ -328,20 +334,94 @@ func TestDirectoryTopologyHTTPNavigationAndSearch(t *testing.T) {
 			t.Fatalf("%s: %d %s, %v", endpoint, res.Code, res.Body, err)
 		}
 	}
+	dependencyIDs := func(deps []topology.Dependency) []string {
+		ids := make([]string, len(deps))
+		for i := range deps {
+			ids[i] = deps[i].ID
+		}
+		return ids
+	}
+	dependencyViewIDs := func(views []topology.DependencyView) []string {
+		ids := make([]string, len(views))
+		for i := range views {
+			ids[i] = views[i].ID
+		}
+		return ids
+	}
 	var root manager.TopologyView
 	get("/api/topology", "&depth=1", &root)
 	if root.Layout != "directory" || root.Granularity != "leaf" || root.ShardCount != 1 ||
 		len(root.Nodes) != 2 || root.Nodes[0].ChildCount != 1 || root.Nodes[0].LeafCount != 1 ||
 		root.Nodes[0].Isolated || len(root.Nodes[0].Children) != 0 || root.Nodes[0].SourceFile != topology.DirJSONFile ||
-		len(root.Nodes[0].Shards) != 1 {
+		len(root.Nodes[0].Shards) != 1 ||
+		root.DepsFile != topology.DirDepsJSONFile || root.DependencyCount != 4 || len(root.Dependencies) != 0 {
 		t.Fatalf("shallow view: %+v", root)
 	}
 	var drill manager.TopologyView
 	get("/api/topology", "&depth=1&node_id=leaf", &drill)
 	if drill.Node == nil || drill.Node.Probe == nil || drill.Node.Probe.Note != "directory probe" ||
 		len(drill.Nodes) != 0 || len(drill.Ancestors) != 2 || drill.Ancestors[1].ID != "module" ||
-		len(drill.RelatedEdges) != 1 || drill.PeerNames["peer"].Name != "Peer" || !drill.RelatedInside["leaf"] {
+		len(drill.RelatedEdges) != 1 || drill.PeerNames["peer"].Name != "Peer" || !drill.RelatedInside["leaf"] ||
+		drill.DependencyCount != 4 || !slices.Equal(dependencyIDs(drill.Dependencies), []string{"go", "user32", "yaml"}) {
 		t.Fatalf("detail view: %+v", drill)
+	}
+	var peer manager.TopologyView
+	get("/api/topology", "&depth=1&node_id=peer", &peer)
+	if peer.DependencyCount != 4 || !slices.Equal(dependencyIDs(peer.Dependencies), []string{"go", "git"}) {
+		t.Fatalf("peer dependencies: %+v", peer)
+	}
+	type depsPage struct {
+		Mode         string                    `json:"mode"`
+		Total        int                       `json:"total"`
+		Limit        int                       `json:"limit"`
+		Offset       int                       `json:"offset"`
+		NextOffset   int                       `json:"next_offset"`
+		Truncated    bool                      `json:"truncated"`
+		DepsByKind   map[string]int            `json:"deps_by_kind"`
+		Dependencies []topology.DependencyView `json:"dependencies"`
+	}
+	var allDeps depsPage
+	get("/api/topology/dependencies", "", &allDeps)
+	if allDeps.Mode != "deps" || allDeps.Total != 4 || allDeps.Limit != 20 || allDeps.Offset != 0 ||
+		len(allDeps.Dependencies) != 4 || allDeps.DepsByKind["native_lib"] != 1 ||
+		allDeps.Dependencies[0].SourceFile != topology.DirDepsJSONFile ||
+		len(allDeps.Dependencies[1].ConsumerNodes) != 1 || allDeps.Dependencies[1].ConsumerNodes[0].ID != "leaf" {
+		t.Fatalf("dependencies endpoint: %+v", allDeps)
+	}
+	var native depsPage
+	get("/api/topology/dependencies", "&kind=native_lib", &native)
+	if native.Total != 1 || len(native.Dependencies) != 1 || native.Dependencies[0].ID != "user32" ||
+		native.Dependencies[0].Kind != "native_lib" || len(native.Dependencies[0].ConsumerNodes) != 1 ||
+		native.Dependencies[0].ConsumerNodes[0].Name != "CompilePath" {
+		t.Fatalf("kind-filtered dependencies: %+v", native)
+	}
+	var keyword depsPage
+	get("/api/topology/dependencies", "&q=yaml", &keyword)
+	if keyword.Total != 1 || len(keyword.Dependencies) != 1 || keyword.Dependencies[0].ID != "yaml" {
+		t.Fatalf("keyword dependencies: %+v", keyword)
+	}
+	var scoped depsPage
+	get("/api/topology/dependencies", "&node_id=peer", &scoped)
+	if scoped.Total != 2 || !slices.Equal(dependencyViewIDs(scoped.Dependencies), []string{"go", "git"}) {
+		t.Fatalf("node-scoped dependencies: %+v", scoped)
+	}
+	var paged depsPage
+	get("/api/topology/dependencies", "&limit=1&offset=1", &paged)
+	if paged.Total != 4 || len(paged.Dependencies) != 1 || paged.Offset != 1 || paged.NextOffset != 2 || !paged.Truncated ||
+		paged.Dependencies[0].ID != "user32" {
+		t.Fatalf("paged dependencies: %+v", paged)
+	}
+	for _, query := range []string{"&kind=bogus", "&limit=x", "&offset=-1", "&node_id=missing"} {
+		res := httptest.NewRecorder()
+		mux.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/api/topology/dependencies?workdir="+url.QueryEscape(dir)+query, nil))
+		if res.Code != http.StatusBadRequest {
+			t.Fatalf("invalid dependencies query %s: HTTP %d, %s", query, res.Code, res.Body)
+		}
+	}
+	missing := httptest.NewRecorder()
+	mux.ServeHTTP(missing, httptest.NewRequest(http.MethodGet, "/api/topology/dependencies", nil))
+	if missing.Code != http.StatusBadRequest {
+		t.Fatalf("dependencies without workdir: HTTP %d, %s", missing.Code, missing.Body)
 	}
 	for _, query := range []string{"&q=CompilePath", "&symbol=CompilePath", "&path=source.go&line=3"} {
 		var results manager.TopologyQueryResult

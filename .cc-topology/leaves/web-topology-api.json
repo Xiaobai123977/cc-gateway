@@ -46,8 +46,8 @@
       "to": "topology-query-topo-query-entry",
       "layer": "control",
       "direction": "roundtrip",
-      "label": "搜索接口按关键词、路径或符号查询索引",
-      "response": "匹配叶子、祖先链与来源分片"
+      "label": "搜索与依赖接口分页查询索引",
+      "response": "匹配叶子、祖先链、依赖与来源分片"
     },
     {
       "id": "web-topology-api->recent-repos@data#26",

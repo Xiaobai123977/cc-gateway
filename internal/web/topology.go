@@ -73,6 +73,32 @@ func registerTopology(mux *http.ServeMux, tasks *manager.Manager, repos *RecentR
 		}
 		writeTopologyJSON(w, http.StatusOK, result)
 	})
+	mux.HandleFunc("GET /api/topology/dependencies", func(w http.ResponseWriter, r *http.Request) {
+		query := r.URL.Query()
+		opts := topology.QueryOptions{
+			Mode: "deps", Workdir: query.Get("workdir"), NodeID: query.Get("node_id"),
+			Kind: query.Get("kind"), Query: query.Get("q"),
+		}
+		for _, option := range []struct {
+			name   string
+			target *int
+		}{{"limit", &opts.Limit}, {"offset", &opts.Offset}} {
+			if value := query.Get(option.name); value != "" {
+				number, err := strconv.Atoi(value)
+				if err != nil {
+					writeTopologyError(w, http.StatusBadRequest, option.name+" must be an integer")
+					return
+				}
+				*option.target = number
+			}
+		}
+		result, err := tasks.QueryTopology(r.Context(), opts)
+		if err != nil {
+			writeTopologyError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeTopologyJSON(w, http.StatusOK, result)
+	})
 	mux.HandleFunc("GET /api/topology/repos", func(w http.ResponseWriter, r *http.Request) {
 		writeTopologyJSON(w, http.StatusOK, repos.List())
 	})

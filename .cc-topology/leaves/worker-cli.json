@@ -71,7 +71,7 @@
       "to": "worker-api-worker-api-route",
       "layer": "data",
       "direction": "roundtrip",
-      "label": "凭当前轮次令牌发起回环请求"
+      "label": "凭当前轮次令牌查询拓扑与外部依赖或提交"
     }
   ]
 }
