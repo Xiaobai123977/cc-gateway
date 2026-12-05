@@ -1,0 +1,244 @@
+{
+  "dependencies": [
+    {
+      "id": "runtime-go",
+      "kind": "runtime",
+      "name": "Go",
+      "version": "1.25.0",
+      "phase": "runtime",
+      "manifest": "go.mod",
+      "consumers": [
+        "gateway"
+      ],
+      "probeability": "local",
+      "note": "go.mod 的 go 指令声明的最低 Go 版本；构建与验收需要本机 Go 工具链，发布二进制静态链接。"
+    },
+    {
+      "id": "library-go-sdk",
+      "kind": "library",
+      "name": "github.com/modelcontextprotocol/go-sdk",
+      "version": "v1.8.0",
+      "phase": "runtime",
+      "manifest": "go.mod",
+      "consumers": [
+        "mcp",
+        "stdio"
+      ],
+      "probeability": "local",
+      "note": "MCP 服务端与 stdio 桥接使用的官方 Go SDK。"
+    },
+    {
+      "id": "library-x-sys",
+      "kind": "library",
+      "name": "golang.org/x/sys",
+      "version": "v0.41.0",
+      "phase": "runtime",
+      "platforms": [
+        "windows"
+      ],
+      "manifest": "go.mod",
+      "consumers": [
+        "windows-tray",
+        "drift-gate",
+        "claude-runner",
+        "git-worktree"
+      ],
+      "probeability": "local",
+      "note": "仅 Windows 构建标签文件直接导入；claude-runner 与 git-worktree 通过 subprocess.HideWindow 间接使用。"
+    },
+    {
+      "id": "library-yaml-v3",
+      "kind": "library",
+      "name": "gopkg.in/yaml.v3",
+      "version": "v3.0.1",
+      "phase": "runtime",
+      "manifest": "go.mod",
+      "consumers": [
+        "topology-engine"
+      ],
+      "probeability": "local",
+      "note": "YAML 拓扑与探测台账的解析。"
+    },
+    {
+      "id": "native-user32",
+      "kind": "native_lib",
+      "name": "user32.dll",
+      "phase": "runtime",
+      "platforms": [
+        "windows"
+      ],
+      "consumers": [
+        "windows-tray"
+      ],
+      "probeability": "platform_only",
+      "note": "托盘窗口、消息循环与剪贴板 API。"
+    },
+    {
+      "id": "native-shell32",
+      "kind": "native_lib",
+      "name": "shell32.dll",
+      "phase": "runtime",
+      "platforms": [
+        "windows"
+      ],
+      "consumers": [
+        "windows-tray"
+      ],
+      "probeability": "platform_only",
+      "note": "托盘图标通知与 ShellExecuteW 打开默认浏览器。"
+    },
+    {
+      "id": "native-kernel32",
+      "kind": "native_lib",
+      "name": "kernel32.dll",
+      "phase": "runtime",
+      "platforms": [
+        "windows"
+      ],
+      "consumers": [
+        "windows-tray",
+        "drift-gate"
+      ],
+      "probeability": "platform_only",
+      "note": "托盘模块句柄、控制台附加与剪贴板内存，另有进程树 ResumeThread。"
+    },
+    {
+      "id": "native-ntdll",
+      "kind": "native_lib",
+      "name": "ntdll.dll",
+      "phase": "runtime",
+      "platforms": [
+        "windows"
+      ],
+      "consumers": [
+        "windows-tray"
+      ],
+      "probeability": "platform_only",
+      "note": "剪贴板写入使用 RtlMoveMemory。"
+    },
+    {
+      "id": "cli-git",
+      "kind": "cli",
+      "name": "git",
+      "phase": "runtime",
+      "consumers": [
+        "git-worktree",
+        "pr-manager"
+      ],
+      "probeability": "local",
+      "note": "worktree 包以受控的 git -c 参数执行检出、差异、提交与合并；pr-manager 通过它推进基准分支。"
+    },
+    {
+      "id": "cli-claude",
+      "kind": "cli",
+      "name": "claude",
+      "phase": "runtime",
+      "consumers": [
+        "claude-runner"
+      ],
+      "probeability": "external_required",
+      "note": "默认从 PATH 解析 claude，Windows 需落到原生 claude.exe，可用 --claude 指定；本轮未调用外部 Claude。模型服务由该 CLI 自行访问。"
+    },
+    {
+      "id": "cli-cmd-exe",
+      "kind": "cli",
+      "name": "cmd.exe",
+      "phase": "runtime",
+      "platforms": [
+        "windows"
+      ],
+      "consumers": [
+        "drift-gate"
+      ],
+      "probeability": "local",
+      "note": "Windows 下拓扑 verify 的 command 步骤通过 cmd.exe /D /S /C 执行。"
+    },
+    {
+      "id": "cli-sh",
+      "kind": "cli",
+      "name": "sh",
+      "phase": "runtime",
+      "platforms": [
+        "linux",
+        "darwin"
+      ],
+      "consumers": [
+        "drift-gate"
+      ],
+      "probeability": "platform_only",
+      "note": "非 Windows 下拓扑 verify 的 command 步骤通过 sh -c 执行。"
+    },
+    {
+      "id": "cli-xdg-open",
+      "kind": "cli",
+      "name": "xdg-open",
+      "phase": "runtime",
+      "platforms": [
+        "linux"
+      ],
+      "consumers": [
+        "service-controller"
+      ],
+      "probeability": "platform_only",
+      "note": "Linux 下托盘或 --open 打开仪表盘。"
+    },
+    {
+      "id": "cli-macos-open",
+      "kind": "cli",
+      "name": "open",
+      "phase": "runtime",
+      "platforms": [
+        "darwin"
+      ],
+      "consumers": [
+        "service-controller"
+      ],
+      "probeability": "platform_only",
+      "note": "macOS 下托盘或 --open 打开仪表盘；Windows 改用 shell32 的 ShellExecuteW。"
+    },
+    {
+      "id": "env-cc-gateway-url",
+      "kind": "env",
+      "name": "CC_GATEWAY_URL",
+      "phase": "runtime",
+      "consumers": [
+        "worker-cli"
+      ],
+      "probeability": "local",
+      "note": "网关回环基址，由任务轮次注入子任务环境；清单不记录具体值。"
+    },
+    {
+      "id": "env-cc-gateway-task-id",
+      "kind": "env",
+      "name": "CC_GATEWAY_TASK_ID",
+      "phase": "runtime",
+      "consumers": [
+        "worker-cli"
+      ],
+      "probeability": "local",
+      "note": "当前子任务轮次 ID，由任务轮次注入；清单不记录具体值。"
+    },
+    {
+      "id": "env-cc-gateway-worker-token",
+      "kind": "env",
+      "name": "CC_GATEWAY_WORKER_TOKEN",
+      "phase": "runtime",
+      "consumers": [
+        "worker-cli"
+      ],
+      "probeability": "local",
+      "note": "子任务回环 API 凭据，由任务轮次注入；禁止在拓扑或文档中记录具体值。"
+    },
+    {
+      "id": "env-cc-gateway-bin",
+      "kind": "env",
+      "name": "CC_GATEWAY_BIN",
+      "phase": "runtime",
+      "consumers": [
+        "worker-cli"
+      ],
+      "probeability": "local",
+      "note": "网关可执行文件路径，供子任务 worker CLI 与编辑 Hook 调用；值由网关注入。"
+    }
+  ]
+}
