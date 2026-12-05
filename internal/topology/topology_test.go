@@ -8,30 +8,6 @@ import (
 	"testing"
 )
 
-func TestMergePathOwnersAndDownstream(t *testing.T) {
-	hidden := false
-	tree := &Topology{
-		Nodes: []Node{
-			{ID: "parent", Children: []Node{{ID: "alpha", Anchors: []Anchor{{Path: "src/a.go"}}}}},
-			{ID: "downstream"}, {ID: "hidden"}, {ID: "later"}, {ID: "upstream"},
-		},
-		Edges: []Edge{
-			{From: "upstream", To: "alpha", Layer: "data", Direction: "roundtrip"},
-			{From: "alpha", To: "downstream", Layer: "control"},
-			{From: "alpha", To: "hidden", Layer: "data"},
-			{From: "downstream", To: "later", Layer: "control"},
-		},
-		Legend: Legend{EdgeLayers: map[string]EdgeLayer{"data": {DefaultVisible: &hidden}}},
-	}
-	owners, unowned := PathOwners([]string{"src/a_test.go", "docs.md", "src/a_test.go"}, tree)
-	if !unowned || !slices.Equal(owners, []string{"alpha"}) || !BoundNodes(tree, []string{"parent"})["alpha"] {
-		t.Fatalf("path ownership: %v, unowned=%v", owners, unowned)
-	}
-	if got := DownstreamNodes(owners, tree); !slices.Equal(got, []string{"alpha", "downstream", "hidden"}) {
-		t.Fatalf("downstream: %v", got)
-	}
-}
-
 func TestNodeContextDynamicVerification(t *testing.T) {
 	tree := &Topology{
 		Nodes: []Node{

@@ -12,6 +12,7 @@ import (
 )
 
 func TestDirectoryShardWorkerScope(t *testing.T) {
+	t.Parallel()
 	m, executor, ctx := fixture(t, "")
 	m.ConfigureWorker("http://127.0.0.1:8000", "cc-gateway")
 	repo := repoFixture(t, false)
@@ -52,6 +53,7 @@ func TestDirectoryShardWorkerScope(t *testing.T) {
 }
 
 func TestWorkerHistoryRestoresScopeAndRejectsStaleSubmission(t *testing.T) {
+	t.Parallel()
 	history := filepath.Join(t.TempDir(), "history.jsonl")
 	m, executor, ctx := fixture(t, history)
 	bin, err := os.Executable()
@@ -121,6 +123,7 @@ func TestWorkerHistoryRestoresScopeAndRejectsStaleSubmission(t *testing.T) {
 }
 
 func TestNonIsolatedSubmissionBecomesStaleAfterEdit(t *testing.T) {
+	t.Parallel()
 	m, executor, ctx := fixture(t, "")
 	m.ConfigureWorker("http://127.0.0.1:8000", "cc-gateway")
 	dir := t.TempDir()
@@ -140,6 +143,7 @@ func TestNonIsolatedSubmissionBecomesStaleAfterEdit(t *testing.T) {
 }
 
 func TestNonIsolatedSettingsCleanupDoesNotFailRound(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []struct {
 		name  string
 		block bool

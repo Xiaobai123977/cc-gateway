@@ -2,7 +2,6 @@ package gate
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -40,7 +39,7 @@ func TestDependencyDriftTriggerPolicy(t *testing.T) {
 			warnings := dependencyWarnings(report)
 			if testCase.warn {
 				for _, target := range []string{"dep:untracked:go.mod:go", "dep:untracked:go.mod:example.com/lib"} {
-					if warning, ok := warnings[target]; !ok || warning.Severity != "medium" || !warning.Persistable() {
+					if warning, ok := warnings[target]; !ok || warning.Severity != "medium" {
 						t.Fatalf("missing %s: %+v", target, warnings)
 					}
 				}
@@ -111,14 +110,14 @@ var (
 		t.Fatalf("targets: %v, want %v", targets, want)
 	}
 	untracked := warnings["dep:untracked:package.json:cross-manifest"]
-	if untracked.Code != topologyQualityCode || untracked.Severity != "medium" || !untracked.Persistable() {
+	if untracked.Code != topologyQualityCode || untracked.Severity != "medium" {
 		t.Fatalf("untracked warning: %+v", untracked)
 	}
 	if !slices.Contains(untracked.Evidence, "manifest: package.json") || !slices.Contains(untracked.Evidence, "version: 1.0.0") {
 		t.Fatalf("untracked evidence: %+v", untracked.Evidence)
 	}
 	stale := warnings["dep:stale:lib-cross"]
-	if stale.Severity != "low" || !stale.Persistable() ||
+	if stale.Severity != "low" ||
 		!slices.Contains(stale.Evidence, "manifest: go.mod") || !slices.Contains(stale.Evidence, "expected: library cross-manifest") {
 		t.Fatalf("stale warning: %+v", stale)
 	}
@@ -176,7 +175,7 @@ require (
 	if targets := sortedDependencyTargets(warnings); !slices.Equal(targets, want) {
 		t.Fatalf("targets: %v, want %v", targets, want)
 	}
-	if warning := warnings["dep:version:runtime-go"]; warning.Severity != "medium" || !warning.Persistable() ||
+	if warning := warnings["dep:version:runtime-go"]; warning.Severity != "medium" ||
 		!slices.Contains(warning.Evidence, "declared version: 1.25.0") ||
 		!slices.Contains(warning.Evidence, "manifest: go.mod observes version: 1.25.1") {
 		t.Fatalf("runtime drift: %+v", warning)
@@ -184,10 +183,10 @@ require (
 	if warning := warnings["dep:version:lib-drift"]; !slices.Contains(warning.Evidence, "declared version: v1.8.0") {
 		t.Fatalf("library drift: %+v", warning)
 	}
-	if warning := warnings["dep:stale:lib-stale"]; warning.Severity != "low" || !warning.Persistable() {
+	if warning := warnings["dep:stale:lib-stale"]; warning.Severity != "low" {
 		t.Fatalf("stale: %+v", warning)
 	}
-	if warning := warnings["dep:manifest:lib-missing"]; warning.Severity != "medium" || !warning.Persistable() {
+	if warning := warnings["dep:manifest:lib-missing"]; warning.Severity != "medium" {
 		t.Fatalf("missing manifest: %+v", warning)
 	}
 }
@@ -244,131 +243,6 @@ func TestDependencyVersionRules(t *testing.T) {
 					testCase.kind, testCase.declared, testCase.got, got, testCase.match)
 			}
 		})
-	}
-}
-
-func TestDependencyFingerprintsStayLocal(t *testing.T) {
-	const goMod = `module example.com/app
-
-go 1.25.0
-
-require (
-	example.com/drift v2.0.0
-	example.com/loose v1.0.0
-)
-`
-	topologyJSON := func(summary, version, note string) string {
-		return `{"nodes":[{"id":"gateway","name":"Gateway","summary":"` + summary + `"}],"auxiliary_paths":["**/*.go","go.mod"],"dependencies":[
-			{"id":"runtime-go","kind":"runtime","name":"go","version":"1.25.0","manifest":"go.mod"},
-			{"id":"lib-drift","kind":"library","name":"example.com/drift","version":"` + version + `","manifest":"go.mod"` + note + `}
-		]}`
-	}
-	root, tracked := writeDependencyTree(t, map[string]string{topology.JSONFile: topologyJSON("Original", "v1.0.0", ""), "go.mod": goMod})
-	read := func() (string, string) {
-		t.Helper()
-		_, report, err := ReviewTopology(t.Context(), root, "fixture", nil, tracked)
-		if err != nil || len(report.HardErrors) != 0 {
-			t.Fatalf("review: %+v, %v", report.HardErrors, err)
-		}
-		warnings := dependencyWarnings(report)
-		drift, untracked := warnings["dep:version:lib-drift"], warnings["dep:untracked:go.mod:example.com/loose"]
-		if drift.Fingerprint == "" || untracked.Fingerprint == "" {
-			t.Fatalf("missing local warnings: %+v", warnings)
-		}
-		return drift.Fingerprint, untracked.Fingerprint
-	}
-	drift, untracked := read()
-	writeFixture(t, root, topology.JSONFile, topologyJSON("Changed summary", "v1.0.0", ""))
-	if nextDrift, nextUntracked := read(); nextDrift != drift || nextUntracked != untracked {
-		t.Fatalf("topology prose changed dependency fingerprints: %q %q -> %q %q", drift, untracked, nextDrift, nextUntracked)
-	}
-	writeFixture(t, root, "unrelated.go", "package app\n")
-	tracked = append(tracked, "unrelated.go")
-	if nextDrift, nextUntracked := read(); nextDrift != drift || nextUntracked != untracked {
-		t.Fatalf("unrelated source changed dependency fingerprints: %q %q -> %q %q", drift, untracked, nextDrift, nextUntracked)
-	}
-	writeFixture(t, root, topology.JSONFile, topologyJSON("Changed summary", "v1.0.0", `,"note":"documented"`))
-	if nextDrift, nextUntracked := read(); nextDrift != drift || nextUntracked != untracked {
-		t.Fatalf("dependency note changed dependency fingerprints: %q %q -> %q %q", drift, untracked, nextDrift, nextUntracked)
-	}
-	writeFixture(t, root, "go.mod", goMod+"\n// unrelated manifest edit\n")
-	manifestDrift, manifestUntracked := read()
-	if manifestDrift == drift || manifestUntracked == untracked {
-		t.Fatalf("manifest edit did not expire dependency fingerprints: %q %q", manifestDrift, manifestUntracked)
-	}
-	writeFixture(t, root, topology.JSONFile, topologyJSON("Changed summary", "v1.1.0", `,"note":"documented"`))
-	if nextDrift, nextUntracked := read(); nextDrift == manifestDrift || nextUntracked != manifestUntracked {
-		t.Fatalf("declaration edit changed unrelated fingerprints: %q %q -> %q %q",
-			manifestDrift, manifestUntracked, nextDrift, nextUntracked)
-	}
-}
-
-func TestDependencyPublishedWaiversExpireOnManifestChange(t *testing.T) {
-	const goMod = `module example.com/app
-
-go 1.25.0
-
-require (
-	example.com/drift v2.0.0
-	example.com/loose v1.0.0
-)
-`
-	topologyJSON := func(summary, note string) string {
-		return `{"nodes":[{"id":"gateway","name":"Gateway","summary":"` + summary + `"}],"auxiliary_paths":["**/*.go","go.mod"],"dependencies":[
-			{"id":"runtime-go","kind":"runtime","name":"go","version":"1.25.0","manifest":"go.mod"},
-			{"id":"lib-drift","kind":"library","name":"example.com/drift","version":"v1.0.0","manifest":"go.mod"` + note + `}
-		]}`
-	}
-	root, tracked := writeDependencyTree(t, map[string]string{topology.JSONFile: topologyJSON("Original", ""), "go.mod": goMod})
-	review := func() Report {
-		t.Helper()
-		_, report, err := ReviewTopology(t.Context(), root, "fixture", nil, tracked)
-		if err != nil || len(report.HardErrors) != 0 {
-			t.Fatalf("review: %+v, %v", report.HardErrors, err)
-		}
-		return report
-	}
-	const untrackedTarget, driftTarget = "dep:untracked:go.mod:example.com/loose", "dep:version:lib-drift"
-	targets := []string{untrackedTarget, driftTarget}
-	first := dependencyWarnings(review())
-	entries := make(map[string]any, len(targets))
-	for _, target := range targets {
-		warning := first[target]
-		if warning.ID == "" || warning.Fingerprint == "" {
-			t.Fatalf("missing dependency warning %s: %+v", target, first)
-		}
-		entries[warning.ID] = map[string]any{
-			"code": warning.Code, "target": warning.Target, "action": "ignore", "reason": "accepted by fixture review",
-			"actor": "main_agent", "fingerprint": warning.Fingerprint, "handled_at": "2025-01-02T03:04:05Z",
-		}
-	}
-	data, err := json.Marshal(map[string]any{"nodes": map[string]any{}, "warnings": entries})
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeFixture(t, root, topology.ProbeJSONFile, string(data))
-	handled := review()
-	for _, target := range targets {
-		if got := dependencyWarnings(handled)[target]; got.Status != "handled" {
-			t.Fatalf("waiver %s was not reused: %+v", target, got)
-		}
-	}
-	if handled.OpenWarningCount != 0 || !handled.Passed {
-		t.Fatalf("handled waivers were not applied: open=%d passed=%v", handled.OpenWarningCount, handled.Passed)
-	}
-	writeFixture(t, root, topology.JSONFile, topologyJSON("Changed summary", `,"note":"documented"`))
-	afterProse := dependencyWarnings(review())
-	for _, target := range targets {
-		if got := afterProse[target]; got.Status != "handled" {
-			t.Fatalf("topology prose expired waiver %s: %+v", target, got)
-		}
-	}
-	writeFixture(t, root, "go.mod", goMod+"\n// manifest edit\n")
-	expired := dependencyWarnings(review())
-	for _, target := range targets {
-		if got := expired[target]; got.Status != "open" || !got.WaiverExpired() {
-			t.Fatalf("manifest edit did not expire waiver %s: %+v", target, got)
-		}
 	}
 }
 

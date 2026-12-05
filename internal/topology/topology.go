@@ -397,18 +397,6 @@ func subtreeIDs(node Node) map[string]bool {
 	return ids
 }
 
-// RelatedEdges lists the real edges touching the node or its descendants.
-func (t *Topology) RelatedEdges(node Node) []Edge {
-	inside := subtreeIDs(node)
-	var edges []Edge
-	for i, e := range t.Edges {
-		if inside[e.From] || inside[e.To] {
-			edges = append(edges, e.withDefaults(i))
-		}
-	}
-	return edges
-}
-
 // ValidateRelative checks literal paths used for worktree links.
 func ValidateRelative(name string) bool {
 	if name == "" || name == "." || path.Clean(name) != name || strings.HasPrefix(name, "/") || strings.ContainsAny(name, "\\:\x00\r\n") {

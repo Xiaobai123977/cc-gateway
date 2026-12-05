@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -17,19 +16,26 @@ import (
 )
 
 func TestGateCommand(t *testing.T) {
-	mode := os.Getenv("CC_GATE_TEST_MODE")
-	if mode == "" {
+	_, args, ok := strings.Cut(strings.Join(os.Args[1:], "\x00"), "--\x00")
+	if !ok {
 		return
+	}
+	mode, count, _ := strings.Cut(args, "\x00")
+	if mode == "supplemental" {
+		if _, err := os.Stat(count); err == nil {
+			fmt.Println("FAIL supplemental")
+			os.Exit(9)
+		}
+		os.Exit(0)
 	}
 	if mode == "child" {
 		time.Sleep(2 * time.Second)
-		_ = os.WriteFile(os.Getenv("CC_GATE_TEST_COUNT"), []byte("child survived"), 0o600)
+		_ = os.WriteFile(count, []byte("child survived"), 0o600)
 		time.Sleep(10 * time.Second)
 		os.Exit(0)
 	}
 	if mode == "timeout" {
-		child := exec.Command(os.Args[0], "-test.run=^TestGateCommand$")
-		child.Env = append(os.Environ(), "CC_GATE_TEST_MODE=child")
+		child := exec.Command(os.Args[0], "-test.run=^TestGateCommand$", "--", "child", count)
 		if err := child.Start(); err != nil {
 			os.Exit(2)
 		}
@@ -37,7 +43,7 @@ func TestGateCommand(t *testing.T) {
 		_ = child.Wait()
 		os.Exit(0)
 	}
-	counter, err := os.OpenFile(os.Getenv("CC_GATE_TEST_COUNT"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	counter, err := os.OpenFile(count, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		os.Exit(2)
 	}
@@ -59,8 +65,6 @@ func gateFixture(t *testing.T, mode string) (*Manager, context.Context, string, 
 	t.Cleanup(cancel)
 	m.verifyLogs = filepath.Join(t.TempDir(), "verify-logs")
 	count := filepath.Join(t.TempDir(), "count")
-	t.Setenv("CC_GATE_TEST_MODE", mode)
-	t.Setenv("CC_GATE_TEST_COUNT", count)
 	dir := repoFixture(t, true)
 	tree, err := topology.Load(dir)
 	if err != nil {
@@ -75,7 +79,7 @@ func gateFixture(t *testing.T, mode string) (*Manager, context.Context, string, 
 		timeout = 1
 	}
 	tree.Nodes[0].Verify = &topology.VerifySpec{Steps: []topology.VerifyStep{
-		{Name: "test behavior", Argv: []string{executable, "-test.run=^TestGateCommand$"}, TimeoutSec: &timeout},
+		{Name: "test behavior", Argv: []string{executable, "-test.run=^TestGateCommand$", "--", mode, count}, TimeoutSec: &timeout},
 	}}
 	content, err := json.Marshal(tree)
 	if err != nil {
@@ -109,6 +113,7 @@ func syncTopology(t *testing.T, root, summary string) {
 }
 
 func TestOutOfScopeWarningCanBeHandledAndMerged(t *testing.T) {
+	t.Parallel()
 	m, ctx, dir, count, task := gateFixture(t, "count")
 	base := gitTest(t, dir, "rev-parse", "HEAD")
 	put(t, task.WorktreePath, "coverage.md", "Coverage for the changed behavior.\n")
@@ -122,7 +127,7 @@ func TestOutOfScopeWarningCanBeHandledAndMerged(t *testing.T) {
 		t.Fatal(err)
 	}
 	put(t, task.WorktreePath, topology.JSONFile, string(config))
-	out, err := m.MergeWithOptions(ctx, task.ID, "", MergeOptions{})
+	out, err := m.Merge(ctx, task.ID, "", MergeOptions{})
 	if err != nil || out.Status != "warnings_open" || out.Stage != "static" || out.Gate == nil ||
 		out.Gate.VerifyStatus != "passed" || len(out.HardErrors) != 0 || len(out.OpenWarnings) != 1 ||
 		out.OpenWarnings[0].Code != "out_of_scope_edit" {
@@ -135,7 +140,7 @@ func TestOutOfScopeWarningCanBeHandledAndMerged(t *testing.T) {
 		t.Fatal("blocked task was committed")
 	}
 	reason := "Adds coverage\nfor the changed behavior"
-	merged, err := m.MergeWithOptions(ctx, task.ID, "", MergeOptions{Cleanup: true,
+	merged, err := m.Merge(ctx, task.ID, "", MergeOptions{Cleanup: true,
 		Dispositions: []DispositionRequest{{out.OpenWarnings[0].ID, "ignore", reason}}})
 	if err != nil || merged.Status != "merged" || !merged.Cleaned || !merged.Gate.Cached ||
 		len(merged.HandledWarnings) != 1 || merged.HandledWarnings[0].Disposition.Reason != reason {
@@ -148,6 +153,7 @@ func TestOutOfScopeWarningCanBeHandledAndMerged(t *testing.T) {
 }
 
 func TestVerificationFailureAndCacheAcrossMerge(t *testing.T) {
+	t.Parallel()
 	m, ctx, dir, count, task := gateFixture(t, "count")
 	base := gitTest(t, dir, "rev-parse", "HEAD")
 	update := func(value int) {
@@ -155,7 +161,7 @@ func TestVerificationFailureAndCacheAcrossMerge(t *testing.T) {
 		syncTopology(t, task.WorktreePath, fmt.Sprintf("Returns %d", value))
 	}
 	update(7)
-	blocked, err := m.MergeWithOptions(ctx, task.ID, "", MergeOptions{})
+	blocked, err := m.Merge(ctx, task.ID, "", MergeOptions{})
 	if err != nil || blocked.Status != "warnings_open" || blocked.Stage != "verify" || blocked.Gate == nil ||
 		len(blocked.OpenWarnings) != 1 || blocked.OpenWarnings[0].Code != "verify_failed" || len(blocked.OpenWarnings[0].Evidence) != 2 {
 		t.Fatalf("dynamic result: %+v, %v", blocked, err)
@@ -182,16 +188,16 @@ func TestVerificationFailureAndCacheAcrossMerge(t *testing.T) {
 		t.Fatalf("raw log: %q, %v", raw, err)
 	}
 	update(3)
-	diff, err := m.Diff(ctx, task.ID, 0)
-	if err != nil || !diff.GateStale || diff.LastGate == nil || diff.LastGate.TreeHash != green.TreeHash {
-		t.Fatalf("stale diff: %+v, %v", diff, err)
-	}
 	newGreen, err := m.Verify(ctx, task.ID, VerifyOptions{})
 	if err != nil || !newGreen.Passed || newGreen.Cached || newGreen.TreeHash == green.TreeHash {
 		t.Fatalf("updated verification: %+v, %v", newGreen, err)
 	}
-	merged, err := m.MergeWithOptions(ctx, task.ID, "", MergeOptions{})
-	if err != nil || merged.Status != "merged" || merged.Gate == nil || !merged.Gate.Cached {
+	put(t, dir, "b.go", "package example\n\nfunc Beta() int { return 5 }\n")
+	gitTest(t, dir, "commit", "-am", "advance base on another node")
+	merged, err := m.Merge(ctx, task.ID, "", MergeOptions{})
+	if err != nil || merged.Status != "merged" || merged.Gate == nil || !merged.Gate.Cached ||
+		merged.ReusedVerify == nil || merged.ReusedVerify.TreeHash != newGreen.TreeHash ||
+		!strings.Contains(gitTest(t, dir, "show", "HEAD:b.go"), "return 5") {
 		t.Fatalf("merge: %+v, %v", merged, err)
 	}
 	if data, err := os.ReadFile(count); err != nil || string(data) != strings.Repeat("run\n", 3) {
@@ -200,21 +206,27 @@ func TestVerificationFailureAndCacheAcrossMerge(t *testing.T) {
 }
 
 func TestSupplementalFailureStaysOpenUntilRerun(t *testing.T) {
+	t.Parallel()
 	m, ctx, dir, _, task := gateFixture(t, "count")
 	syncTopology(t, task.WorktreePath, "Returns the verified fixture value")
 	base := gitTest(t, dir, "rev-parse", "HEAD")
-	t.Setenv("CC_GATE_TEST_SUPPLEMENTAL", "fail")
-	extra := `if [ "$CC_GATE_TEST_SUPPLEMENTAL" = fail ]; then echo FAIL supplemental; exit 9; fi`
-	if runtime.GOOS == "windows" {
-		extra = `if "%CC_GATE_TEST_SUPPLEMENTAL%"=="fail" (echo FAIL supplemental & exit /b 9)`
+	flag := filepath.Join(t.TempDir(), "fail")
+	if err := os.WriteFile(flag, nil, 0600); err != nil {
+		t.Fatal(err)
 	}
-	options := VerifyOptions{ExtraCommands: []string{extra}}
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	options := VerifyOptions{Steps: []topology.VerifyStep{
+		{Name: "Extra command 1", Argv: []string{executable, "-test.run=^TestGateCommand$", "--", "supplemental", flag}},
+	}}
 	failed, err := m.Verify(ctx, task.ID, options)
 	if err != nil || len(failed.Warnings) != 1 || failed.Warnings[0].Code != "verify_failed" {
 		t.Fatalf("supplemental check: %+v, %v", failed, err)
 	}
 	warningID := failed.Warnings[0].ID
-	blocked, err := m.MergeWithOptions(ctx, task.ID, "", MergeOptions{})
+	blocked, err := m.Merge(ctx, task.ID, "", MergeOptions{})
 	if err != nil || blocked.Status != "warnings_open" || blocked.Stage != "verify" ||
 		blocked.Gate.VerifyStatus != "passed" || len(blocked.OpenWarnings) != 1 || blocked.OpenWarnings[0].ID != warningID ||
 		gitTest(t, dir, "rev-parse", "HEAD") != base {
@@ -226,11 +238,9 @@ func TestSupplementalFailureStaysOpenUntilRerun(t *testing.T) {
 	if err != nil || other.VerifyStatus != "passed" || len(other.Warnings) != 1 || other.Warnings[0].ID != warningID {
 		t.Fatalf("different supplemental check cleared the failure: %+v, %v", other, err)
 	}
-	diff, err := m.Diff(ctx, task.ID, 0)
-	if err != nil || len(diff.Warnings) != 1 || diff.Warnings[0].ID != warningID {
-		t.Fatalf("diff lost the supplemental failure: %+v, %v", diff, err)
+	if err := os.Remove(flag); err != nil {
+		t.Fatal(err)
 	}
-	t.Setenv("CC_GATE_TEST_SUPPLEMENTAL", "pass")
 	rechecked, err := m.Verify(ctx, task.ID, options)
 	if err != nil || !rechecked.Passed || rechecked.VerifyStatus != "passed" || len(rechecked.Warnings) != 0 {
 		t.Fatalf("matching check succeeded: %+v, %v", rechecked, err)
@@ -238,6 +248,7 @@ func TestSupplementalFailureStaysOpenUntilRerun(t *testing.T) {
 }
 
 func TestVerificationTimeoutKillsProcessTree(t *testing.T) {
+	t.Parallel()
 	m, ctx, _, count, task := gateFixture(t, "timeout")
 	start := time.Now()
 	out, err := m.Verify(ctx, task.ID, VerifyOptions{})
@@ -257,6 +268,7 @@ func TestVerificationTimeoutKillsProcessTree(t *testing.T) {
 }
 
 func TestOptionalShellChecksAndForceRerun(t *testing.T) {
+	t.Parallel()
 	m, ctx, _, count, task := gateFixture(t, "count")
 	optional := false
 	options := VerifyOptions{
@@ -283,14 +295,14 @@ func TestOptionalShellChecksAndForceRerun(t *testing.T) {
 	if _, err := os.Stat(count); !os.IsNotExist(err) {
 		t.Fatalf("override executed the declared plan: %v", err)
 	}
-	merged, err := m.MergeWithOptions(ctx, task.ID, "", MergeOptions{SkipVerify: true})
+	merged, err := m.Merge(ctx, task.ID, "", MergeOptions{SkipVerify: true})
 	if err != nil || merged.Status != "warnings_open" || !merged.VerifySkipped ||
 		len(merged.OpenWarnings) != 2 || merged.OpenWarnings[0].Code != "verify_skipped" ||
 		merged.OpenWarnings[1].Code != "verify_failed" ||
 		merged.Gate.VerifyStatus != "skipped" || merged.Gate.Cached {
 		t.Fatalf("skip verification: %+v, %v", merged, err)
 	}
-	merged, err = m.MergeWithOptions(ctx, task.ID, "", MergeOptions{
+	merged, err = m.Merge(ctx, task.ID, "", MergeOptions{
 		SkipVerify: true, Dispositions: dispositionsFor(merged.OpenWarnings),
 	})
 	if err != nil || merged.Status != "merged" || len(merged.HandledWarnings) != 2 ||
@@ -300,6 +312,7 @@ func TestOptionalShellChecksAndForceRerun(t *testing.T) {
 }
 
 func TestUnparseableTopologyPreventsVerification(t *testing.T) {
+	t.Parallel()
 	m, ctx, _, count, task := gateFixture(t, "count")
 	put(t, task.WorktreePath, topology.JSONFile, `{"nodes": [`)
 	report, err := m.Verify(ctx, task.ID, VerifyOptions{})
@@ -312,6 +325,7 @@ func TestUnparseableTopologyPreventsVerification(t *testing.T) {
 	}
 }
 func TestHandledSignatureWarningAllowsVerifiedMerge(t *testing.T) {
+	t.Parallel()
 	m, ctx, dir, count, task := gateFixture(t, "count")
 	put(t, task.WorktreePath, "a.go", "package example\n\nfunc Alpha(n int) int { return n }\n")
 	verified, err := m.Verify(ctx, task.ID, VerifyOptions{})
@@ -319,7 +333,7 @@ func TestHandledSignatureWarningAllowsVerifiedMerge(t *testing.T) {
 		len(verified.Advisories) == 0 || verified.StaticChecks[3].Status != "warning" {
 		t.Fatalf("verify: %+v, %v", verified, err)
 	}
-	merged, err := m.MergeWithOptions(ctx, task.ID, "", MergeOptions{Cleanup: true, Dispositions: dispositionsFor(verified.Warnings)})
+	merged, err := m.Merge(ctx, task.ID, "", MergeOptions{Cleanup: true, Dispositions: dispositionsFor(verified.Warnings)})
 	if err != nil || merged.Status != "merged" || merged.Gate == nil || !merged.Gate.Cached ||
 		len(merged.Gate.Advisories) == 0 {
 		t.Fatalf("merge: %+v, %v", merged, err)

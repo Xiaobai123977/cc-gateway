@@ -15,9 +15,6 @@
             "Warning",
             "Report.Warn",
             "Report.ApplyDispositions",
-            "Report.TrustProbeWarnings",
-            "Warning.Persistable",
-            "Warning.WaiverExpired",
             "Checker"
           ]
         }
@@ -56,7 +53,6 @@
             "executeStep",
             "failureDigest",
             "PlanHash",
-            "ExecutionKey",
             "VerificationEnvironment",
             "Report.SetStaticChecks",
             "Report.UpdateVerificationWarnings",
@@ -134,7 +130,6 @@
           "symbols": [
             "openRootRegular",
             "anchorCheck",
-            "anchorFile",
             "anchorKey",
             "anchorFailure",
             "anchorFailure.target"
@@ -164,8 +159,6 @@
           "path": "internal/gate/model.go",
           "symbols": [
             "warningID",
-            "Report.warn",
-            "expiredWaiver",
             "Check",
             "StepResult"
           ]
@@ -229,7 +222,7 @@
       "to": "topology-engine-topo-diagnostics",
       "layer": "data",
       "direction": "roundtrip",
-      "label": "校验候选拓扑和锚点，匹配台账豁免"
+      "label": "校验候选拓扑和代码锚点"
     },
     {
       "id": "drift-gate-gate-verify->drift-gate-subprocess-tree@control",

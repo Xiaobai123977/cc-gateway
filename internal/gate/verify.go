@@ -32,10 +32,6 @@ func VerificationEnvironment() string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(env, "\x00"))))
 }
 
-func ExecutionKey(step topology.VerifyStep, environment string) string {
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(step.CommandKey()+"\x00"+environment)))
-}
-
 func (r *Report) SetStaticChecks() {
 	if len(r.StaticChecks) == 0 {
 		r.StaticChecks = []Check{

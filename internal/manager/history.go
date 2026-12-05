@@ -28,11 +28,9 @@ type historyRecord struct {
 	Report            *gate.Report                       `json:"gate_report,omitempty"`
 	Conflict          *worktree.MergeResult              `json:"conflict,omitempty"`
 	Dispositions      map[string]gate.WarningDisposition `json:"warning_dispositions,omitempty"`
-	ApprovedProbes    map[string]topology.ProbeWarning   `json:"approved_probe_warnings,omitempty"`
 	Explanations      map[string]string                  `json:"worker_explanations,omitempty"`
 	Submission        *Submission                        `json:"worker_submission,omitempty"`
 	SubmissionReceipt *gate.Report                       `json:"worker_receipt,omitempty"`
-	VerifiedSteps     map[string]map[string]bool         `json:"verified_steps,omitempty"`
 }
 
 func (m *Manager) loadHistory(path string) error {
@@ -99,9 +97,7 @@ func (m *Manager) replayHistory(f *os.File) error {
 				t.NodeIDs = []string{t.NodeID}
 			}
 			t.explanations, t.submission = record.Explanations, record.Submission
-			t.approvedProbes = record.ApprovedProbes
 			t.submissionReceipt = record.SubmissionReceipt
-			t.verifiedSteps = record.VerifiedSteps
 			t.permissionMode, t.maxTurns, t.systemPrompt = record.PermissionMode, record.MaxTurns, record.SystemPrompt
 			t.key = workdirKey(t.Workdir)
 			t.workspace, t.contract, t.report, t.conflict = record.Workspace, record.Contract, record.Report, record.Conflict
@@ -134,9 +130,7 @@ func (m *Manager) persist(t *task, event Event, saveSnapshot bool) {
 		record.PermissionMode, record.MaxTurns, record.SystemPrompt = t.permissionMode, t.maxTurns, t.systemPrompt
 		record.Workspace, record.Contract, record.Report, record.Conflict = t.workspace, t.contract, t.report, t.conflict
 		record.Explanations, record.Submission = t.explanations, t.submission
-		record.ApprovedProbes = t.approvedProbes
 		record.SubmissionReceipt = t.submissionReceipt
-		record.VerifiedSteps = t.verifiedSteps
 	}
 	if err := m.writeHistory(record); err != nil {
 		slog.Error("write history", "error", err)

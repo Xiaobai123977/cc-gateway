@@ -25,14 +25,12 @@ type mergeArgs struct {
 }
 
 type warning struct {
-	ID            string `json:"id"`
-	Kind          string `json:"kind"`
-	Path          string `json:"path"`
-	Summary       string `json:"summary"`
-	Status        string `json:"status"`
-	Fingerprint   string `json:"fingerprint,omitempty"`
-	WaiverExpired bool   `json:"waiver_expired,omitempty"`
-	WorkerReason  string `json:"worker_reason,omitempty"`
+	ID           string `json:"id"`
+	Kind         string `json:"kind"`
+	Path         string `json:"path"`
+	Summary      string `json:"summary"`
+	Status       string `json:"status"`
+	WorkerReason string `json:"worker_reason,omitempty"`
 }
 
 type mergeResult struct {
@@ -49,26 +47,16 @@ type mergeResult struct {
 	FilesChangedTotal     int                    `json:"files_changed_total,omitempty"`
 	FilesChangedTruncated bool                   `json:"files_changed_truncated,omitempty"`
 	ReusedVerify          *reusedVerify          `json:"reused_verify,omitempty"`
-	IncrementalVerify     *incrementalVerify     `json:"incremental_verify,omitempty"`
 }
 
 type mergeStep struct {
-	Name    string `json:"name"`
-	Passed  bool   `json:"passed"`
-	Failure string `json:"failure_summary,omitempty"`
-	LogPath string `json:"log_path,omitempty"`
+	Name   string `json:"name"`
+	Passed bool   `json:"passed"`
 }
 
 type reusedVerify struct {
 	TreeHash string      `json:"tree_hash"`
 	Steps    []mergeStep `json:"steps"`
-}
-
-type incrementalVerify struct {
-	Status        string      `json:"status"`
-	Reason        string      `json:"reason"`
-	AffectedNodes []string    `json:"affected_nodes,omitempty"`
-	Steps         []mergeStep `json:"steps,omitempty"`
 }
 
 type verifyArgs struct {
@@ -110,7 +98,7 @@ func warningsForMCP(items []gate.Warning) []warning {
 			summary += " " + w.Evidence[0]
 		}
 		out = append(out, warning{ID: w.ID, Kind: w.Code, Path: runner.Clip(w.Target, 512), Summary: runner.Clip(summary, 350), Status: w.Status,
-			Fingerprint: w.Fingerprint, WaiverExpired: w.WaiverExpired(), WorkerReason: runner.Clip(w.WorkerReason, 500)})
+			WorkerReason: runner.Clip(w.WorkerReason, 500)})
 	}
 	return out
 }
@@ -139,7 +127,7 @@ func registerReview(s *sdk.Server, tasks *manager.Manager) {
 			err := tasks.Cleanup(ctx, args.ID, args.Force)
 			return mergeResult{Status: "abandoned", Cleaned: err == nil}, err
 		}
-		r, err := tasks.MergeWithOptions(ctx, args.ID, args.Message, manager.MergeOptions{Cleanup: args.Cleanup == nil || *args.Cleanup,
+		r, err := tasks.Merge(ctx, args.ID, args.Message, manager.MergeOptions{Cleanup: args.Cleanup == nil || *args.Cleanup,
 			Dispositions: args.Dispositions, ApproveWorkerReasons: args.ApproveWorkerReasons, SkipVerify: args.SkipVerify})
 		out := mergeResult{Status: r.Status, Commit: r.Commit, Cleaned: r.Cleaned, VerifySkipped: r.VerifySkipped,
 			HardErrors: r.HardErrors, OpenWarnings: warningsForMCP(r.OpenWarnings)}
@@ -159,20 +147,6 @@ func registerReview(s *sdk.Server, tasks *manager.Manager) {
 			out.ReusedVerify = &reusedVerify{TreeHash: reused.TreeHash, Steps: make([]mergeStep, 0, len(reused.Steps))}
 			for _, name := range reused.Steps {
 				out.ReusedVerify.Steps = append(out.ReusedVerify.Steps, mergeStep{Name: name, Passed: true})
-			}
-		}
-		if incremental := r.IncrementalVerify; incremental != nil {
-			out.IncrementalVerify = &incrementalVerify{Status: incremental.Status, Reason: incremental.Reason, AffectedNodes: incremental.AffectedNodes}
-			for i, step := range incremental.Steps {
-				if step.Status == "skipped" {
-					continue
-				}
-				item := mergeStep{Name: step.Name, Passed: step.Status == "passed"}
-				if !item.Passed {
-					item.Failure = runner.Clip(step.FailureDigest, 500)
-					item.LogPath = tasks.VerifyLogPath(args.ID, incremental.LogRun, i)
-				}
-				out.IncrementalVerify.Steps = append(out.IncrementalVerify.Steps, item)
 			}
 		}
 		return out, err

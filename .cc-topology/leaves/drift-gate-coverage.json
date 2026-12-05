@@ -15,12 +15,6 @@
             "collectCoverageBindings",
             "CoverageResult.checkSourceCoverage",
             "invalidLineGroups"
-          ],
-          "lines": [
-            [
-              20,
-              20
-            ]
           ]
         }
       ]
@@ -52,10 +46,7 @@
           "symbols": [
             "ReviewTopology",
             "inspectTopology",
-            "Report.addDiagnostics",
-            "localFingerprint",
-            "normalizedAnchors",
-            "topologyFilesFingerprint"
+            "Report.addDiagnostics"
           ]
         }
       ]
@@ -72,22 +63,19 @@
             "wholeFileLineLimit",
             "coverageOwner",
             "coverageBinding",
-            "coverageBinding.fine",
-            "directoryBindings"
+            "coverageBinding.fine"
           ]
         }
       ]
     },
     {
       "id": "drift-gate-coverage-go-directorybindings-add",
-      "name": "directoryBindings.add",
+      "name": "CoverageResult.addGap",
       "kind": "symbol",
       "code_anchors": [
         {
           "path": "internal/gate/coverage.go",
           "symbols": [
-            "directoryBindings.add",
-            "coverageBindingsFingerprint",
             "coverageFile",
             "CoverageResult.addGap",
             "validLineSpan",
@@ -116,16 +104,13 @@
     },
     {
       "id": "drift-gate-quality-go-normalizednode",
-      "name": "normalizedNode",
+      "name": "diagnosticPaths",
       "kind": "symbol",
       "code_anchors": [
         {
           "path": "internal/gate/quality.go",
           "symbols": [
-            "normalizedNode",
-            "sortJSON",
-            "diagnosticPaths",
-            "regularNames"
+            "diagnosticPaths"
           ]
         }
       ]

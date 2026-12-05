@@ -60,7 +60,7 @@ type MergedTree struct {
 
 type MergeChecks struct {
 	VerifyTask      func() error
-	PrepareProbe    func(context.Context, MergedTree) (string, error)
+	BaseHead        string
 	VerifyCandidate func(context.Context, MergedTree) error
 }
 

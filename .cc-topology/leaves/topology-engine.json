@@ -129,12 +129,6 @@
             "externalRef",
             "defaultColor"
           ]
-        },
-        {
-          "path": "internal/topology/topology.go",
-          "symbols": [
-            "Topology.RelatedEdges"
-          ]
         }
       ]
     },

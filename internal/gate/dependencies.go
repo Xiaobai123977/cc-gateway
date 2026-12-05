@@ -2,9 +2,7 @@ package gate
 
 import (
 	"context"
-	"crypto/sha256"
 	"fmt"
-	"io"
 	"os"
 	"path"
 	"slices"
@@ -19,11 +17,10 @@ const dependencyKindNative = "native_lib"
 const dependencyKindLibrary = "library"
 const dependencyPhaseRuntime = "runtime"
 const dependencyPhaseBoth = "both"
-const dependencyMissingFile = "<missing>"
 
 // dependencyDrift matches deterministic scanner observations against the
 // dependencies declared by the candidate topology and publishes atomic
-// topology_quality warnings with local, content-bound fingerprints.
+// topology_quality warnings.
 type dependencyDrift struct {
 	dir                       *os.Root
 	tree                      *topology.Topology
@@ -33,7 +30,6 @@ type dependencyDrift struct {
 	matched                   []bool
 	matchedObservation        []bool
 	observationsByDeclaration [][]int
-	digests                   map[string]dependencyFileDigest
 }
 
 // dependencyIndex maps normalized dependency identities to declaration
@@ -42,30 +38,6 @@ type dependencyIndex struct {
 	runtime   map[string][]int
 	libraries map[string][]int
 	native    map[string][]int
-}
-
-// dependencyFileDigest is one read-only source or manifest content digest used
-// by local fingerprints. Missing files remain explicit so a waiver expires
-// when a manifest appears or disappears.
-type dependencyFileDigest struct {
-	Path    string
-	Hash    [sha256.Size]byte
-	Missing bool
-}
-
-// normalizedDependencyEntry is the stable fingerprint view of a declaration.
-// Note prose is excluded so documentation edits do not expire waivers.
-type normalizedDependencyEntry struct {
-	ID           string
-	Kind         string
-	Name         string
-	Version      string
-	Phase        string
-	Platforms    []string
-	Optional     bool
-	Manifest     string
-	Consumers    []string
-	Probeability string
 }
 
 // checkDependencyDrift reports undeclared direct dependencies, version drift,
@@ -90,7 +62,6 @@ func checkDependencyDrift(ctx context.Context, report *Report, root string, tree
 		matched:                   make([]bool, len(tree.Dependencies)),
 		matchedObservation:        make([]bool, len(scan.Observations)),
 		observationsByDeclaration: make([][]int, len(tree.Dependencies)),
-		digests:                   make(map[string]dependencyFileDigest),
 	}
 	drift.buildIndex()
 	for position := range drift.observations {
@@ -212,8 +183,8 @@ func (drift *dependencyDrift) reportUntracked(report *Report, observation Depend
 		location = strings.Join(observation.Files, ", ")
 	}
 	message := fmt.Sprintf("Direct %s %q from %s is not declared in %s.", observation.Kind, observation.Name, location, drift.document())
-	report.warn(topologyQualityCode, "medium", dependencyUntrackedTarget(observation),
-		drift.untrackedFingerprint(observation), message, drift.untrackedEvidence(observation)...)
+	report.Warn(topologyQualityCode, "medium", dependencyUntrackedTarget(observation),
+		message, drift.untrackedEvidence(observation)...)
 }
 
 // reportVersions compares declared versions with every declaration that the
@@ -224,24 +195,20 @@ func (drift *dependencyDrift) reportVersions(report *Report) {
 		if len(observations) == 0 {
 			continue
 		}
-		var differing []DependencyObservation
 		evidence := []string{fmt.Sprintf("declared version: %s", dep.Version)}
 		for _, index := range observations {
 			observation := drift.observations[index]
 			if dependencyVersionsMatch(dep.Kind, dep.Version, observation.Version) {
 				continue
 			}
-			differing = append(differing, observation)
 			evidence = append(evidence, fmt.Sprintf("manifest: %s observes version: %s", observation.Manifest, observation.Version))
 		}
-		if len(differing) == 0 {
+		if len(evidence) == 1 {
 			continue
 		}
 		slices.Sort(evidence)
 		message := fmt.Sprintf("Declared %s %q version %q does not match the manifest.", dep.Kind, dep.Name, dep.Version)
-		report.warn(topologyQualityCode, "medium", "dep:version:"+dep.ID,
-			localFingerprint(drift.digestsFor(dependencyDeclarationFiles(dep, differing)), normalizedDependency(dep)),
-			message, evidence...)
+		report.Warn(topologyQualityCode, "medium", "dep:version:"+dep.ID, message, evidence...)
 	}
 }
 
@@ -262,8 +229,7 @@ func (drift *dependencyDrift) reportStale(report *Report) {
 		}
 		slices.Sort(evidence)
 		message := fmt.Sprintf("Declared %s %q is no longer present in %s.", dep.Kind, dep.Name, dep.Manifest)
-		report.warn(topologyQualityCode, "low", "dep:stale:"+dep.ID,
-			localFingerprint(drift.digestsFor([]string{dep.Manifest}), normalizedDependency(dep)), message, evidence...)
+		report.Warn(topologyQualityCode, "low", "dep:stale:"+dep.ID, message, evidence...)
 	}
 }
 
@@ -275,8 +241,7 @@ func (drift *dependencyDrift) reportManifests(report *Report) {
 			continue
 		}
 		message := fmt.Sprintf("Declared dependency %q references missing manifest %s.", dep.ID, dep.Manifest)
-		report.warn(topologyQualityCode, "medium", "dep:manifest:"+dep.ID,
-			localFingerprint(normalizedDependency(dep), dependencyMissingFile), message, "manifest: "+dep.Manifest)
+		report.Warn(topologyQualityCode, "medium", "dep:manifest:"+dep.ID, message, "manifest: "+dep.Manifest)
 	}
 }
 
@@ -286,19 +251,6 @@ func dependencyUntrackedTarget(observation DependencyObservation) string {
 		return "dep:untracked:native:" + dependencyDLLName(observation.Name)
 	}
 	return "dep:untracked:" + observation.Manifest + ":" + observation.Name
-}
-
-// untrackedFingerprint binds a waiver to the source content, the target name
-// and the declarations that currently share its identity. Unrelated code,
-// topology prose and unrelated dependency entries never expire it.
-func (drift *dependencyDrift) untrackedFingerprint(observation DependencyObservation) string {
-	var declared []normalizedDependencyEntry
-	for _, dep := range drift.declared {
-		if dependencyIdentityMatches(dep, observation) {
-			declared = append(declared, normalizedDependency(dep))
-		}
-	}
-	return localFingerprint(dependencyUntrackedTarget(observation), drift.digestsFor(observation.Files), sortJSON(declared))
 }
 
 // untrackedEvidence lists the manifest or call sites, the observed version and
@@ -498,63 +450,6 @@ func dependencyVersionPart(part string) ([]int, bool, bool, bool) {
 		return nil, false, false, false
 	}
 	return numbers, wildcard, lowerBound, true
-}
-
-// normalizedDependency canonicalizes the declaration fields that identify a
-// dependency and its version contract.
-func normalizedDependency(dep topology.Dependency) normalizedDependencyEntry {
-	return normalizedDependencyEntry{
-		ID: strings.TrimSpace(dep.ID), Kind: strings.TrimSpace(dep.Kind), Name: strings.TrimSpace(dep.Name),
-		Version: strings.TrimSpace(dep.Version), Phase: strings.TrimSpace(dep.Phase),
-		Platforms: sortedStrings(dep.Platforms), Optional: dep.Optional,
-		Manifest: strings.TrimSpace(dep.Manifest), Consumers: sortedStrings(dep.Consumers),
-		Probeability: strings.TrimSpace(dep.Probeability),
-	}
-}
-
-// sortedStrings returns a sorted, deduplicated copy suitable for fingerprints.
-func sortedStrings(values []string) []string {
-	values = slices.Clone(values)
-	slices.Sort(values)
-	return slices.Compact(values)
-}
-
-// dependencyDeclarationFiles picks the manifest digest source for a version
-// drift fingerprint, falling back to the matched observation files when the
-// declaration omits the manifest.
-func dependencyDeclarationFiles(dep topology.Dependency, observations []DependencyObservation) []string {
-	if dep.Manifest != "" {
-		return []string{dep.Manifest}
-	}
-	var files []string
-	for _, observation := range observations {
-		files = append(files, observation.Files...)
-	}
-	return files
-}
-
-// digestsFor lazily hashes read-only source files for local fingerprints.
-func (drift *dependencyDrift) digestsFor(names []string) []dependencyFileDigest {
-	names = sortedStrings(names)
-	out := make([]dependencyFileDigest, 0, len(names))
-	for _, name := range names {
-		digest, ok := drift.digests[name]
-		if !ok {
-			digest = dependencyFileDigest{Path: name, Missing: true}
-			if info, err := drift.dir.Lstat(name); err == nil && info.Mode().IsRegular() && info.Size() <= dependencySourceSizeLimit {
-				if file, err := openRootRegular(drift.dir, name); err == nil {
-					data, readErr := io.ReadAll(io.LimitReader(file, dependencySourceSizeLimit+1))
-					file.Close()
-					if readErr == nil && len(data) <= dependencySourceSizeLimit {
-						digest = dependencyFileDigest{Path: name, Hash: sha256.Sum256(data)}
-					}
-				}
-			}
-			drift.digests[name] = digest
-		}
-		out = append(out, digest)
-	}
-	return out
 }
 
 // manifestExists reports whether a declared manifest is a regular file in the

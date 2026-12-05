@@ -156,7 +156,7 @@ Failures from additional checks stay on the current tree until the matching chec
 
 Review `hard_errors`, `warnings`, and `open_warning_count` from `verify`. Both `verify` and `merge` accept `dispositions` to approve a specific warning with `{warning_id, action: "ignore", reason}` and `approve_worker_reasons: true` to accept the submitted reasons. Merge records accepted reasons in Git trailers and task history. Verification logs live under `verify-logs`.
 
-Each topology issue has its own warning ID. The gateway saves approved `topology_quality` warnings with a local fingerprint under `warnings` in the active probe ledger, preserving existing `nodes` notes. For non-isolated tasks this happens on `verify` with approval, and for isolated tasks it happens on `merge`. If the base advanced, the gateway rechecks the approvals against the actual merge tree before writing them. Later tasks can reuse an approval trusted from the base commit or the pre-dispatch ledger. Changes to the relevant source, file list, or topology reopen the warning. Resolving it removes the entry on the next ledger update. Other approvals stay scoped to the reviewed tree. A worker cannot approve its own warnings by editing the ledger.
+Each topology issue has its own warning ID. Main-agent dispositions apply to the reviewed tree of the current task. The probe file stores node observations for the dashboard. Merge reuses a passing receipt for the same task tree and declared verification plan, or runs that plan once on the task tree. The gateway parses the combined topology before advancing the base branch.
 
 ## Architecture Whitepaper & Citation
 

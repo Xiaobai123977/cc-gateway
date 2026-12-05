@@ -72,7 +72,7 @@
     },
     {
       "id": "drift-gate-dependencies-match",
-      "name": "gate/dependencies.go 依赖漂移匹配与局部指纹",
+      "name": "gate/dependencies.go 依赖漂移匹配",
       "kind": "symbol",
       "code_anchors": [
         {
@@ -83,11 +83,8 @@
             "dependencyKindLibrary",
             "dependencyPhaseRuntime",
             "dependencyPhaseBoth",
-            "dependencyMissingFile",
             "dependencyDrift",
             "dependencyIndex",
-            "dependencyFileDigest",
-            "normalizedDependencyEntry",
             "checkDependencyDrift",
             "dependencyChecksEnabled",
             "dependencyDrift.document",
@@ -100,7 +97,6 @@
             "dependencyDrift.reportStale",
             "dependencyDrift.reportManifests",
             "dependencyUntrackedTarget",
-            "dependencyDrift.untrackedFingerprint",
             "dependencyDrift.untrackedEvidence",
             "dependencyConsumers",
             "dependencyIdentityMatches",
@@ -110,10 +106,6 @@
             "dependencyVersionsMatch",
             "dependencyVersionNumbers",
             "dependencyVersionPart",
-            "normalizedDependency",
-            "sortedStrings",
-            "dependencyDeclarationFiles",
-            "dependencyDrift.digestsFor",
             "dependencyDrift.manifestExists"
           ]
         }

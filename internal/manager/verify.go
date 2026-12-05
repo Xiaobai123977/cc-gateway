@@ -21,35 +21,18 @@ type VerifyOptions struct {
 	ForceRerun           bool
 	ExtraCommands        []string
 	Steps                []topology.VerifyStep
-	PatchBytes           int
 	Dispositions         []DispositionRequest
 	ApproveWorkerReasons bool
 }
 
 func (m *Manager) Verify(ctx context.Context, id string, options VerifyOptions) (gate.Report, error) {
-	_, report, err := m.verify(ctx, id, options)
-	return report, err
-}
-
-type VerifyResult struct {
-	gate.Report
-	Patch          string `json:"patch,omitempty"`
-	PatchTruncated bool   `json:"patch_truncated,omitempty"`
-}
-
-func (m *Manager) VerifyWithPatch(ctx context.Context, id string, options VerifyOptions) (VerifyResult, error) {
-	diff, report, err := m.verify(ctx, id, options)
-	return VerifyResult{Report: report, Patch: diff.Patch, PatchTruncated: diff.PatchTruncated}, err
-}
-
-func (m *Manager) verify(ctx context.Context, id string, options VerifyOptions) (worktree.Diff, gate.Report, error) {
 	t, err := m.claimReview(id, false, true)
 	if err != nil {
-		return worktree.Diff{}, gate.Report{}, err
+		return gate.Report{}, err
 	}
 	defer m.finishReview(t)
 	ctx = m.reviewContext(ctx, t)
-	diff, report, err := m.runGate(ctx, t, options, false, false)
+	diff, report, err := m.runGate(ctx, t, options)
 	if err == nil && (len(options.Dispositions) != 0 || options.ApproveWorkerReasons) {
 		tree := m.reviewTree(ctx, t)
 		repo := worktree.Repo{Root: tree.root}
@@ -60,9 +43,7 @@ func (m *Manager) verify(ctx context.Context, id string, options VerifyOptions) 
 		defer unlock()
 		if err = m.checkReviewTree(ctx, tree, report.TreeHash); err == nil {
 			requests := t.workerReasons(&report, slices.Clone(options.Dispositions), options.ApproveWorkerReasons)
-			if err = m.applyDispositions(t, &report, requests); err == nil && t.workspace == nil {
-				err = m.syncProbeWarnings(ctx, t, &report, tree)
-			}
+			err = m.applyDispositions(t, &report, requests)
 		}
 	}
 	if !report.CheckedAt.IsZero() {
@@ -72,7 +53,7 @@ func (m *Manager) verify(ctx context.Context, id string, options VerifyOptions) 
 		}
 		m.saveReview(t, status, &report, diff.Conflict)
 	}
-	return diff, report, err
+	return report, err
 }
 
 func (m *Manager) reviewContext(parent context.Context, t *task) context.Context {
@@ -86,24 +67,21 @@ func (m *Manager) reviewContext(parent context.Context, t *task) context.Context
 	return ctx
 }
 
-func (m *Manager) runGate(ctx context.Context, t *task, options VerifyOptions, confirmed, skip bool) (worktree.Diff, gate.Report, error) {
+func (m *Manager) runGate(ctx context.Context, t *task, options VerifyOptions) (worktree.Diff, gate.Report, error) {
 	target := m.reviewTree(ctx, t)
 	var (
-		before string
 		err    error
 		tree   *topology.Topology
 		diff   worktree.Diff
 		report gate.Report
 	)
-	if workspace := t.workspace; workspace != nil {
-		review, err := m.review(ctx, t, options.PatchBytes, confirmed)
+	if t.workspace != nil {
+		diff, report, tree, err = m.review(ctx, t, false)
 		if err != nil {
-			return review.Diff, review.Gate, err
+			return diff, report, err
 		}
-		diff, report = review.Diff, review.Gate
-		before = report.TreeHash
-		tree, _ = m.trackedTopology(ctx, workspace.Repo, workspace.BaseCommit)
 	} else {
+		var before string
 		var files []string
 		var original *topology.Topology
 		if target.git {
@@ -123,7 +101,6 @@ func (m *Manager) runGate(ctx context.Context, t *task, options VerifyOptions, c
 		if err != nil {
 			return diff, report, err
 		}
-		report.TrustProbeWarnings(t.approvedProbes)
 		tree = original
 	}
 	report.SetStaticChecks()
@@ -147,43 +124,44 @@ func (m *Manager) runGate(ctx context.Context, t *task, options VerifyOptions, c
 	if err := topology.ValidateVerifySteps(plan); err != nil {
 		return diff, report, err
 	}
+	report, err = m.runVerification(ctx, t, target, report, plan, options.ForceRerun, false)
+	return diff, report, err
+}
+
+func (m *Manager) runVerification(ctx context.Context, t *task, target taskTree, report gate.Report, plan []topology.VerifyStep, force, skip bool) (gate.Report, error) {
 	if skip {
 		slog.Warn("verification skipped", "task_id", t.ID, "verify_skipped", true)
 	}
-	report.ApplyDispositions(t.dispositions)
-	if len(report.HardErrors) == 0 {
-		if err := m.checkReviewTree(ctx, target, before); err != nil {
-			return diff, report, err
-		}
-	}
 	prior := t.receipt
 	if candidate := t.submissionReceipt; candidate != nil {
-		planHash := gate.PlanHash(plan)
-		if candidate.Matches(report.TreeHash, planHash) && (prior == nil || !prior.Matches(report.TreeHash, planHash) ||
-			prior.VerifyEnv != "" && prior.VerifyEnv != gate.VerificationEnvironment()) {
+		planHash, env := gate.PlanHash(plan), gate.VerificationEnvironment()
+		matches := func(r *gate.Report) bool {
+			return r != nil && r.VerifyStatus == "passed" && !r.VerifySkipped && r.Matches(report.TreeHash, planHash) && (r.VerifyEnv == "" || r.VerifyEnv == env)
+		}
+		if matches(candidate) && !matches(prior) {
 			prior = candidate
 		}
 	}
-	report, err = gate.RunVerification(ctx, report, plan, target.root, filepath.Join(m.verifyLogs, t.ID),
-		prior, options.ForceRerun, skip, m.publishVerification(t))
+	report, err := gate.RunVerification(ctx, report, plan, target.root, filepath.Join(m.verifyLogs, t.ID),
+		prior, force, skip, m.publishVerification(t))
 	if err != nil {
 		report.CopyVerificationWarnings(t.receipt)
 		report.ApplyDispositions(t.dispositions)
 		report.Passed, report.VerifyStatus = false, "failed"
 		report.VerifyError = runner.Clip(err.Error(), 512)
-		return diff, report, err
+		return report, err
 	}
 	report.UpdateVerificationWarnings(t.receipt, plan)
 	t.workerReasons(&report, nil, false)
 	report.ApplyDispositions(t.dispositions)
-	if len(report.HardErrors) == 0 {
-		if err := m.checkReviewTree(ctx, target, before); err != nil {
+	if report.LogRun != "" && !report.Cached {
+		if err := m.checkReviewTree(ctx, target, report.TreeHash); err != nil {
+			report.Passed, report.VerifyStatus = false, "failed"
 			report.VerifyError = runner.Clip(err.Error(), 512)
-			return diff, report, err
+			return report, err
 		}
 	}
-	m.rememberVerification(t, report, plan)
-	return diff, report, nil
+	return report, nil
 }
 
 func (m *Manager) publishVerification(t *task) func(gate.Report) {
@@ -199,27 +177,6 @@ func (m *Manager) publishVerification(t *task) func(gate.Report) {
 			}
 		}
 		m.record(t, Event{Kind: "verify", Summary: message}, false)
-	}
-}
-
-func (m *Manager) rememberVerification(t *task, report gate.Report, plan []topology.VerifyStep) {
-	if report.TreeHash == "" || len(plan) == 0 || report.VerifySkipped {
-		return
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for i, step := range report.VerifySteps {
-		if step.Status != "passed" && step.Status != "failed" && step.Status != "warning" {
-			continue
-		}
-		if t.verifiedSteps == nil {
-			t.verifiedSteps = make(map[string]map[string]bool)
-		}
-		if t.verifiedSteps[report.TreeHash] == nil {
-			t.verifiedSteps[report.TreeHash] = make(map[string]bool)
-		}
-		key := gate.ExecutionKey(plan[i], report.VerifyEnv)
-		t.verifiedSteps[report.TreeHash][key] = step.Status == "passed"
 	}
 }
 

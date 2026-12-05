@@ -769,6 +769,9 @@ func (g *Git) Merge(ctx context.Context, w Workspace, message string, checks Mer
 	if err != nil {
 		return MergeResult{}, err
 	}
+	if checks.BaseHead != "" && line(base) != checks.BaseHead {
+		return MergeResult{}, errors.New("base branch changed during review; retry merge")
+	}
 	baseDir, cleanup, err := g.mergeCheckout(ctx, w.Repo)
 	if err != nil {
 		return MergeResult{}, err
@@ -834,27 +837,8 @@ func (g *Git) Merge(ctx context.Context, w Workspace, message string, checks Mer
 		}
 		return MergeResult{Status: "conflict", ConflictingFiles: fields(conflicts), ConflictSummary: summary}, nil
 	}
-	var preparedHash string
-	var probeChanged bool
-	if checks.PrepareProbe != nil {
-		staged, err := run(mutation, dir, "", "write-tree")
-		if err != nil {
-			return MergeResult{}, err
-		}
-		before := line(staged)
-		preparedHash, err = checks.PrepareProbe(ctx, MergedTree{Dir: dir, Hash: before})
-		if err != nil {
-			return MergeResult{}, err
-		}
-		probeChanged = preparedHash != before
-		if probeChanged {
-			if _, err := run(mutation, dir, "", "add", "-A", "--", topology.ActiveProbePath(dir)); err != nil {
-				return MergeResult{}, err
-			}
-		}
-	}
 	// Git reports already-integrated branches as a successful no-op.
-	if _, err := run(mutation, dir, "", "rev-parse", "--verify", "MERGE_HEAD"); err == nil || probeChanged {
+	if _, err := run(mutation, dir, "", "rev-parse", "--verify", "MERGE_HEAD"); err == nil {
 		if _, err := runWithIdentity(mutation, dir, "commit", "--no-edit", "-m", message); err != nil {
 			return MergeResult{}, err
 		}
@@ -869,17 +853,7 @@ func (g *Git) Merge(ctx context.Context, w Workspace, message string, checks Mer
 	if err != nil {
 		return MergeResult{}, err
 	}
-	if checks.PrepareProbe != nil && tree != preparedHash {
-		return MergeResult{}, errors.New("committed merge tree differs from the prepared tree")
-	}
 	if checks.VerifyCandidate != nil {
-		candidate := Workspace{Repo: w.Repo, Path: dir}
-		for _, name := range w.LinkedPaths {
-			if err := link(candidate, name); err != nil {
-				return MergeResult{}, err
-			}
-			candidate.LinkedPaths = append(candidate.LinkedPaths, name)
-		}
 		if err := checks.VerifyCandidate(ctx, MergedTree{Dir: dir, Hash: tree}); err != nil {
 			return MergeResult{}, err
 		}

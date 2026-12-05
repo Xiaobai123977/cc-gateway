@@ -1,18 +1,9 @@
 package gate
 
 import (
-	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
-	"io/fs"
-	"os"
-	"path"
 	"slices"
-	"strings"
 	"time"
 
 	"cc-gateway/internal/runner"
@@ -20,7 +11,7 @@ import (
 )
 
 func ReviewTopology(ctx context.Context, root, hash string, original *topology.Topology, files []string) (*topology.Topology, Report, error) {
-	report := Report{TreeHash: hash, probeWarnings: topology.LoadProbeDocument(root).Warnings}
+	report := Report{TreeHash: hash}
 	report.SetStaticChecks()
 	candidate, err := inspectTopology(ctx, &report, root, original, nil, files)
 	report.SetStaticChecks()
@@ -69,92 +60,21 @@ func inspectTopology(ctx context.Context, report *Report, root string, original 
 	}
 	for _, failure := range failures {
 		report.AnchorErrors = append(report.AnchorErrors, failure.Message)
-		report.warn("topology_quality", "medium", failure.target(), failure.fingerprint, failure.Message, failure.Kind)
+		report.Warn("topology_quality", "medium", failure.target(), failure.Message, failure.Kind)
 	}
 	slices.Sort(report.AnchorErrors)
 	report.coverageGaps = len(coverage.Gaps) > 0
 	for _, gap := range coverage.Gaps {
 		report.Warnings = append(report.Warnings, Warning{
 			ID: gap.WarningID, Code: topologyQualityCode, Severity: "medium", Target: gap.target,
-			Fingerprint: gap.fingerprint, Message: gap.Message, Evidence: []string{gap.Kind, gap.Path}, Status: "open",
+			Message: gap.Message, Evidence: []string{gap.Kind, gap.Path}, Status: "open",
 		})
 	}
 	return candidate, nil
 }
 
-func localFingerprint(values ...any) string {
-	data, err := json.Marshal(values)
-	if err != nil {
-		return ""
-	}
-	return fmt.Sprintf("sha256:%x", sha256.Sum256(data))
-}
-
-func normalizedAnchors(anchors []topology.Anchor) []topology.Anchor {
-	anchors = slices.Clone(anchors)
-	for index := range anchors {
-		symbols := slices.Clone(anchors[index].Symbols)
-		slices.Sort(symbols)
-		anchors[index].Symbols = slices.Compact(symbols)
-		lines := slices.Clone(anchors[index].Lines)
-		slices.SortFunc(lines, func(left, right [2]int) int {
-			return cmp.Or(cmp.Compare(left[0], right[0]), cmp.Compare(left[1], right[1]))
-		})
-		anchors[index].Lines = slices.Compact(lines)
-	}
-	return sortJSON(anchors)
-}
-
-func normalizedNode(node topology.Node) topology.Node {
-	node.Children = nil
-	node.Anchors = normalizedAnchors(node.Anchors)
-	return node
-}
-
-func sortJSON[T any](values []T) []T {
-	type item struct {
-		value T
-		key   string
-	}
-	ordered := make([]item, 0, len(values))
-	for _, value := range values {
-		data, _ := json.Marshal(value)
-		ordered = append(ordered, item{value, string(data)})
-	}
-	slices.SortFunc(ordered, func(left, right item) int {
-		return strings.Compare(left.key, right.key)
-	})
-	for index, item := range ordered {
-		values[index] = item.value
-	}
-	return values
-}
-
 func (r *Report) addDiagnostics(tree *topology.Topology, root string) {
 	r.Diagnostics = topology.Diagnose(tree, root)
-	if len(r.Diagnostics) == 0 {
-		return
-	}
-	nodes := make(map[string]topology.Node)
-	var collect func([]topology.Node, string)
-	collect = func(list []topology.Node, parent string) {
-		for index, node := range list {
-			location := fmt.Sprintf("%s/%d", parent, index)
-			nodes[location] = node
-			if _, ok := nodes[node.ID]; !ok && node.ID != "" {
-				nodes[node.ID] = node
-			}
-			collect(node.Children, location)
-		}
-	}
-	collect(tree.Nodes, "nodes")
-	aux := slices.Clone(tree.AuxiliaryPaths)
-	slices.Sort(aux)
-	edges := make(map[string][]topology.Edge)
-	for _, edge := range tree.Edges {
-		edges[edge.ID] = append(edges[edge.ID], edge)
-	}
-	directoryFiles := make(map[string][]string)
 	for _, diagnostic := range r.Diagnostics {
 		if diagnostic.Code == "unmatched_anchor" {
 			continue
@@ -169,47 +89,11 @@ func (r *Report) addDiagnostics(tree *topology.Topology, root string) {
 			if name != "" {
 				atomicTarget += ":" + name
 			}
-			fingerprint := ""
-			node, hasNode := nodes[base]
-			switch {
-			case diagnostic.Code == "unclaimed_sibling_file" && hasNode:
-				dir := path.Dir(name)
-				files, loaded := directoryFiles[dir]
-				if !loaded {
-					files = regularNames(root, dir)
-					directoryFiles[dir] = files
-				}
-				if files != nil {
-					fingerprint = localFingerprint(normalizedAnchors(node.Anchors), aux, name, files)
-				}
-			case diagnostic.Code == "invalid_auxiliary_path":
-				fingerprint = localFingerprint(aux)
-			case diagnostic.Code == "invalid_verify" && base == "verify" && diagnostic.NodeID == "":
-				fingerprint = localFingerprint(tree.Verify)
-			case diagnostic.Code == "multiple_topology_files" || diagnostic.Code == "legacy_probe_file":
-				fingerprint = topologyFilesFingerprint(root, diagnostic.Paths)
-			case diagnostic.EdgeIndex != nil:
-				edge := tree.Edges[*diagnostic.EdgeIndex]
-				entries := []topology.Edge{edge}
-				if diagnostic.Code == "duplicate_or_blank_edge_id" {
-					entries = sortJSON(slices.Clone(edges[edge.ID]))
-				}
-				endpoints := make(map[string]bool)
-				for _, edge := range entries {
-					for _, id := range []string{edge.From, edge.To} {
-						_, exists := nodes[id]
-						endpoints[id] = exists || id == "external"
-					}
-				}
-				fingerprint = localFingerprint(entries, endpoints)
-			case hasNode:
-				fingerprint = localFingerprint(normalizedNode(node), sortJSON(tree.RelatedEdges(node)))
-			}
 			evidence := []string{diagnostic.Code}
 			if name != "" {
 				evidence = append(evidence, name)
 			}
-			r.warn("topology_quality", "medium", atomicTarget, fingerprint, diagnostic.Message, evidence...)
+			r.Warn("topology_quality", "medium", atomicTarget, diagnostic.Message, evidence...)
 		}
 	}
 }
@@ -221,40 +105,4 @@ func diagnosticPaths(diagnostic topology.Diagnostic) []string {
 	}
 	slices.Sort(paths)
 	return slices.Compact(paths)
-}
-
-func regularNames(root, dir string) []string {
-	directory, err := os.OpenRoot(root)
-	if err != nil {
-		return nil
-	}
-	defer directory.Close()
-	entries, err := fs.ReadDir(directory.FS(), dir)
-	if err != nil {
-		return nil
-	}
-	files := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		if entry.Type().IsRegular() && !topology.IsProbeFile(path.Join(dir, entry.Name())) {
-			files = append(files, entry.Name())
-		}
-	}
-	return files
-}
-
-func topologyFilesFingerprint(root string, paths []string) string {
-	files := make(map[string][sha256.Size]byte, len(paths))
-	for _, name := range paths {
-		file, err := openRegular(root, name)
-		if err != nil {
-			return ""
-		}
-		data, err := io.ReadAll(io.LimitReader(file, topology.SizeLimit+1))
-		file.Close()
-		if err != nil || len(data) > topology.SizeLimit {
-			return ""
-		}
-		files[name] = sha256.Sum256(data)
-	}
-	return localFingerprint(files)
 }

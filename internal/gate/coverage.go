@@ -4,10 +4,8 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"crypto/sha256"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"path"
 	"slices"
@@ -39,14 +37,12 @@ type CoverageGap struct {
 	SuggestedParent string `json:"suggested_parent,omitempty"`
 	SuggestedShard  string `json:"suggested_shard,omitempty"`
 
-	target      string
-	fingerprint string
+	target string
 }
 
 type coverageOwner struct {
-	id          string
-	leaf        bool
-	fingerprint string
+	id   string
+	leaf bool
 }
 
 type coverageBinding struct {
@@ -58,20 +54,8 @@ func (binding *coverageBinding) fine() bool {
 	return len(binding.anchor.Symbols) != 0 || len(binding.anchor.Lines) != 0
 }
 
-type directoryBindings map[string]map[*coverageBinding]struct{}
-
-func (dirs directoryBindings) add(dir string, bindings ...*coverageBinding) {
-	if dirs[dir] == nil {
-		dirs[dir] = make(map[*coverageBinding]struct{})
-	}
-	for _, binding := range bindings {
-		dirs[dir][binding] = struct{}{}
-	}
-}
-
-func collectCoverageBindings(nodes []topology.Node) (pathBindings[*coverageBinding], directoryBindings) {
+func collectCoverageBindings(nodes []topology.Node) pathBindings[*coverageBinding] {
 	paths := newPathBindings[*coverageBinding]()
-	dirs := make(directoryBindings)
 	seen := make(map[string]bool)
 	var collect func([]topology.Node, string)
 	collect = func(nodes []topology.Node, parent string) {
@@ -79,38 +63,17 @@ func collectCoverageBindings(nodes []topology.Node) (pathBindings[*coverageBindi
 			location := fmt.Sprintf("%s/%d", parent, index)
 			id := anchorOwnerID(node.ID, location, seen)
 			if len(node.Anchors) > 0 {
-				anchors := normalizedAnchors(node.Anchors)
-				owner := &coverageOwner{id, len(node.Children) == 0, localFingerprint(node.ID, anchors)}
-				for _, anchor := range anchors {
+				owner := &coverageOwner{id, len(node.Children) == 0}
+				for _, anchor := range node.Anchors {
 					binding := &coverageBinding{owner: owner, anchor: anchor}
-					if paths.add(anchor.Path, binding) {
-						dir, directoryPattern := strings.CutSuffix(anchor.Path, "/")
-						if !directoryPattern {
-							dir = path.Dir(anchor.Path)
-						}
-						if !strings.ContainsAny(dir, "*?") {
-							dirs.add(dir, binding)
-						}
-					}
+					paths.add(anchor.Path, binding)
 				}
 			}
 			collect(node.Children, location)
 		}
 	}
 	collect(nodes, "nodes")
-	return paths, dirs
-}
-
-func coverageBindingsFingerprint(bindings []*coverageBinding) string {
-	type entry struct {
-		NodeID string
-		Anchor topology.Anchor
-	}
-	anchors := make([]entry, 0, len(bindings))
-	for _, binding := range bindings {
-		anchors = append(anchors, entry{binding.owner.id, binding.anchor})
-	}
-	return localFingerprint(sortJSON(anchors))
+	return paths
 }
 
 type coverageFile struct {
@@ -134,11 +97,9 @@ func ScanLeafCoverage(ctx context.Context, root string, tree *topology.Topology,
 	}
 	defer dir.Close()
 
-	paths, dirs := collectCoverageBindings(tree.Nodes)
-	aux := slices.Clone(tree.AuxiliaryPaths)
-	slices.Sort(aux)
+	paths := collectCoverageBindings(tree.Nodes)
 	auxiliary := newPathBindings[struct{}]()
-	for _, name := range aux {
+	for _, name := range tree.AuxiliaryPaths {
 		auxiliary.add(name, struct{}{})
 	}
 	productionDirs := make(map[string]bool)
@@ -160,7 +121,6 @@ func ScanLeafCoverage(ctx context.Context, root string, tree *topology.Topology,
 		isSource := topology.IsSourcePath(name)
 		if len(bindings) > 0 {
 			parent := path.Dir(name)
-			dirs.add(parent, bindings...)
 			if isSource && !topology.IsTestPath(name) {
 				productionDirs[parent] = true
 			}
@@ -168,7 +128,6 @@ func ScanLeafCoverage(ctx context.Context, root string, tree *topology.Topology,
 		files = append(files, coverageFile{name, bindings, isSource})
 	}
 
-	dirFingerprints := make(map[string]string)
 	sourceNeighbors := make(map[string][]*coverageBinding)
 	if tree.IsDirectoryLayout() {
 		for _, file := range files {
@@ -189,29 +148,24 @@ func ScanLeafCoverage(ctx context.Context, root string, tree *topology.Topology,
 		if unowned && topology.IsTestPath(name) && productionDirs[parent] {
 			continue
 		}
-		lineAnchors := slices.ContainsFunc(file.bindings, func(binding *coverageBinding) bool { return len(binding.anchor.Lines) > 0 })
-		if !unowned && !file.source && !lineAnchors {
-			continue
-		}
-		source, totalLines, digest, err := readCoverageFile(dir, name, file.source && !unowned, lineAnchors)
-		if err != nil {
-			return CoverageResult{}, fmt.Errorf("scan leaf coverage for %q: %w", name, err)
-		}
 		if unowned {
-			fingerprint, ok := dirFingerprints[parent]
-			if !ok {
-				fingerprint = coverageBindingsFingerprint(slices.Collect(maps.Keys(dirs[parent])))
-				dirFingerprints[parent] = fingerprint
-			}
 			result.UnownedFiles++
 			result.addGap(CoverageGap{Kind: "unowned_file", Path: name,
 				Message: "File has no owning topology node; attach it to a leaf node or declare it in auxiliary_paths."},
-				"unowned_file:"+name, localFingerprint(name, digest, aux, fingerprint))
+				"unowned_file:"+name)
 			continue
 		}
-		invalidLines.collect(file, totalLines, digest)
+		lineAnchors := slices.ContainsFunc(file.bindings, func(binding *coverageBinding) bool { return len(binding.anchor.Lines) > 0 })
+		if !file.source && !lineAnchors {
+			continue
+		}
+		source, totalLines, err := readCoverageFile(dir, name, file.source)
+		if err != nil {
+			return CoverageResult{}, fmt.Errorf("scan leaf coverage for %q: %w", name, err)
+		}
+		invalidLines.collect(file, totalLines)
 		if source != nil {
-			result.checkSourceCoverage(file, source, digest)
+			result.checkSourceCoverage(file, source)
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -243,8 +197,8 @@ func ScanLeafCoverage(ctx context.Context, root string, tree *topology.Topology,
 	return result, nil
 }
 
-func (result *CoverageResult) addGap(gap CoverageGap, target, fingerprint string) {
-	gap.target, gap.fingerprint = target, fingerprint
+func (result *CoverageResult) addGap(gap CoverageGap, target string) {
+	gap.target = target
 	gap.WarningID = warningID(topologyQualityCode, target)
 	result.Gaps = append(result.Gaps, gap)
 }
@@ -261,13 +215,13 @@ type invalidLineGroup struct {
 }
 
 type invalidLineFile struct {
-	anchorFile
+	path       string
 	totalLines int
 }
 
 type invalidLineGroups map[string]*invalidLineGroup
 
-func (groups invalidLineGroups) collect(file coverageFile, total int, digest [sha256.Size]byte) {
+func (groups invalidLineGroups) collect(file coverageFile, total int) {
 	for _, binding := range file.bindings {
 		for _, span := range binding.anchor.Lines {
 			if validLineSpan(span, total) {
@@ -279,8 +233,8 @@ func (groups invalidLineGroups) collect(file coverageFile, total int, digest [sh
 				group = &invalidLineGroup{owner: binding.owner, path: binding.anchor.Path, span: span}
 				groups[target] = group
 			}
-			if last := len(group.files) - 1; last < 0 || group.files[last].Path != file.name {
-				group.files = append(group.files, invalidLineFile{anchorFile{Path: file.name, Hash: digest}, total})
+			if last := len(group.files) - 1; last < 0 || group.files[last].path != file.name {
+				group.files = append(group.files, invalidLineFile{file.name, total})
 			}
 		}
 	}
@@ -292,29 +246,27 @@ func (groups invalidLineGroups) addGaps(result *CoverageResult) {
 		prefix := fmt.Sprintf("Node %q anchor %q has invalid lines %d-%d", group.owner.id, group.path, gap.Start, gap.End)
 		if len(group.files) == 1 {
 			file := group.files[0]
-			gap.Path = file.Path
-			gap.Message = fmt.Sprintf("%s for %s (%d physical lines).", prefix, file.Path, file.totalLines)
-			result.addGap(gap, target, localFingerprint(group.owner.fingerprint, file.Path, file.Hash))
+			gap.Path = file.path
+			gap.Message = fmt.Sprintf("%s for %s (%d physical lines).", prefix, file.path, file.totalLines)
+			result.addGap(gap, target)
 			continue
 		}
-		slices.SortFunc(group.files, func(left, right invalidLineFile) int { return strings.Compare(left.Path, right.Path) })
-		files := make([]anchorFile, 0, len(group.files))
+		slices.SortFunc(group.files, func(left, right invalidLineFile) int { return strings.Compare(left.path, right.path) })
 		var examples []string
 		for _, file := range group.files {
-			files = append(files, file.anchorFile)
 			if len(examples) < 5 {
-				examples = append(examples, fmt.Sprintf("%s (%d physical lines)", file.Path, file.totalLines))
+				examples = append(examples, fmt.Sprintf("%s (%d physical lines)", file.path, file.totalLines))
 			}
 		}
-		if remaining := len(files) - len(examples); remaining > 0 {
+		if remaining := len(group.files) - len(examples); remaining > 0 {
 			examples = append(examples, fmt.Sprintf("%d more", remaining))
 		}
-		gap.Message = fmt.Sprintf("%s for %d files: %s.", prefix, len(files), strings.Join(examples, ", "))
-		result.addGap(gap, target, localFingerprint(group.owner.fingerprint, files))
+		gap.Message = fmt.Sprintf("%s for %d files: %s.", prefix, len(group.files), strings.Join(examples, ", "))
+		result.addGap(gap, target)
 	}
 }
 
-func (result *CoverageResult) checkSourceCoverage(file coverageFile, source *topology.Source, digest [sha256.Size]byte) {
+func (result *CoverageResult) checkSourceCoverage(file coverageFile, source *topology.Source) {
 	wholeFile := func(binding *coverageBinding) bool { return binding.owner.leaf && !binding.fine() }
 	if slices.ContainsFunc(file.bindings, wholeFile) {
 		substantive := 0
@@ -335,9 +287,9 @@ func (result *CoverageResult) checkSourceCoverage(file coverageFile, source *top
 				}
 				seen[owner.id] = true
 				result.addGap(CoverageGap{Kind: "coarse_leaf_file", Path: file.name,
-					Message: fmt.Sprintf("Node %q claims %s by path alone (%d substantive lines, limit %d). Split it into functions or code blocks, or explain why it must remain whole in .cc-probe.json.",
+					Message: fmt.Sprintf("Node %q claims %s by path alone (%d substantive lines, limit %d). Split it into functions or code blocks, or explain why it must remain whole.",
 						owner.id, file.name, substantive, wholeFileLineLimit)},
-					"coarse_leaf_file:"+owner.id+":"+file.name, localFingerprint(owner.fingerprint, digest))
+					"coarse_leaf_file:"+owner.id+":"+file.name)
 			}
 			return
 		}
@@ -364,13 +316,9 @@ func (result *CoverageResult) checkSourceCoverage(file coverageFile, source *top
 		}
 	}
 	var active, start, end int
-	fingerprint := ""
 	flush := func() {
 		if start == 0 {
 			return
-		}
-		if fingerprint == "" {
-			fingerprint = localFingerprint(file.name, digest, coverageBindingsFingerprint(file.bindings))
 		}
 		symbol := source.SymbolAt(start)
 		location := file.name
@@ -384,7 +332,7 @@ func (result *CoverageResult) checkSourceCoverage(file coverageFile, source *top
 		}
 		result.UnownedBlocks++
 		result.addGap(CoverageGap{Kind: "unowned_lines", Path: file.name, Start: start, End: end, Symbol: symbol, Message: message},
-			fmt.Sprintf("unowned_lines:%s:%d-%d", file.name, start, end), fingerprint)
+			fmt.Sprintf("unowned_lines:%s:%d-%d", file.name, start, end))
 		start = 0
 	}
 	for index, substantive := range source.Substantive {
@@ -417,33 +365,26 @@ func (counter *physicalLineCounter) Write(data []byte) (int, error) {
 	return len(data), nil
 }
 
-func readCoverageFile(root *os.Root, name string, parse, countLines bool) (*topology.Source, int, [sha256.Size]byte, error) {
-	var digest [sha256.Size]byte
+func readCoverageFile(root *os.Root, name string, parse bool) (*topology.Source, int, error) {
 	file, err := openRootRegular(root, name)
 	if err != nil {
-		return nil, 0, digest, err
+		return nil, 0, err
 	}
 	defer file.Close()
 	if parse {
 		data, err := io.ReadAll(file)
 		if err != nil {
-			return nil, 0, digest, err
+			return nil, 0, err
 		}
 		source := topology.ParseSource(name, data)
-		return source, len(source.Lines), sha256.Sum256(data), nil
+		return source, len(source.Lines), nil
 	}
-	hash := sha256.New()
-	var writer io.Writer = hash
 	var lines physicalLineCounter
-	if countLines {
-		writer = io.MultiWriter(hash, &lines)
+	if _, err := io.Copy(&lines, file); err != nil {
+		return nil, 0, err
 	}
-	if _, err := io.Copy(writer, file); err != nil {
-		return nil, 0, digest, err
-	}
-	copy(digest[:], hash.Sum(nil))
 	if lines.unterminated {
 		lines.newlines++
 	}
-	return nil, lines.newlines, digest, nil
+	return nil, lines.newlines, nil
 }

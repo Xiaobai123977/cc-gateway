@@ -180,8 +180,7 @@ func LastGap() {}
 				warning := warnings[want[index]]
 				id := sha256.Sum256([]byte("topology_quality:" + want[index]))
 				if gap.target != want[index] || gap.WarningID != fmt.Sprintf("%x", id[:8]) || warning.ID != gap.WarningID ||
-					warning.Code != "topology_quality" || warning.Message != gap.Message || !warning.Persistable() ||
-					warning.Fingerprint != gap.fingerprint || warning.Status != "open" {
+					warning.Code != "topology_quality" || warning.Message != gap.Message || warning.Status != "open" {
 					t.Fatalf("gap/report mismatch: %+v, %+v", gap, warning)
 				}
 				if gap.target == "unowned_lines:pkg/partial.go:11-20" && (gap.Symbol != "Unclaimed" || !strings.Contains(gap.Message, "func Unclaimed()")) {
@@ -190,54 +189,6 @@ func LastGap() {}
 			}
 		})
 	}
-}
-
-func TestLeafCoverageFingerprintsStayLocal(t *testing.T) {
-	root := t.TempDir()
-	const partial = "package example\nfunc First() {}\n\nfunc Second() {}\n\nfunc Legacy() {}\n"
-	names := writeCoverageFixture(t, root, map[string]string{
-		"pkg/partial.go": partial, "pkg/loose.go": "package example\n", "other/owned.txt": "Owned\n", "other/loose.md": "Loose\n",
-	})
-	tree := &topology.Topology{Granularity: "leaf", AuxiliaryPaths: []string{"tmp/", "*.log"}, Nodes: []topology.Node{
-		{ID: "pkg", Anchors: []topology.Anchor{{Path: "pkg/partial.go", Lines: [][2]int{{4, 4}, {2, 2}, {2, 2}}}, {Path: "other/owned.txt"}}},
-	}}
-	const block = "unowned_lines:pkg/partial.go:6-6"
-	const loose = "unowned_file:pkg/loose.go"
-	const other = "unowned_file:other/loose.md"
-	read := func() map[string]CoverageGap {
-		t.Helper()
-		return coverageGapsByTarget(t, root, tree, names)
-	}
-	check := func(before, after map[string]CoverageGap, changed ...string) {
-		t.Helper()
-		for _, target := range []string{block, loose, other} {
-			first, second := before[target], after[target]
-			if first.WarningID == "" || first.WarningID != second.WarningID || first.fingerprint == "" || second.fingerprint == "" ||
-				(first.fingerprint != second.fingerprint) != slices.Contains(changed, target) {
-				t.Fatalf("fingerprint for %q: %+v -> %+v; want changes for %v", target, first, second, changed)
-			}
-		}
-	}
-	before := read()
-	if !slices.Equal(tree.Nodes[0].Anchors[0].Lines, [][2]int{{4, 4}, {2, 2}, {2, 2}}) {
-		t.Fatal("normalization mutated the original topology")
-	}
-	tree.Nodes[0].Anchors[0].Lines = [][2]int{{2, 2}, {4, 4}}
-	slices.Reverse(tree.Nodes[0].Anchors)
-	slices.Reverse(tree.AuxiliaryPaths)
-	slices.Reverse(names)
-	check(before, read())
-	tree.Nodes[0].Anchors[0].Note = "Changed in the same owning node, but in another directory."
-	after := read()
-	check(before, after, other)
-	writeFixture(t, root, "pkg/partial.go", strings.Replace(partial, "Legacy() {}", "Legacy() { println(1) }", 1))
-	before = read()
-	check(after, before, block)
-	tree.Nodes[0].Anchors[1].Note = "Changed the binding for the file with the gap."
-	after = read()
-	check(before, after, block, loose)
-	tree.AuxiliaryPaths = append(tree.AuxiliaryPaths, "unused/")
-	check(after, read(), loose, other)
 }
 
 func TestLeafCoverageInvalidGlobRangesAreAtomic(t *testing.T) {
@@ -265,13 +216,13 @@ func TestLeafCoverageInvalidGlobRangesAreAtomic(t *testing.T) {
 		t.Fatalf("editing a valid match changed the group: %+v -> %+v", group, unchanged)
 	}
 	writeFixture(t, root, "doc/a.txt", "changed a\nsecond\n")
-	if changed := coverageGapsByTarget(t, root, tree, names)[target]; changed.WarningID != group.WarningID || changed.fingerprint == group.fingerprint {
-		t.Fatalf("editing an invalid match did not refresh the canonical warning: %+v -> %+v", group, changed)
+	if unchanged := coverageGapsByTarget(t, root, tree, names)[target]; unchanged != group {
+		t.Fatalf("editing file content without changing its line count changed the warning: %+v -> %+v", group, unchanged)
 	}
 	writeFixture(t, root, "doc/a.txt", "a\nsecond\nthird\n")
 	single := coverageGapsByTarget(t, root, tree, names)[target]
 	lone := coverageGapsByTarget(t, root, tree, []string{"doc/b.txt"})[target]
-	if single.WarningID != group.WarningID || single.fingerprint == group.fingerprint || single.Path != "doc/b.txt" ||
+	if single.WarningID != group.WarningID || single.Path != "doc/b.txt" ||
 		!strings.Contains(single.Message, "for doc/b.txt (2 physical lines)") || single != lone {
 		t.Fatalf("fixing one match did not preserve the canonical ID and single-file detail: %+v -> %+v, lone %+v", group, single, lone)
 	}

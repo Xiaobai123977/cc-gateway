@@ -70,7 +70,6 @@
             "mergeResult",
             "mergeStep",
             "reusedVerify",
-            "incrementalVerify",
             "reviewCoverageHint",
             "warning",
             "verifyStep"

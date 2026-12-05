@@ -17,7 +17,7 @@ description: 生成、更新或校验 cc-gateway 项目拓扑（.cc-topology/ �
 
 业务逻辑一律由子代理编辑。主 Agent 原生编辑隔离目录仅限 10 行以内的拓扑锚点或格式微修，随后要求子代理重新提交。
 
-合入成功后，直接用 `merge_commit`、`files_changed`、`reused_verify` 和 `incremental_verify` 写交付汇报。若文件列表已截断，报告 `files_changed_total`。合入后禁止在基准分支运行 `git show`、`git status`、用 `rg` 核对行号或重跑 `go test`。
+合入成功后，直接用 `merge_commit`、`files_changed`和 `reused_verify` 写交付汇报。若文件列表已截断，报告 `files_changed_total`。合入后禁止在基准分支运行 `git show`、`git status`、用 `rg` 核对行号或重跑 `go test`。
 
 ## 动态模块验证纪律（可测必实测，不可测必声明）
 
@@ -33,7 +33,7 @@ description: 生成、更新或校验 cc-gateway 项目拓扑（.cc-topology/ �
 - 画布使用默认图例，主拓扑省略 `legend`。顶层 `edges` 只记录最底层的核心运行时 `data` 和 `control` 连线。同步调用用 `direction: "roundtrip"`，重要的返回契约可用短词组写在 `response`。网关自动汇总上层连线。跨版本追踪的边可以保留显式 `id`。
 - 用 `constraints` 记录可核对的硬边界。`code_anchors` 使用仓库相对路径，可附 `symbols`、`lines` 和 `note`。同包 `*_test.go` 随已锚定的生产源码归属，无需逐个列出。将外围文件放入 `auxiliary_paths`。
 - `verify.steps` 可挂在卡片或文档顶层。选中卡片时，验收从该卡片向祖先和根级继承。同名步骤采用离目标最近的定义，`inherit_root: false` 停止继承。
-- 实测记录写入 `.cc-topology/probe.json`，旧布局使用根目录 `.cc-probe.json`。在 `nodes` 下按 ID 存放状态与说明。网关在同一台账维护主 Agent 批准且带局部指纹的豁免。
+- 实测记录写入 `.cc-topology/probe.json`，旧布局使用根目录 `.cc-probe.json`。在 `nodes` 下按 ID 存放状态与说明。告警批准绑定当前任务树。
 
 子代理在工作树内通过 `worker submit` 校验拓扑，主 Agent 可按需调用 `verify` 或查看仪表盘诊断。遇到 `flow_dead_end`，补齐遗漏的下游或返回连线，或标明确实是终点的节点。遇到 `unclaimed_sibling_file`，补上精确锚点或用前缀通配符覆盖漏管文件。
 

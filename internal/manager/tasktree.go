@@ -9,8 +9,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-
-	"cc-gateway/internal/topology"
 )
 
 type taskTree struct {
@@ -44,8 +42,8 @@ func (m *Manager) checkReviewTree(ctx context.Context, tree taskTree, want strin
 }
 
 type directoryState struct {
-	hash, withoutProbe string
-	files              []string
+	hash  string
+	files []string
 }
 
 func scanDirectory(ctx context.Context, name string) (directoryState, error) {
@@ -54,8 +52,8 @@ func scanDirectory(ctx context.Context, name string) (directoryState, error) {
 		return directoryState{}, err
 	}
 	defer root.Close()
-	whole, withoutProbe := sha256.New(), sha256.New()
-	wholeEntries, otherEntries := json.NewEncoder(whole), json.NewEncoder(withoutProbe)
+	whole := sha256.New()
+	wholeEntries := json.NewEncoder(whole)
 	var state directoryState
 	err = fs.WalkDir(root.FS(), ".", func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -93,12 +91,8 @@ func scanDirectory(ctx context.Context, name string) (directoryState, error) {
 		}
 		fingerprint := []any{path, entry.Type(), fmt.Sprintf("%x", digest.Sum(nil))}
 		_ = wholeEntries.Encode(fingerprint)
-		if !topology.IsProbeFile(path) {
-			_ = otherEntries.Encode(fingerprint)
-		}
 		return nil
 	})
 	state.hash = fmt.Sprintf("sha256:%x", whole.Sum(nil))
-	state.withoutProbe = fmt.Sprintf("sha256:%x", withoutProbe.Sum(nil))
 	return state, err
 }

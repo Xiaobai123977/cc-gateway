@@ -2,7 +2,6 @@ package gate
 
 import (
 	"context"
-	"crypto/sha256"
 	"fmt"
 	"go/ast"
 	"io"
@@ -119,7 +118,7 @@ func reviewTarget(ids []string) string {
 }
 
 func check(ctx context.Context, w worktree.Workspace, original *topology.Topology, ids []string, diff worktree.Diff) (Report, error) {
-	report := Report{TreeHash: diff.TreeHash, probeWarnings: topology.LoadProbeDocument(w.Path).Warnings}
+	report := Report{TreeHash: diff.TreeHash}
 	report.HardErrors = slices.Clone(diff.PathErrors)
 	report.SetStaticChecks()
 	scopeStart := time.Now()
@@ -227,22 +226,14 @@ func openRootRegular(dir *os.Root, name string) (*os.File, error) {
 }
 
 type anchorCheck struct {
-	node    topology.Node
 	symbols map[string]*regexp.Regexp
-	files   []anchorFile
 	found   bool
-}
-
-type anchorFile struct {
-	Path string
-	Hash [sha256.Size]byte
 }
 
 type anchorKey struct{ node, path string }
 
 type anchorFailure struct {
 	NodeID, AnchorPath, Symbol, Kind, Message string
-	fingerprint                               string
 }
 
 func (f anchorFailure) target() string {
@@ -275,7 +266,7 @@ func checkAnchors(ctx context.Context, root string, tree *topology.Topology, tra
 				key := anchorKey{owner, anchor.Path}
 				check := checks[key]
 				if check == nil {
-					check = &anchorCheck{node: node, symbols: make(map[string]*regexp.Regexp)}
+					check = &anchorCheck{symbols: make(map[string]*regexp.Regexp)}
 					if !paths.add(anchor.Path, check) {
 						continue
 					}
@@ -324,15 +315,8 @@ func checkAnchors(ctx context.Context, root string, tree *topology.Topology, tra
 		if needSymbols && isGo {
 			declared = goDeclarations(name, source, true)
 		}
-		var digest [sha256.Size]byte
-		if needSymbols {
-			digest = sha256.Sum256(source)
-		}
 		for _, check := range matching {
 			check.found = true
-			if len(check.symbols) > 0 && !topology.IsProbeFile(name) {
-				check.files = append(check.files, anchorFile{Path: name, Hash: digest})
-			}
 			for symbol, re := range check.symbols {
 				if isGo && declared[symbol] || !isGo && re.Match(source) {
 					delete(check.symbols, symbol)
@@ -351,16 +335,15 @@ func checkAnchors(ctx context.Context, root string, tree *topology.Topology, tra
 	for key, check := range checks {
 		if !check.found {
 			failures = append(failures, anchorFailure{NodeID: key.node, AnchorPath: key.path, Kind: "missing_file",
-				Message: "anchor has no matching file: " + key.path, fingerprint: localFingerprint(check.node.ID, normalizedAnchors(check.node.Anchors), "<missing>")})
+				Message: "anchor has no matching file: " + key.path})
 			continue
 		}
 		if len(check.symbols) == 0 {
 			continue
 		}
-		fingerprint := localFingerprint(check.node.ID, normalizedAnchors(check.node.Anchors), check.files)
 		for symbol := range check.symbols {
 			failures = append(failures, anchorFailure{NodeID: key.node, AnchorPath: key.path, Symbol: symbol, Kind: "missing_symbol",
-				Message: fmt.Sprintf("anchor %s missing symbol %s", key.path, symbol), fingerprint: fingerprint})
+				Message: fmt.Sprintf("anchor %s missing symbol %s", key.path, symbol)})
 		}
 	}
 	slices.SortFunc(failures, func(left, right anchorFailure) int { return strings.Compare(left.target(), right.target()) })

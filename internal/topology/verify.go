@@ -22,13 +22,6 @@ func (t *Topology) ResolveTaskVerifyPlan(ids []string) ([]VerifyStep, error) {
 	return out, errors.Join(findings, err)
 }
 
-func (t *Topology) RootVerifyPlan() []VerifyStep {
-	if t == nil || t.Verify == nil {
-		return nil
-	}
-	return t.Verify.Steps
-}
-
 func CombineVerifyPlans(plans ...[]VerifyStep) ([]VerifyStep, error) {
 	positions := make(map[string]int)
 	names := make(map[string]int)

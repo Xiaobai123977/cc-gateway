@@ -72,11 +72,11 @@ func dispositionsFor(warnings []gate.Warning) []DispositionRequest {
 
 func mergeAcknowledged(t *testing.T, m *Manager, ctx context.Context, id string, cleanup bool) (ReviewMerge, error) {
 	t.Helper()
-	diff, err := m.Diff(ctx, id, 0)
+	diff, err := m.Verify(ctx, id, VerifyOptions{})
 	if err != nil {
 		return ReviewMerge{}, err
 	}
-	return m.MergeWithOptions(ctx, id, "", MergeOptions{Cleanup: cleanup, Dispositions: dispositionsFor(diff.Warnings)})
+	return m.Merge(ctx, id, "", MergeOptions{Cleanup: cleanup, Dispositions: dispositionsFor(diff.Warnings)})
 }
 
 func isolated(t *testing.T, m *Manager, ctx context.Context, dir, id string) Snapshot {
@@ -112,6 +112,7 @@ func doneRound(t *testing.T, m *Manager, ctx context.Context, task Snapshot, run
 }
 
 func TestParallelTopologyBranchesMerge(t *testing.T) {
+	t.Parallel()
 	m, executor, ctx := fixture(t, "")
 	dir := repoFixture(t, true)
 	a := isolated(t, m, ctx, dir, "alpha")
@@ -150,6 +151,7 @@ func TestParallelTopologyBranchesMerge(t *testing.T) {
 }
 
 func TestConcurrentNodeStartNotBlocked(t *testing.T) {
+	t.Parallel()
 	m, executor, ctx := fixture(t, "")
 	dir := repoFixture(t, true)
 	a := isolated(t, m, ctx, dir, "alpha")
@@ -164,32 +166,34 @@ func TestConcurrentNodeStartNotBlocked(t *testing.T) {
 }
 
 func TestEmptyReasonRejected(t *testing.T) {
+	t.Parallel()
 	m, executor, ctx := fixture(t, "")
 	task := isolated(t, m, ctx, repoFixture(t, true), "alpha")
 	doneRound(t, m, ctx, task, nextRun(t, ctx, executor))
 	put(t, task.WorktreePath, "b.go", "package example\nfunc Beta() int { return 2 }\n")
-	out, err := m.Diff(ctx, task.ID, 0)
+	out, err := m.Verify(ctx, task.ID, VerifyOptions{})
 	if err != nil || len(out.Warnings) < 2 {
 		t.Fatalf("warnings: %+v, %v", out.Warnings, err)
 	}
 	requests := dispositionsFor(out.Warnings)
 	for _, reason := range []string{"", " \n\t "} {
 		requests[1].Reason = reason
-		if _, err := m.HandleWarnings(ctx, task.ID, requests); err == nil || !strings.Contains(err.Error(), "nonempty reason") {
+		if _, err := m.Verify(ctx, task.ID, VerifyOptions{Dispositions: requests}); err == nil || !strings.Contains(err.Error(), "nonempty reason") {
 			t.Fatalf("handle reason %q: %v", reason, err)
 		}
-		if _, err := m.MergeWithOptions(ctx, task.ID, "", MergeOptions{Dispositions: requests}); err == nil ||
+		if _, err := m.Merge(ctx, task.ID, "", MergeOptions{Dispositions: requests}); err == nil ||
 			!strings.Contains(err.Error(), "nonempty reason") {
 			t.Fatalf("merge reason %q: %v", reason, err)
 		}
 	}
-	rechecked, err := m.Diff(ctx, task.ID, 0)
+	rechecked, err := m.Verify(ctx, task.ID, VerifyOptions{})
 	if err != nil || rechecked.OpenWarningCount != len(out.Warnings) {
 		t.Fatalf("invalid batch was partially applied: %+v, %v", rechecked.WarningSummary, err)
 	}
 }
 
 func TestHandledInvalidatedOnTreeChange(t *testing.T) {
+	t.Parallel()
 	history := filepath.Join(t.TempDir(), "tasks.jsonl")
 	m, executor, ctx := fixture(t, history)
 	task, err := m.Start(ctx, StartRequest{Workdir: repoFixture(t, true), Prompt: "Test warning replay", NodeID: "alpha"})
@@ -207,11 +211,11 @@ func TestHandledInvalidatedOnTreeChange(t *testing.T) {
 	})
 	doneRound(t, m, ctx, task, nextRun(t, ctx, executor))
 	put(t, task.WorktreePath, "b.go", "package example\n\nfunc Beta() int { return 2 }\n")
-	out, err := m.Diff(ctx, task.ID, 0)
+	out, err := m.Verify(ctx, task.ID, VerifyOptions{})
 	if err != nil || out.OpenWarningCount == 0 {
 		t.Fatalf("initial warnings: %+v, %v", out.WarningSummary, err)
 	}
-	handled, err := m.HandleWarnings(ctx, task.ID, dispositionsFor(out.Warnings))
+	handled, err := m.Verify(ctx, task.ID, VerifyOptions{Dispositions: dispositionsFor(out.Warnings)})
 	if err != nil || handled.OpenWarningCount != 0 {
 		t.Fatalf("handled: %+v, %v", handled.WarningSummary, err)
 	}
@@ -221,23 +225,24 @@ func TestHandledInvalidatedOnTreeChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	cleanupManager = reopened
-	replay, err := reopened.Diff(ctx, task.ID, 0)
+	replay, err := reopened.Verify(ctx, task.ID, VerifyOptions{})
 	if err != nil || replay.OpenWarningCount != 0 || replay.Warnings[0].Disposition == nil {
 		t.Fatalf("replay: %+v, %v", replay.WarningSummary, err)
 	}
 	put(t, task.WorktreePath, "b.go", "package example\n\nfunc Beta() int { return 3 }\n")
 	verified, err := reopened.Verify(ctx, task.ID, VerifyOptions{})
-	if err != nil || verified.TreeHash == out.Gate.TreeHash || verified.OpenWarningCount != out.OpenWarningCount ||
+	if err != nil || verified.TreeHash == out.TreeHash || verified.OpenWarningCount != out.OpenWarningCount ||
 		verified.Warnings[0].ID != out.Warnings[0].ID || verified.Warnings[0].Status != "open" {
 		t.Fatalf("new tree: %+v, %v", verified, err)
 	}
-	merge, err := reopened.MergeWithOptions(ctx, task.ID, "", MergeOptions{})
+	merge, err := reopened.Merge(ctx, task.ID, "", MergeOptions{})
 	if err != nil || merge.Status != "warnings_open" || len(merge.HandledWarnings) != 0 {
 		t.Fatalf("stale dispositions: %+v, %v", merge, err)
 	}
 }
 
 func TestNativeGitConflictSurfacesCodeAndTopology(t *testing.T) {
+	t.Parallel()
 	m, executor, ctx := fixture(t, "")
 	dir := repoFixture(t, true)
 	a := isolated(t, m, ctx, dir, "alpha")
@@ -250,24 +255,28 @@ func TestNativeGitConflictSurfacesCodeAndTopology(t *testing.T) {
 	syncTopology(t, b.WorktreePath, "Returns eight")
 	doneRound(t, m, ctx, a, ra)
 	doneRound(t, m, ctx, b, rb)
-	first, err := m.Merge(ctx, a.ID, "", true, false)
+	first, err := m.Merge(ctx, a.ID, "", MergeOptions{Cleanup: true, Confirmed: false})
 	if err != nil || first.Status != "merged" {
 		t.Fatalf("first: %+v %v", first, err)
 	}
-	preview, err := m.Diff(ctx, b.ID, 0)
-	if err != nil || preview.Conflict == nil || !slices.Equal(preview.Conflict.ConflictingFiles, []string{topology.JSONFile, "a.go"}) ||
-		!strings.Contains(preview.Conflict.ConflictSummary, "<<<<<<<") ||
-		!strings.Contains(preview.Conflict.ConflictSummary, "Returns eight") ||
-		!strings.Contains(preview.Conflict.ConflictSummary, "return 8") {
-		t.Fatalf("preview: %+v %v", preview.Conflict, err)
+	preview, err := m.Verify(ctx, b.ID, VerifyOptions{})
+	view, inspectErr := m.Inspect(b.ID, 0)
+	if inspectErr != nil {
+		t.Fatal(inspectErr)
 	}
-	for _, name := range preview.Conflict.ConflictingFiles {
+	if err != nil || view.Conflict == nil || !slices.Equal(view.Conflict.ConflictingFiles, []string{topology.JSONFile, "a.go"}) ||
+		!strings.Contains(view.Conflict.ConflictSummary, "<<<<<<<") ||
+		!strings.Contains(view.Conflict.ConflictSummary, "Returns eight") ||
+		!strings.Contains(view.Conflict.ConflictSummary, "return 8") {
+		t.Fatalf("preview: %+v %v", view.Conflict, err)
+	}
+	for _, name := range view.Conflict.ConflictingFiles {
 		if !slices.ContainsFunc(preview.Warnings, func(w gate.Warning) bool { return w.Code == "git_merge_conflict" && w.Target == name }) {
 			t.Fatalf("missing conflict warning: %s", name)
 		}
 	}
-	second, err := m.MergeWithOptions(ctx, b.ID, "", MergeOptions{Cleanup: true, Dispositions: dispositionsFor(preview.Warnings)})
-	if err != nil || second.Status != "conflict" || !slices.Equal(second.ConflictingFiles, preview.Conflict.ConflictingFiles) ||
+	second, err := m.Merge(ctx, b.ID, "", MergeOptions{Cleanup: true, Dispositions: dispositionsFor(preview.Warnings)})
+	if err != nil || second.Status != "conflict" || !slices.Equal(second.ConflictingFiles, view.Conflict.ConflictingFiles) ||
 		!strings.Contains(second.ConflictSummary, "return 8") {
 		t.Fatalf("conflict: %+v %v", second, err)
 	}
@@ -286,8 +295,10 @@ func TestNativeGitConflictSurfacesCodeAndTopology(t *testing.T) {
 }
 
 func TestAntiDriftWorkflow(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []string{"scope", "signature", "schema", "anchor", "topology-sync"} {
 		t.Run(tc, func(t *testing.T) {
+			t.Parallel()
 			m, executor, ctx := fixture(t, "")
 			dir := repoFixture(t, true)
 			task := isolated(t, m, ctx, dir, "alpha")
@@ -308,14 +319,10 @@ func TestAntiDriftWorkflow(t *testing.T) {
 				put(t, task.WorktreePath, topology.JSONFile, strings.Replace(string(data), "Returns a value", "Returns the supplied number", 1))
 			}
 			doneRound(t, m, ctx, task, r)
-			diff, err := m.Diff(ctx, task.ID, 20)
-			if err != nil || !diff.PatchTruncated || len(diff.Patch) > 20 || len(diff.Files) == 0 {
-				t.Fatalf("diff: %+v %v", diff, err)
-			}
 			if staged := gitTest(t, task.WorktreePath, "diff", "--cached", "--name-only"); staged != "" {
 				t.Fatalf("preview staged %s", staged)
 			}
-			merge, err := m.Merge(ctx, task.ID, "", true, tc != "signature")
+			merge, err := m.Merge(ctx, task.ID, "", MergeOptions{Cleanup: true, Confirmed: tc != "signature"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -350,50 +357,8 @@ func TestAntiDriftWorkflow(t *testing.T) {
 	}
 }
 
-func TestMergedTopologyRejectsNewAdvisoryQualityIssues(t *testing.T) {
-	m, executor, ctx := fixture(t, "")
-	dir := repoFixture(t, true)
-	tree, err := topology.Load(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, id := range []string{"first-store", "second-store"} {
-		tree.Nodes = append(tree.Nodes, topology.Node{ID: id, Name: id, Kind: "store", Description: "A local store"})
-	}
-	data, err := json.MarshalIndent(tree, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	put(t, dir, topology.JSONFile, string(data)+"\n")
-	gitTest(t, dir, "commit", "-am", "add stores")
-	a := isolated(t, m, ctx, dir, "alpha")
-	ra := nextRun(t, ctx, executor)
-	b := isolated(t, m, ctx, dir, "beta")
-	rb := nextRun(t, ctx, executor)
-	put(t, a.WorktreePath, topology.JSONFile, strings.Replace(string(data), `"id": "first-store"`, `"id": "renamed-store"`, 1)+"\n")
-	put(t, b.WorktreePath, topology.JSONFile, strings.Replace(string(data), `"id": "second-store"`, `"id": "renamed-store"`, 1)+"\n")
-	doneRound(t, m, ctx, a, ra)
-	doneRound(t, m, ctx, b, rb)
-	first, err := mergeAcknowledged(t, m, ctx, a.ID, true)
-	if err != nil || first.Status != "merged" {
-		t.Fatalf("first: %+v %v", first, err)
-	}
-	second, err := mergeAcknowledged(t, m, ctx, b.ID, true)
-	if err != nil || second.Status != "warnings_open" || second.Stage != "static" || len(second.HardErrors) != 0 ||
-		!slices.ContainsFunc(second.OpenWarnings, func(w gate.Warning) bool {
-			return w.Code == "topology_quality" && strings.HasPrefix(w.Target, "duplicate_node_id:") && w.Status == "open"
-		}) {
-		t.Fatalf("second: %+v %v", second, err)
-	}
-	if status := gitTest(t, dir, "status", "--porcelain"); status != "" {
-		t.Fatalf("base dirty: %s", status)
-	}
-	if head := gitTest(t, dir, "rev-parse", "HEAD"); head != first.Commit {
-		t.Fatalf("base moved: %s", head)
-	}
-}
-
 func TestBroadAnchorAndExactSymbolCanOverlap(t *testing.T) {
+	t.Parallel()
 	m, executor, ctx := fixture(t, "")
 	dir := repoFixture(t, true)
 	tree, err := topology.Load(dir)
@@ -413,14 +378,43 @@ func TestBroadAnchorAndExactSymbolCanOverlap(t *testing.T) {
 	put(t, task.WorktreePath, "b.go", "package example\n\nfunc Beta() int { return 9 }\n")
 	syncTopology(t, task.WorktreePath, "Returns the updated values")
 	doneRound(t, m, ctx, task, r)
-	merge, err := m.Merge(ctx, task.ID, "", true, true)
+	merge, err := m.Merge(ctx, task.ID, "", MergeOptions{Cleanup: true, Confirmed: true})
 	if err != nil || merge.Status != "merged" || merge.Gate == nil ||
 		len(merge.Gate.OutOfBounds) != 0 || len(merge.Gate.AnchorErrors) != 0 {
 		t.Fatalf("overlapping anchors: %+v %v", merge, err)
 	}
 }
 
+func TestMergeRejectsInvalidCombinedTopology(t *testing.T) {
+	t.Parallel()
+	m, executor, ctx := fixture(t, "")
+	dir := repoFixture(t, false)
+	if err := os.Mkdir(filepath.Join(dir, topology.Dir), 0700); err != nil {
+		t.Fatal(err)
+	}
+	put(t, dir, topology.DirJSONFile, `{"nodes":[{"id":"alpha","name":"Alpha","summary":"Returns a value","code_anchors":[{"path":"a.go"}]}]}`)
+	gitTest(t, dir, "add", "-A")
+	gitTest(t, dir, "commit", "-m", "add topology skeleton")
+	task := isolated(t, m, ctx, dir, "")
+	doneRound(t, m, ctx, task, nextRun(t, ctx, executor))
+
+	put(t, task.WorktreePath, topology.DirJSONFile, `{"nodes":[]}`)
+	put(t, dir, topology.DirDepsJSONFile, `{"dependencies":[{"id":"helper","kind":"cli","name":"helper","consumers":["alpha"]}]}`)
+	gitTest(t, dir, "add", "-A")
+	gitTest(t, dir, "commit", "-m", "declare consumer on base")
+	base := gitTest(t, dir, "rev-parse", "HEAD")
+
+	merged, err := mergeAcknowledged(t, m, ctx, task.ID, false)
+	if err != nil || merged.Status != "warnings_open" || merged.Stage != "static" ||
+		!slices.ContainsFunc(merged.HardErrors, func(message string) bool {
+			return strings.Contains(message, "Merged topology") && strings.Contains(message, "alpha")
+		}) || gitTest(t, dir, "rev-parse", "HEAD") != base {
+		t.Fatalf("combined topology was accepted: %+v, %v", merged, err)
+	}
+}
+
 func TestCommittedTopologyDependencies(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is required")
 	}

@@ -115,8 +115,9 @@ func TestDirectoryTopologyAndProbeRejectSymlink(t *testing.T) {
 	if _, err := Load(root); err == nil {
 		t.Fatal("loaded a symlink as directory")
 	}
-	if err := SaveProbeDocumentAt(root, DirProbeJSONFile, ProbeDocument{}); err == nil {
-		t.Fatal("wrote through symlink")
+	layoutFile(t, target, DirProbeJSONFile[len(Dir)+1:], `{"nodes":{"sample":{"status":"probed","note":"outside"}}}`)
+	if len(LoadProbeDocument(root).Nodes) != 0 {
+		t.Fatal("read probe notes through symlink")
 	}
 	root = t.TempDir()
 	layoutFile(t, root, DirJSONFile, `{"nodes":[{"id":"a","name":"A"}]}`)

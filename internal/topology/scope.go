@@ -2,7 +2,6 @@ package topology
 
 import (
 	"fmt"
-	"maps"
 	"path"
 	"regexp"
 	"slices"
@@ -162,58 +161,6 @@ func (s Scope) matches(name string) bool {
 		return true
 	}
 	return s.ContainsPackageTest(name)
-}
-
-// PathOwners returns the owners of the changed paths and whether any path has no node.
-func PathOwners(paths []string, trees ...*Topology) ([]string, bool) {
-	owners, covered := make(map[string]bool), make(map[string]bool)
-	for _, tree := range trees {
-		if tree == nil {
-			continue
-		}
-		for id, node := range tree.index() {
-			scope := AnchoredScope(node.Anchors)
-			for _, name := range paths {
-				if scope.matches(name) {
-					owners[id], covered[name] = true, true
-				}
-			}
-		}
-	}
-	return slices.Sorted(maps.Keys(owners)), slices.ContainsFunc(paths, func(path string) bool { return !covered[path] })
-}
-
-func BoundNodes(t *Topology, ids []string) map[string]bool {
-	bound := make(map[string]bool)
-	for _, id := range ids {
-		if n, err := t.Node(id); err == nil {
-			maps.Copy(bound, subtreeIDs(n))
-		}
-	}
-	return bound
-}
-
-// DownstreamNodes expands the seed set by one outgoing business or control edge.
-func DownstreamNodes(ids []string, trees ...*Topology) []string {
-	seeds := make(map[string]bool)
-	for _, id := range ids {
-		seeds[id] = true
-	}
-	affected := maps.Clone(seeds)
-	for _, tree := range trees {
-		if tree == nil {
-			continue
-		}
-		nodes := tree.index()
-		for i, raw := range tree.Edges {
-			e := raw.withDefaults(i)
-			if (e.Layer == "default" || e.Layer == "data" || e.Layer == "control") &&
-				seeds[e.From] && nodes[e.To] != nil {
-				affected[e.To] = true
-			}
-		}
-	}
-	return slices.Sorted(maps.Keys(affected))
 }
 
 func (s Scope) ContainsPackageTest(name string) bool {

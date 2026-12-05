@@ -176,11 +176,9 @@ type task struct {
 	reviewCancel      context.CancelFunc
 	conflict          *worktree.MergeResult
 	dispositions      map[string]gate.WarningDisposition
-	approvedProbes    map[string]topology.ProbeWarning
 	explanations      map[string]string
 	submission        *Submission
 	submissionReceipt *gate.Report
-	verifiedSteps     map[string]map[string]bool
 	scope             topology.Scope
 	busy              bool
 }
@@ -295,7 +293,6 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (Snapshot, error)
 		}
 		defer m.workers.Done()
 	} else {
-		t.approvedProbes = topology.LoadProbeDocument(m.reviewTree(ctx, t).root).Warnings
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()

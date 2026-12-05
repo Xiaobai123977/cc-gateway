@@ -35,7 +35,6 @@ type Report struct {
 	VerifyError     string                `json:"verify_error,omitempty"`
 	VerifySteps     []StepResult          `json:"verify_steps"`
 	LogRun          string                `json:"log_run,omitempty"`
-	probeWarnings   map[string]topology.ProbeWarning
 	coverageGaps    bool
 }
 
@@ -58,7 +57,6 @@ type Warning struct {
 	Code         string              `json:"code"`
 	Severity     string              `json:"severity"`
 	Target       string              `json:"target"`
-	Fingerprint  string              `json:"fingerprint,omitempty"`
 	Message      string              `json:"message"`
 	Evidence     []string            `json:"evidence"`
 	Status       string              `json:"status"`
@@ -66,16 +64,12 @@ type Warning struct {
 	WorkerReason string              `json:"worker_reason,omitempty"`
 }
 
-func (r *Report) Warn(code, severity, target, message string, evidence ...string) {
-	r.warn(code, severity, target, "", message, evidence...)
-}
-
 func warningID(code, target string) string {
 	hash := sha256.Sum256([]byte(code + ":" + target))
 	return fmt.Sprintf("%x", hash[:8])
 }
 
-func (r *Report) warn(code, severity, target, fingerprint, message string, evidence ...string) {
+func (r *Report) Warn(code, severity, target, message string, evidence ...string) {
 	id := warningID(code, target)
 	for i, w := range r.Warnings {
 		if w.ID == id {
@@ -85,29 +79,9 @@ func (r *Report) warn(code, severity, target, fingerprint, message string, evide
 		}
 	}
 	r.Warnings = append(r.Warnings, Warning{
-		ID: id, Code: code, Severity: severity, Target: target, Fingerprint: fingerprint, Message: message,
+		ID: id, Code: code, Severity: severity, Target: target, Message: message,
 		Evidence: append([]string{}, evidence...), Status: "open",
 	})
-}
-
-func (w Warning) Persistable() bool {
-	return w.Code == "topology_quality" && w.Fingerprint != ""
-}
-
-func (r *Report) TrustProbeWarnings(approved ...map[string]topology.ProbeWarning) {
-	trusted := make(map[string]topology.ProbeWarning)
-	for id, entry := range r.probeWarnings {
-		if slices.ContainsFunc(approved, func(entries map[string]topology.ProbeWarning) bool { return entries[id] == entry }) {
-			trusted[id] = entry
-		}
-	}
-	r.probeWarnings = trusted
-}
-
-const expiredWaiver = "persisted waiver in .cc-probe.json expired due to local change"
-
-func (w Warning) WaiverExpired() bool {
-	return slices.Contains(w.Evidence, expiredWaiver)
 }
 
 func (r *Report) ApplyDispositions(dispositions map[string]WarningDisposition) {
@@ -117,19 +91,8 @@ func (r *Report) ApplyDispositions(dispositions map[string]WarningDisposition) {
 	for i := range r.Warnings {
 		w := &r.Warnings[i]
 		w.Status, w.Disposition = "open", nil
-		if w.WaiverExpired() {
-			w.Evidence = slices.DeleteFunc(slices.Clone(w.Evidence), func(item string) bool { return item == expiredWaiver })
-		}
 		if d, ok := dispositions[w.ID]; ok && r.TreeHash != "" && d.TreeHash == r.TreeHash && strings.TrimSpace(d.Reason) != "" {
 			w.Status, w.Disposition = "handled", &d
-		} else if entry, ok := r.probeWarnings[w.ID]; w.Persistable() && ok && entry.Code == w.Code && entry.Target == w.Target {
-			if entry.Fingerprint == w.Fingerprint {
-				w.Status = "handled"
-				w.Disposition = &WarningDisposition{Action: entry.Action, Reason: entry.Reason, Actor: entry.Actor,
-					TreeHash: r.TreeHash, HandledAt: entry.HandledAt}
-			} else {
-				w.Evidence = slices.Concat(w.Evidence, []string{expiredWaiver})
-			}
 		}
 		if w.Status == "open" {
 			r.OpenWarningCount++

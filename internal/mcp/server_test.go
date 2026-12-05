@@ -408,15 +408,14 @@ func TestLocalPRThroughMCP(t *testing.T) {
 		git(dir, "status", "--porcelain") != "" {
 		t.Fatalf("merge: %+v", merged)
 	}
-	if merged.IncrementalVerify == nil || merged.IncrementalVerify.Status != "skipped" ||
-		merged.IncrementalVerify.Reason != "already_covered" || merged.ReusedVerify == nil ||
+	if merged.ReusedVerify == nil ||
 		len(merged.ReusedVerify.Steps) != 1 || !merged.ReusedVerify.Steps[0].Passed {
-		t.Fatalf("merge evidence: reused=%+v incremental=%+v", merged.ReusedVerify, merged.IncrementalVerify)
+		t.Fatalf("merge evidence: reused=%+v", merged.ReusedVerify)
 	}
 	if merged.FilesChanged == nil || len(*merged.FilesChanged) != 50 || merged.FilesChangedTotal != 56 || !merged.FilesChangedTruncated {
 		t.Fatalf("merge file summary: %s", body)
 	}
-	for _, field := range []string{`"contract"`, `"patch"`, `"gate_report"`} {
+	for _, field := range []string{`"contract"`, `"patch"`, `"gate_report"`, `"incremental_verify"`} {
 		if bytes.Contains(body, []byte(field)) {
 			t.Fatalf("merge result leaked field %s: %s", field, body)
 		}
@@ -529,7 +528,7 @@ func TestNonIsolatedTaskWorkerProtocolAndFullAnchorGate(t *testing.T) {
 	before := workerCall("submit", workerapi.WorkerInput{}, http.StatusOK)
 	if before.Submission == nil || before.Submission.Submitted || before.Submission.VerifyStatus != "skipped" ||
 		len(before.HardErrors) != 0 || len(before.Warnings) != 1 ||
-		before.Warnings[0].Target != "anchor:main:fixture.go#Deferred" || before.Warnings[0].Fingerprint == "" {
+		before.Warnings[0].Target != "anchor:main:fixture.go#Deferred" || before.Warnings[0].ID == "" {
 		t.Fatalf("initial submit did not check anchors: %+v", before)
 	}
 	warn := before.Warnings[0]
@@ -568,12 +567,11 @@ func TestNonIsolatedTaskWorkerProtocolAndFullAnchorGate(t *testing.T) {
 	}}, true, nil)
 	call("verify", map[string]any{"task_id": started.ID, "approve_worker_reasons": true}, false, &verified)
 	if verified.OpenWarningCount != 0 || len(verified.HardErrors) != 0 || len(verified.Warnings) != 1 ||
-		verified.Warnings[0].Status != "handled" || verified.TreeHash == prior {
+		verified.Warnings[0].Status != "handled" || verified.TreeHash != prior {
 		t.Fatalf("approved verify: %+v", verified)
 	}
-	stored := topology.LoadProbeDocument(dir).Warnings[warn.ID]
-	if stored.Fingerprint != warn.Fingerprint || stored.Reason != reason || stored.Actor != "main_agent" {
-		t.Fatalf("persisted reason: %+v", stored)
+	if _, err := os.Stat(filepath.Join(dir, topology.ProbeJSONFile)); !os.IsNotExist(err) {
+		t.Fatalf("approval wrote a probe file: %v", err)
 	}
 }
 

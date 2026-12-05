@@ -234,7 +234,7 @@ claude mcp add --transport http cc-gateway http://127.0.0.1:8765/mcp
 
 用 `verify` 查看 `hard_errors`、`warnings` 和 `open_warning_count`。主 Agent 可在 `verify` 或 `merge` 传 `dispositions`，用 `{warning_id, action: "ignore", reason}` 批准单条告警；也可用 `approve_worker_reasons: true` 接受子任务提交的理由。合入会将批准理由写入 Git 合并提交和任务历史。完整验收日志位于 `verify-logs`。
 
-每条拓扑问题都有独立告警 ID。批准的 `topology_quality` 告警带局部指纹写入当前台账的 `warnings`，保留 `nodes` 实测备注。非隔离任务在 `verify` 批准时落盘，隔离任务在 `merge` 时落盘。基准前进时，网关会在实际合并候选树上重新核对。后续任务从基准提交或派发前的台账复用批准。相关源码、目录文件清单或拓扑发生变化时重新告警，问题修复后在下次同步时清除记录。其他告警的批准只对当前代码树有效。子任务不能通过编辑台账自行批准告警。
+每条拓扑问题都有独立告警 ID，主 Agent 的批准只对当前任务的已审查代码树有效。探测台账保存仪表盘展示的节点实测记录。合入复用同一任务树与声明计划的通过回执，缺少匹配回执时在任务树上执行一次声明计划。网关在推进基准分支前解析合并候选拓扑。
 
 ## Architecture Whitepaper & Citation
 
