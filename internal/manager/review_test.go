@@ -436,11 +436,6 @@ func TestCommittedTopologyDependencies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	source := committedTopologySource{ctx: ctx, git: &m.git, repo: repo, ref: first}
-	files, err := source.ListDir(topology.Dir)
-	if err != nil || !slices.Contains(files, topology.DirDepsJSONFile) {
-		t.Fatalf("committed dependency file was not listed: %v, %v", files, err)
-	}
 	read := func(ref string) *topology.Topology {
 		t.Helper()
 		tree, err := m.trackedTopology(ctx, repo, ref)
@@ -455,7 +450,7 @@ func TestCommittedTopologyDependencies(t *testing.T) {
 	}
 	// Uncommitted working-tree edits must not leak into a historical read.
 	put(t, dir, topology.DirDepsJSONFile, `{"dependencies":[{"id":"go","kind":"runtime","name":"go","version":"1.25.0"},{"id":"git","kind":"cli","name":"git"}]}`)
-	if got := read(first); len(got.Dependencies) != 1 {
+	if got := read(first); got != tree || len(got.Dependencies) != 1 {
 		t.Fatalf("historical read used the working tree: %+v", got.Dependencies)
 	}
 	gitTest(t, dir, "add", "-A")
@@ -465,5 +460,10 @@ func TestCommittedTopologyDependencies(t *testing.T) {
 	if len(tree.Dependencies) != 2 || tree.Dependencies[1].ID != "git" || tree.Dependencies[1].Kind != "cli" ||
 		tree.Dependencies[1].Version != "" {
 		t.Fatalf("updated committed dependencies: %+v", tree.Dependencies)
+	}
+	gitTest(t, dir, "checkout", "--detach", "HEAD")
+	if view, err := m.TopologyView(ctx, dir, "root", 1, true); err != nil ||
+		view.Valid == nil || !*view.Valid || view.Node == nil || view.Node.ID != "root" {
+		t.Fatalf("detached topology view: %+v, %v", view, err)
 	}
 }

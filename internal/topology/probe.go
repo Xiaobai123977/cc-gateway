@@ -36,16 +36,6 @@ func LoadProbeDocument(root string) ProbeDocument {
 	return DecodeProbeDocument(data)
 }
 
-func ActiveProbePath(root string) string {
-	dir, err := os.OpenRoot(root)
-	if err != nil {
-		return ProbeJSONFile
-	}
-	defer dir.Close()
-	name, _ := activeProbePath(dir)
-	return name
-}
-
 func activeProbePath(dir *os.Root) (string, error) {
 	info, err := dir.Lstat(Dir)
 	if errors.Is(err, os.ErrNotExist) {

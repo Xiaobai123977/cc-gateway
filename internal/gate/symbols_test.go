@@ -56,7 +56,7 @@ func TestGoMethodAndLineSpanExtraction(t *testing.T) {
 	if len(source.Lines) != 26 || !source.Substantive[25] || source.SymbolAt(17) != "Box.Generic" {
 		t.Fatalf("physical line mapping incorrect: %d lines, symbol %q", len(source.Lines), source.SymbolAt(17))
 	}
-	if declarations := goDeclarations("fixture.go", data, false); !declarations["Plain"] || declarations["Box.Generic"] || declarations["Value"] {
+	if declarations := topology.GoDeclarations("fixture.go", data, false); !declarations["Plain"] || declarations["Box.Generic"] || declarations["Value"] {
 		t.Fatalf("package-level declaration map includes methods: %v", declarations)
 	}
 }

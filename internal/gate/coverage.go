@@ -84,6 +84,18 @@ type coverageFile struct {
 
 // ScanLeafCoverage checks tracked paths without running the topology verification plan.
 func ScanLeafCoverage(ctx context.Context, root string, tree *topology.Topology, tracked []string) (CoverageResult, error) {
+	if !tree.IsLeafGranularity() || len(tracked) == 0 || ctx.Err() != nil {
+		return scanLeafCoverage(ctx, nil, tree, tracked)
+	}
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return CoverageResult{Gaps: []CoverageGap{}}, err
+	}
+	defer dir.Close()
+	return scanLeafCoverage(ctx, newSourceScan(dir), tree, tracked)
+}
+
+func scanLeafCoverage(ctx context.Context, scan *sourceScan, tree *topology.Topology, tracked []string) (CoverageResult, error) {
 	result := CoverageResult{Gaps: []CoverageGap{}}
 	if !tree.IsLeafGranularity() {
 		return result, nil
@@ -91,12 +103,6 @@ func ScanLeafCoverage(ctx context.Context, root string, tree *topology.Topology,
 	if err := ctx.Err(); err != nil || len(tracked) == 0 {
 		return result, err
 	}
-	dir, err := os.OpenRoot(root)
-	if err != nil {
-		return result, err
-	}
-	defer dir.Close()
-
 	paths := collectCoverageBindings(tree.Nodes)
 	auxiliary := newPathBindings[struct{}]()
 	for _, name := range tree.AuxiliaryPaths {
@@ -113,8 +119,8 @@ func ScanLeafCoverage(ctx context.Context, root string, tree *topology.Topology,
 		if topology.IsFile(name) || topology.IsProbeFile(name) || len(auxiliary.matching(name)) > 0 {
 			continue
 		}
-		info, err := dir.Lstat(name)
-		if err != nil || !info.Mode().IsRegular() {
+		file := scan.file(name)
+		if file.err != nil || !file.info.Mode().IsRegular() {
 			continue
 		}
 		bindings := paths.matching(name)
@@ -159,7 +165,7 @@ func ScanLeafCoverage(ctx context.Context, root string, tree *topology.Topology,
 		if !file.source && !lineAnchors {
 			continue
 		}
-		source, totalLines, err := readCoverageFile(dir, name, file.source)
+		source, totalLines, err := readCoverageFile(scan, name, file.source)
 		if err != nil {
 			return CoverageResult{}, fmt.Errorf("scan leaf coverage for %q: %w", name, err)
 		}
@@ -365,23 +371,28 @@ func (counter *physicalLineCounter) Write(data []byte) (int, error) {
 	return len(data), nil
 }
 
-func readCoverageFile(root *os.Root, name string, parse bool) (*topology.Source, int, error) {
-	file, err := openRootRegular(root, name)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer file.Close()
+func readCoverageFile(scan *sourceScan, name string, parse bool) (*topology.Source, int, error) {
+	entry := scan.file(name)
 	if parse {
-		data, err := io.ReadAll(file)
+		data, err := scan.read(name, entry, 0)
 		if err != nil {
 			return nil, 0, err
 		}
-		source := topology.ParseSource(name, data)
+		source := entry.parse(name, data)
 		return source, len(source.Lines), nil
 	}
 	var lines physicalLineCounter
-	if _, err := io.Copy(&lines, file); err != nil {
-		return nil, 0, err
+	if entry.loaded {
+		_, _ = lines.Write(entry.data)
+	} else {
+		file, err := scan.open(name, entry)
+		if err != nil {
+			return nil, 0, err
+		}
+		defer file.Close()
+		if _, err := io.Copy(&lines, file); err != nil {
+			return nil, 0, err
+		}
 	}
 	if lines.unterminated {
 		lines.newlines++

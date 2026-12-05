@@ -135,7 +135,6 @@ type tomlAssignment struct {
 	section string
 	key     string
 	value   string
-	line    int
 }
 
 // parseCargoManifest extracts the Rust runtime version and direct dependency
@@ -364,12 +363,11 @@ func scanTOMLAssignments(data []byte) []tomlAssignment {
 		if !ok {
 			continue
 		}
-		start := index + 1
 		for dependencyTOMLContinues(value) && index+1 < len(lines) {
 			index++
 			value += "\n" + stripTOMLComment(lines[index])
 		}
-		assignments = append(assignments, tomlAssignment{section: section, key: key, value: value, line: start})
+		assignments = append(assignments, tomlAssignment{section: section, key: key, value: value})
 	}
 	return assignments
 }

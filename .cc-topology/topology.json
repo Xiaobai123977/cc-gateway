@@ -354,15 +354,6 @@
       "summary": "提供启动环境、退出事件和系统菜单操作。"
     }
   ],
-  "edges": [
-    {
-      "id": "pr-manager->topology-engine@control#42",
-      "from": "pr-manager",
-      "to": "topology-engine",
-      "layer": "control",
-      "direction": "roundtrip",
-      "label": "解析拓扑、任务约束和声明的验收计划"
-    }
-  ],
+  "edges": [],
   "granularity": "leaf"
 }

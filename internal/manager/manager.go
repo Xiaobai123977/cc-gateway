@@ -200,6 +200,7 @@ type Manager struct {
 	workerBin       string
 	workerPaths     []workerPathMask
 	topologyIndex   topology.IndexCache
+	committedTrees  commitTopologyCache
 	topologySources sourceCache
 }
 
@@ -292,7 +293,6 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (Snapshot, error)
 			return Snapshot{}, err
 		}
 		defer m.workers.Done()
-	} else {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()

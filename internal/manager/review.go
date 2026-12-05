@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"cc-gateway/internal/gate"
@@ -16,23 +17,57 @@ import (
 	"cc-gateway/internal/worktree"
 )
 
-type committedTopologySource struct {
-	ctx  context.Context
-	git  *worktree.Git
-	repo worktree.Repo
-	ref  string
+type commitTopologyKey struct {
+	root, oid string
 }
 
-func (s committedTopologySource) ReadFile(name string) ([]byte, error) {
-	return s.git.ReadFile(s.ctx, s.repo, s.ref, name)
+type commitTopologyEntry struct {
+	key  commitTopologyKey
+	tree *topology.Topology
+	err  error
 }
 
-func (s committedTopologySource) ListDir(prefix string) ([]string, error) {
-	return s.git.ListFiles(s.ctx, s.repo, s.ref, prefix)
+type commitTopologyCache struct {
+	mu      sync.Mutex
+	entries []commitTopologyEntry
 }
 
 func (m *Manager) trackedTopology(ctx context.Context, repo worktree.Repo, ref string) (*topology.Topology, error) {
-	return topology.ReadSource(committedTopologySource{ctx, &m.git, repo, ref})
+	if len(ref) != 40 || strings.Trim(ref, "0123456789abcdef") != "" {
+		var err error
+		ref, err = m.git.ResolveCommit(ctx, repo, ref)
+		if err != nil {
+			return nil, err
+		}
+	}
+	key := commitTopologyKey{root: workdirKey(filepath.Clean(repo.Root)), oid: ref}
+	cache := &m.committedTrees
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	for i, entry := range cache.entries {
+		if entry.key == key {
+			copy(cache.entries[1:i+1], cache.entries[:i])
+			cache.entries[0] = entry
+			return entry.tree, entry.err
+		}
+	}
+	source, err := m.git.ReadTopology(ctx, repo, ref)
+	if err != nil {
+		return nil, err
+	}
+	tree, err := topology.ReadSource(source)
+	if err == nil || errors.Is(err, topology.ErrMissing) {
+		const capacity = 8
+		if len(cache.entries) < capacity {
+			cache.entries = append(cache.entries, commitTopologyEntry{})
+		}
+		copy(cache.entries[1:], cache.entries)
+		cache.entries[0] = commitTopologyEntry{key: key, tree: tree, err: err}
+	}
+	return tree, err
 }
 
 func (m *Manager) prepareWorkspace(ctx context.Context, t *task, req StartRequest) (err error) {
@@ -150,12 +185,12 @@ func (m *Manager) TopologyView(ctx context.Context, dir, id string, depth int, v
 	if strings.TrimSpace(dir) == "" {
 		return TopologyView{}, errors.New("workdir is required")
 	}
-	repo, err := m.git.Detect(ctx, dir, "")
+	root, err := m.git.MainRoot(ctx, dir)
 	if err != nil {
 		return TopologyView{}, err
 	}
-	out := TopologyView{RepoRoot: repo.Root}
-	index, err := m.topologyIndex.Load(repo.Root)
+	out := TopologyView{RepoRoot: root}
+	index, err := m.topologyIndex.Load(root)
 	if validate {
 		valid := err == nil
 		out.Valid = &valid
@@ -171,7 +206,7 @@ func (m *Manager) TopologyView(ctx context.Context, dir, id string, depth int, v
 	stats := index.Stats()
 	out.Layout, out.Granularity, out.ShardCount = stats.Layout, stats.Granularity, stats.ShardCount
 	out.DepsFile, out.DependencyCount = stats.DepsFile, stats.DependencyCount
-	occupied := m.topologyOccupancy(repo.Root)
+	occupied := m.topologyOccupancy(root)
 	out.Nodes, out.Node, out.Ancestors, err = index.View(id, depth, func(id string) bool { return occupied[id] })
 	if err != nil {
 		return out, err
@@ -181,7 +216,7 @@ func (m *Manager) TopologyView(ctx context.Context, dir, id string, depth int, v
 	}
 	out.Legend = index.Legend()
 	out.AuxiliaryPaths = tree.AuxiliaryPaths
-	out.Diagnostics = index.ViewDiagnostics(repo.Root, id, depth)
+	out.Diagnostics = index.ViewDiagnostics(root, id, depth)
 	if id != "" {
 		out.RelatedEdges, out.PeerNames, out.RelatedInside = index.ViewEdges(id)
 	} else if depth == topology.MaxDepth {
@@ -266,7 +301,7 @@ func (m *Manager) review(ctx context.Context, t *task, confirmed bool) (worktree
 	if err != nil && !errors.Is(err, topology.ErrMissing) && len(t.NodeIDs) != 0 {
 		return worktree.Diff{}, gate.Report{}, nil, err
 	}
-	diff, report, err := (gate.Gate{Git: &m.git}).ReviewNodes(ctx, w, original, t.NodeIDs, 0, confirmed)
+	diff, report, err := (gate.Gate{Git: &m.git}).Review(ctx, w, original, t.NodeIDs, 0, confirmed)
 	return diff, report, original, err
 }
 
@@ -415,15 +450,13 @@ func (m *Manager) Merge(ctx context.Context, id, message string, options MergeOp
 	if len(trailers) > 0 {
 		message = strings.TrimRight(message, "\r\n") + "\n\n" + strings.Join(trailers, "\n")
 	}
-	verifyTask := func() error {
-		tree, err := m.git.HeadTree(ctx, w.Path)
-		if tree != report.TreeHash {
-			return errors.Join(errors.New("task HEAD changed after verification; retry merge"), err)
-		}
-		return err
-	}
 	verifyCandidate := func(ctx context.Context, candidate worktree.MergedTree) error {
-		_, topologyErr := gate.ReadTopology(candidate.Dir)
+		var topologyErr error
+		if candidate.Dir == "" {
+			_, topologyErr = m.trackedTopology(ctx, w.Repo, candidate.Commit)
+		} else {
+			_, topologyErr = topology.Load(candidate.Dir)
+		}
 		if topologyErr != nil && !errors.Is(topologyErr, topology.ErrMissing) {
 			message := runner.Clip("Merged topology: "+topologyErr.Error(), 512)
 			report.TopologyErrors = append(report.TopologyErrors, message)
@@ -437,7 +470,7 @@ func (m *Manager) Merge(ctx context.Context, id, message string, options MergeOp
 		}
 		return nil
 	}
-	checks := worktree.MergeChecks{BaseHead: diff.BaseHead, VerifyTask: verifyTask, VerifyCandidate: verifyCandidate}
+	checks := worktree.MergeChecks{BaseHead: diff.BaseHead, TreeHash: report.TreeHash, VerifyCandidate: verifyCandidate}
 	merged, err := m.git.Merge(ctx, w, message, checks)
 	if errors.Is(err, errGate) {
 		out := m.rejectMerge(t, &report, "static", diff.Conflict)

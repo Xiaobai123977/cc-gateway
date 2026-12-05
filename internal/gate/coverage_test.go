@@ -137,7 +137,7 @@ func LastGap() {}
 				document = fmt.Sprintf(`{"granularity":%q,`, granularity) + graph[1:]
 			}
 			writeFixture(t, root, topology.JSONFile, document)
-			tree, err := ReadTopology(root)
+			tree, err := topology.Load(root)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -145,7 +145,7 @@ func LastGap() {}
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, report, err := gate.Review(t.Context(), worktree.Workspace{Path: root}, nil, "", 0, false)
+			_, report, err := gate.Review(t.Context(), worktree.Workspace{Path: root}, nil, nil, 0, false)
 			if err != nil || len(report.HardErrors) != 0 || len(report.AnchorErrors) != 0 {
 				t.Fatalf("review: %+v, %v", report, err)
 			}

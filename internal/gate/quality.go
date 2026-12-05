@@ -3,6 +3,7 @@ package gate
 import (
 	"context"
 	"errors"
+	"os"
 	"slices"
 	"time"
 
@@ -21,7 +22,7 @@ func ReviewTopology(ctx context.Context, root, hash string, original *topology.T
 
 func inspectTopology(ctx context.Context, report *Report, root string, original *topology.Topology, ids, files []string) (*topology.Topology, error) {
 	start := time.Now()
-	candidate, err := ReadTopology(root)
+	candidate, err := topology.Load(root)
 	if err != nil && !errors.Is(err, topology.ErrMissing) {
 		message := runner.Clip(err.Error(), 512)
 		report.TopologyErrors = append(report.TopologyErrors, message)
@@ -44,14 +45,20 @@ func inspectTopology(ctx context.Context, report *Report, root string, original 
 	}
 
 	report.addDiagnostics(candidate, root)
-	if err := checkDependencyDrift(ctx, report, root, candidate, files); err != nil {
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	scan := newSourceScan(dir)
+	if err := checkDependencyDrift(ctx, report, scan, candidate, files); err != nil {
 		return nil, err
 	}
 	start = time.Now()
-	failures, err := checkAnchors(ctx, root, candidate, files)
+	failures, err := checkAnchors(ctx, scan, candidate, files)
 	var coverage CoverageResult
 	if err == nil && candidate.IsLeafGranularity() {
-		coverage, err = ScanLeafCoverage(ctx, root, candidate, files)
+		coverage, err = scanLeafCoverage(ctx, scan, candidate, files)
 	}
 	anchorMS := time.Since(start).Milliseconds()
 	report.StaticChecks[2].DurationMS = &anchorMS

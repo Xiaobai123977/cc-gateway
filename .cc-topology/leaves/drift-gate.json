@@ -15,7 +15,9 @@
             "Warning",
             "Report.Warn",
             "Report.ApplyDispositions",
-            "Checker"
+            "warningID",
+            "Check",
+            "StepResult"
           ]
         }
       ]
@@ -30,13 +32,22 @@
           "symbols": [
             "Gate",
             "Gate.Review",
-            "Gate.ReviewNodes",
             "check",
             "Report.AddConflict",
-            "ReadTopology",
             "checkAnchors",
             "signatures",
-            "goDeclarations"
+            "signature",
+            "signatureKey",
+            "signatures.line",
+            "signatures.lines",
+            "reviewTarget",
+            "openRegular",
+            "anchorCheck",
+            "anchorKey",
+            "anchorFailure",
+            "anchorFailure.target",
+            "anchorOwnerID",
+            "DiffProvider"
           ]
         }
       ]
@@ -57,7 +68,9 @@
             "Report.SetStaticChecks",
             "Report.UpdateVerificationWarnings",
             "Report.CopyVerificationWarnings",
-            "LogPath"
+            "LogPath",
+            "Report.Matches",
+            "stepDirectory"
           ]
         }
       ]
@@ -85,7 +98,8 @@
           "symbols": [
             "Shell",
             "startTree",
-            "attachAndResume"
+            "attachAndResume",
+            "resumeThread"
           ]
         },
         {
@@ -98,96 +112,6 @@
           "path": "internal/subprocess/window_other.go",
           "symbols": [
             "HideWindow"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "drift-gate-check-go-signature",
-      "name": "signature",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/gate/check.go",
-          "symbols": [
-            "signature",
-            "signatureKey",
-            "signatures.line",
-            "signatures.lines",
-            "reviewTarget",
-            "openRegular"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "drift-gate-check-go-openrootregular",
-      "name": "openRootRegular",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/gate/check.go",
-          "symbols": [
-            "openRootRegular",
-            "anchorCheck",
-            "anchorKey",
-            "anchorFailure",
-            "anchorFailure.target"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "drift-gate-check-go-anchorownerid",
-      "name": "anchorOwnerID",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/gate/check.go",
-          "symbols": [
-            "anchorOwnerID"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "drift-gate-model-go-warningid",
-      "name": "warningID",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/gate/model.go",
-          "symbols": [
-            "warningID",
-            "Check",
-            "StepResult"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "drift-gate-verify-go-report-matches",
-      "name": "Report.Matches",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/gate/verify.go",
-          "symbols": [
-            "Report.Matches",
-            "stepDirectory"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "drift-gate-tree-windows-go-resumethread",
-      "name": "resumeThread",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/subprocess/tree_windows.go",
-          "symbols": [
-            "resumeThread"
           ]
         }
       ]
@@ -231,6 +155,14 @@
       "layer": "control",
       "direction": "roundtrip",
       "label": "执行验收步骤并管理子进程树"
+    },
+    {
+      "id": "drift-gate-gate-review->drift-gate-gate-quality@control",
+      "from": "drift-gate-gate-review",
+      "to": "drift-gate-gate-quality",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "检查候选拓扑、依赖和源码覆盖"
     }
   ]
 }

@@ -12,84 +12,100 @@
             "Repo",
             "Workspace",
             "Diff",
+            "Change",
             "MergeResult",
             "MergedFile",
             "MergedTree",
-            "MergeChecks",
-            "Engine"
+            "MergeChecks"
           ]
         }
       ]
     },
     {
       "id": "git-worktree-worktree-create",
-      "name": "worktree/git.go 仓库识别与工作树创建",
+      "name": "git.go 仓库识别、提交树批读与工作树管理",
       "kind": "symbol",
       "code_anchors": [
         {
           "path": "internal/worktree/git.go",
           "symbols": [
-            "Git.Detect",
-            "Git.ReadFile",
-            "Git.Create",
-            "link",
+            "Git",
             "Git.Lock",
-            "Workspace.Check",
-            "snapshotIndex",
-            "Git.SnapshotFingerprint",
-            "Git.SnapshotFiles",
-            "Git.HeadTree",
+            "command",
+            "run",
+            "runWithInput",
+            "line",
+            "fields",
+            "baseRef",
+            "Git.Detect",
+            "Git.MainRoot",
+            "Git.ResolveCommit",
+            "TopologyFiles",
+            "TopologyFiles.ReadFile",
+            "TopologyFiles.ListDir",
+            "topologyBlob",
+            "Git.ReadTopology",
+            "readTopologyBlobs",
+            "decodeTopologyBlobs",
+            "taskID",
+            "Git.Create",
+            "within",
+            "link",
+            "samePath",
             "Git.CheckoutRoot",
-            "Git.TopologyFiles"
-          ]
-        },
-        {
-          "path": "internal/worktree/git.go",
-          "symbols": [
-            "Git.ListFiles"
+            "capped",
+            "capped.Write",
+            "stream",
+            "Git.Cleanup"
           ]
         }
       ]
     },
     {
       "id": "git-worktree-worktree-diff",
-      "name": "worktree/git.go 差异与冲突预检",
+      "name": "diff.go 快照、路径校验与冲突预检",
       "kind": "symbol",
       "code_anchors": [
         {
-          "path": "internal/worktree/git.go",
+          "path": "internal/worktree/diff.go",
           "symbols": [
-            "Git.Diff",
-            "Git.DiffStat",
+            "exclusions",
+            "stageSnapshot",
+            "snapshotIndex",
+            "Workspace.ExcludedPaths",
+            "Git.SnapshotFingerprint",
+            "Git.SnapshotFiles",
+            "Git.TopologyFiles",
             "diffBase",
-            "checkPaths",
+            "Git.DiffStat",
+            "Git.Diff",
             "linkedChange",
+            "checkPaths",
             "previewMerge",
             "patch",
-            "diffLines",
-            "capped"
+            "diffLines"
           ]
         }
       ]
     },
     {
       "id": "git-worktree-worktree-merge",
-      "name": "worktree/git.go 提交、合入与清理",
+      "name": "merge.go 提交、合入与首父统计",
       "kind": "symbol",
       "code_anchors": [
         {
-          "path": "internal/worktree/git.go",
+          "path": "internal/worktree/merge.go",
           "symbols": [
-            "Git.AutoCommit",
+            "Workspace.Check",
+            "Workspace.head",
             "Git.CommitSnapshot",
             "runWithIdentity",
-            "stageSnapshot",
             "Git.Merge",
+            "mergeCandidate",
+            "mergeFileLimit",
             "mergedFiles",
             "cleanCheckout",
-            "Git.ChangedPaths",
-            "Git.Cleanup",
-            "Workspace.ExcludedPaths"
+            "mergeCheckout"
           ]
         }
       ]
@@ -108,70 +124,6 @@
           ]
         }
       ]
-    },
-    {
-      "id": "git-worktree-git-go-git",
-      "name": "Git",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/worktree/git.go",
-          "symbols": [
-            "Git",
-            "command",
-            "run",
-            "runWithInput",
-            "line",
-            "fields"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "git-worktree-git-go-baseref",
-      "name": "baseRef",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/worktree/git.go",
-          "symbols": [
-            "baseRef",
-            "taskID",
-            "within",
-            "exclusions",
-            "samePath",
-            "capped.Write"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "git-worktree-git-go-stream",
-      "name": "stream",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/worktree/git.go",
-          "symbols": [
-            "stream",
-            "mergeFileLimit",
-            "Git.mergeCheckout"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "git-worktree-model-go-change",
-      "name": "Change",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/worktree/model.go",
-          "symbols": [
-            "Change"
-          ]
-        }
-      ]
     }
   ],
   "edges": [
@@ -180,7 +132,7 @@
       "from": "git-worktree-worktree-create",
       "to": "topology-file-root-definition",
       "layer": "control",
-      "label": "读取已跟踪拓扑与更新合入结果"
+      "label": "批读 Git 提交中的拓扑文件"
     },
     {
       "id": "git-worktree->git-state@control#47",
@@ -189,6 +141,14 @@
       "layer": "control",
       "direction": "roundtrip",
       "label": "读写 Git 对象与引用"
+    },
+    {
+      "id": "git-worktree-worktree-merge->git-worktree-worktree-diff@control",
+      "from": "git-worktree-worktree-merge",
+      "to": "git-worktree-worktree-diff",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "使用快照暂存与共享路径排除规则"
     }
   ]
 }

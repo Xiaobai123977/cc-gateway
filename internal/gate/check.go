@@ -18,7 +18,11 @@ import (
 	"cc-gateway/internal/worktree"
 )
 
-type Gate struct{ Git worktree.Engine }
+type DiffProvider interface {
+	Diff(context.Context, worktree.Workspace, int, func(string)) (worktree.Diff, error)
+}
+
+type Gate struct{ Git DiffProvider }
 
 var signature = regexp.MustCompile(`^(func\s+(?:\([^)]*\)\s*)?[A-Z]\w*\s*[([]|type\s+[A-Z]\w*\b|export\s+|(?:async\s+)?(?:def|class)\s+[A-Za-z_]\w*|pub(?:\([^)]*\))?\s+(?:async\s+)?(?:fn|struct|enum|trait|type)\s+)`)
 
@@ -74,15 +78,7 @@ func (s *signatures) lines() []string {
 }
 
 // Review checks the complete diff even when the display patch is truncated.
-func (g Gate) Review(ctx context.Context, w worktree.Workspace, original *topology.Topology, id string, maxBytes int, confirmed bool) (worktree.Diff, Report, error) {
-	var ids []string
-	if id != "" {
-		ids = []string{id}
-	}
-	return g.ReviewNodes(ctx, w, original, ids, maxBytes, confirmed)
-}
-
-func (g Gate) ReviewNodes(ctx context.Context, w worktree.Workspace, original *topology.Topology, ids []string, maxBytes int, confirmed bool) (worktree.Diff, Report, error) {
+func (g Gate) Review(ctx context.Context, w worktree.Workspace, original *topology.Topology, ids []string, maxBytes int, confirmed bool) (worktree.Diff, Report, error) {
 	signatures := signatures{counts: make(map[signatureKey]int)}
 	var signatureTime time.Duration
 	observe := func(line string) {
@@ -175,7 +171,7 @@ func check(ctx context.Context, w worktree.Workspace, original *topology.Topolog
 				if f, err := openRegular(w.Path, name); err == nil {
 					source, _ := io.ReadAll(io.LimitReader(f, 4<<20))
 					f.Close()
-					for _, symbol := range slices.Sorted(maps.Keys(goDeclarations(name, source, false))) {
+					for _, symbol := range slices.Sorted(maps.Keys(topology.GoDeclarations(name, source, false))) {
 						if ast.IsExported(symbol) {
 							evidence = append(evidence, symbol)
 						}
@@ -201,32 +197,18 @@ func (r *Report) AddConflict(conflict *worktree.MergeResult) {
 	}
 }
 
-func ReadTopology(root string) (*topology.Topology, error) {
-	return topology.Load(root)
-}
-
 func openRegular(root, name string) (*os.File, error) {
 	dir, err := os.OpenRoot(root)
 	if err != nil {
 		return nil, err
 	}
 	defer dir.Close()
-	return openRootRegular(dir, name)
-}
-
-func openRootRegular(dir *os.Root, name string) (*os.File, error) {
-	info, err := dir.Lstat(name)
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s must be a regular file", name)
-	}
-	return dir.Open(name)
+	scan := newSourceScan(dir)
+	return scan.open(name, scan.file(name))
 }
 
 type anchorCheck struct {
-	symbols map[string]*regexp.Regexp
+	symbols map[string]struct{}
 	found   bool
 }
 
@@ -253,7 +235,7 @@ func anchorOwnerID(id, location string, seen map[string]bool) string {
 	return owner
 }
 
-func checkAnchors(ctx context.Context, root string, tree *topology.Topology, tracked []string) ([]anchorFailure, error) {
+func checkAnchors(ctx context.Context, scan *sourceScan, tree *topology.Topology, tracked []string) ([]anchorFailure, error) {
 	checks := make(map[anchorKey]*anchorCheck)
 	paths := newPathBindings[*anchorCheck]()
 	seen := make(map[string]bool)
@@ -266,7 +248,7 @@ func checkAnchors(ctx context.Context, root string, tree *topology.Topology, tra
 				key := anchorKey{owner, anchor.Path}
 				check := checks[key]
 				if check == nil {
-					check = &anchorCheck{symbols: make(map[string]*regexp.Regexp)}
+					check = &anchorCheck{symbols: make(map[string]struct{})}
 					if !paths.add(anchor.Path, check) {
 						continue
 					}
@@ -274,7 +256,7 @@ func checkAnchors(ctx context.Context, root string, tree *topology.Topology, tra
 				}
 				for _, symbol := range anchor.Symbols {
 					if strings.TrimSpace(symbol) != "" {
-						check.symbols[symbol] = regexp.MustCompile(`(?m)^\s*(?:(?:(?:export|default|pub(?:\([^)]*\))?|async|unsafe|declare|abstract)\s+)*(?:(?:func|function|fn|def|class|struct|type|interface|enum|trait|const|let|var)\s+)(?:\([^)]*\)\s*)?)` + regexp.QuoteMeta(symbol) + `(?:[^\pL\pN_]|$)`)
+						check.symbols[symbol] = struct{}{}
 					}
 				}
 			}
@@ -285,6 +267,7 @@ func checkAnchors(ctx context.Context, root string, tree *topology.Topology, tra
 	if len(checks) == 0 {
 		return nil, nil
 	}
+	patterns := make(map[string]*regexp.Regexp)
 	names := slices.Clone(tracked)
 	slices.Sort(names)
 	for _, name := range slices.Compact(names) {
@@ -296,37 +279,37 @@ func checkAnchors(ctx context.Context, root string, tree *topology.Topology, tra
 			continue
 		}
 		needSymbols := slices.ContainsFunc(matching, func(check *anchorCheck) bool { return len(check.symbols) > 0 })
-		f, err := openRegular(root, name)
-		if err != nil {
+		entry := scan.file(name)
+		if entry.err != nil || !entry.info.Mode().IsRegular() {
 			continue
 		}
-		var source []byte
-		if needSymbols {
-			source, err = io.ReadAll(f)
-		}
-		f.Close()
-		if err != nil {
-			return nil, err
-		}
-		isGo := strings.EqualFold(filepath.Ext(name), ".go")
-		checkSource := !isGo && tree.IsLeafGranularity() && topology.IsSourcePath(name)
+		var data []byte
 		var parsed *topology.Source
-		var declared map[string]bool
-		if needSymbols && isGo {
-			declared = goDeclarations(name, source, true)
+		isGo := strings.EqualFold(filepath.Ext(name), ".go")
+		if needSymbols {
+			var err error
+			data, err = scan.read(name, entry, 0)
+			if err != nil {
+				return nil, err
+			}
+			if isGo || tree.IsLeafGranularity() && topology.IsSourcePath(name) {
+				parsed = entry.parse(name, data)
+			}
 		}
 		for _, check := range matching {
 			check.found = true
-			for symbol, re := range check.symbols {
-				if isGo && declared[symbol] || !isGo && re.Match(source) {
+			for symbol := range check.symbols {
+				found := parsed != nil && len(parsed.SymbolSpans(symbol)) > 0
+				if !found && !isGo {
+					re := patterns[symbol]
+					if re == nil {
+						re = regexp.MustCompile(`(?m)^\s*(?:(?:(?:export|default|pub(?:\([^)]*\))?|async|unsafe|declare|abstract)\s+)*(?:(?:func|function|fn|def|class|struct|type|interface|enum|trait|const|let|var)\s+)(?:\([^)]*\)\s*)?)` + regexp.QuoteMeta(symbol) + `(?:[^\pL\pN_]|$)`)
+						patterns[symbol] = re
+					}
+					found = re.Match(data)
+				}
+				if found {
 					delete(check.symbols, symbol)
-				} else if checkSource {
-					if parsed == nil {
-						parsed = topology.ParseSource(name, source)
-					}
-					if len(parsed.SymbolSpans(symbol)) > 0 {
-						delete(check.symbols, symbol)
-					}
 				}
 			}
 		}
@@ -349,9 +332,3 @@ func checkAnchors(ctx context.Context, root string, tree *topology.Topology, tra
 	slices.SortFunc(failures, func(left, right anchorFailure) int { return strings.Compare(left.target(), right.target()) })
 	return failures, nil
 }
-
-func goDeclarations(name string, source []byte, includeMethods bool) map[string]bool {
-	return topology.GoDeclarations(name, source, includeMethods)
-}
-
-var _ Checker = Gate{}

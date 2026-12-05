@@ -3,7 +3,6 @@ package gate
 import (
 	"context"
 	"fmt"
-	"os"
 	"path"
 	"slices"
 	"strconv"
@@ -22,7 +21,8 @@ const dependencyPhaseBoth = "both"
 // dependencies declared by the candidate topology and publishes atomic
 // topology_quality warnings.
 type dependencyDrift struct {
-	dir                       *os.Root
+	scan                      *sourceScan
+	consumers                 pathBindings[string]
 	tree                      *topology.Topology
 	observations              []DependencyObservation
 	declared                  []topology.Dependency
@@ -44,21 +44,16 @@ type dependencyIndex struct {
 // stale declarations and missing manifests. It only runs when the repository
 // opts into dependency declarations or uses the directory leaf layout, so
 // legacy single-file topologies keep their zero-warning behavior.
-func checkDependencyDrift(ctx context.Context, report *Report, root string, tree *topology.Topology, tracked []string) error {
+func checkDependencyDrift(ctx context.Context, report *Report, source *sourceScan, tree *topology.Topology, tracked []string) error {
 	if !dependencyChecksEnabled(tree) {
 		return nil
 	}
-	scan, err := ScanDependencies(ctx, root, tracked)
+	scan, err := scanDependencies(ctx, source, tracked)
 	if err != nil {
 		return err
 	}
-	dir, err := os.OpenRoot(root)
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
 	drift := dependencyDrift{
-		dir: dir, tree: tree, observations: scan.Observations, declared: tree.Dependencies,
+		scan: source, tree: tree, observations: scan.Observations, declared: tree.Dependencies,
 		matched:                   make([]bool, len(tree.Dependencies)),
 		matchedObservation:        make([]bool, len(scan.Observations)),
 		observationsByDeclaration: make([][]int, len(tree.Dependencies)),
@@ -271,7 +266,7 @@ func (drift *dependencyDrift) untrackedEvidence(observation DependencyObservatio
 		evidence = append(evidence, "phase: "+observation.Phase)
 	}
 	evidence = append(evidence, observation.Evidence...)
-	if consumers := dependencyConsumers(drift.tree, observation.Files); len(consumers) > 0 {
+	if consumers := drift.dependencyConsumers(observation.Files); len(consumers) > 0 {
 		evidence = append(evidence, "suggested consumers: "+strings.Join(consumers, ", "))
 	}
 	slices.Sort(evidence)
@@ -280,23 +275,26 @@ func (drift *dependencyDrift) untrackedEvidence(observation DependencyObservatio
 
 // dependencyConsumers resolves topology nodes whose anchors claim the observed
 // manifest or source files.
-func dependencyConsumers(tree *topology.Topology, files []string) []string {
-	paths := newPathBindings[string]()
-	var collect func([]topology.Node)
-	collect = func(nodes []topology.Node) {
-		for _, node := range nodes {
-			if node.ID != "" {
-				for _, anchor := range node.Anchors {
-					paths.add(anchor.Path, node.ID)
+func (drift *dependencyDrift) dependencyConsumers(files []string) []string {
+	if drift.consumers.exact == nil {
+		paths := newPathBindings[string]()
+		var collect func([]topology.Node)
+		collect = func(nodes []topology.Node) {
+			for _, node := range nodes {
+				if node.ID != "" {
+					for _, anchor := range node.Anchors {
+						paths.add(anchor.Path, node.ID)
+					}
 				}
+				collect(node.Children)
 			}
-			collect(node.Children)
 		}
+		collect(drift.tree.Nodes)
+		drift.consumers = paths
 	}
-	collect(tree.Nodes)
 	var ids []string
 	for _, file := range files {
-		ids = append(ids, paths.matching(file)...)
+		ids = append(ids, drift.consumers.matching(file)...)
 	}
 	slices.Sort(ids)
 	ids = slices.Compact(ids)
@@ -455,6 +453,6 @@ func dependencyVersionPart(part string) ([]int, bool, bool, bool) {
 // manifestExists reports whether a declared manifest is a regular file in the
 // worktree. Symlinks never count.
 func (drift *dependencyDrift) manifestExists(name string) bool {
-	info, err := drift.dir.Lstat(name)
-	return err == nil && info.Mode().IsRegular()
+	file := drift.scan.file(name)
+	return file.err == nil && file.info.Mode().IsRegular()
 }

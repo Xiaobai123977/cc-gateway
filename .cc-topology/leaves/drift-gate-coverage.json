@@ -14,7 +14,23 @@
             "CoverageGap",
             "collectCoverageBindings",
             "CoverageResult.checkSourceCoverage",
-            "invalidLineGroups"
+            "invalidLineGroups",
+            "topologyQualityCode",
+            "wholeFileLineLimit",
+            "coverageOwner",
+            "coverageBinding",
+            "coverageBinding.fine",
+            "coverageFile",
+            "CoverageResult.addGap",
+            "validLineSpan",
+            "invalidLineGroup",
+            "invalidLineFile",
+            "invalidLineGroups.collect",
+            "invalidLineGroups.addGaps",
+            "physicalLineCounter",
+            "physicalLineCounter.Write",
+            "readCoverageFile",
+            "scanLeafCoverage"
           ]
         }
       ]
@@ -46,71 +62,27 @@
           "symbols": [
             "ReviewTopology",
             "inspectTopology",
-            "Report.addDiagnostics"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "drift-gate-coverage-go-topologyqualitycode",
-      "name": "topologyQualityCode",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/gate/coverage.go",
-          "symbols": [
-            "topologyQualityCode",
-            "wholeFileLineLimit",
-            "coverageOwner",
-            "coverageBinding",
-            "coverageBinding.fine"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "drift-gate-coverage-go-directorybindings-add",
-      "name": "CoverageResult.addGap",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/gate/coverage.go",
-          "symbols": [
-            "coverageFile",
-            "CoverageResult.addGap",
-            "validLineSpan",
-            "invalidLineGroup"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "drift-gate-coverage-go-invalidlinefile",
-      "name": "invalidLineFile",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/gate/coverage.go",
-          "symbols": [
-            "invalidLineFile",
-            "invalidLineGroups.collect",
-            "invalidLineGroups.addGaps",
-            "physicalLineCounter",
-            "physicalLineCounter.Write",
-            "readCoverageFile"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "drift-gate-quality-go-normalizednode",
-      "name": "diagnosticPaths",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/gate/quality.go",
-          "symbols": [
+            "Report.addDiagnostics",
             "diagnosticPaths"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "drift-gate-source-scan",
+      "name": "scan.go 共享文件与源码扫描",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/gate/scan.go",
+          "symbols": [
+            "sourceScan",
+            "scanFile",
+            "newSourceScan",
+            "sourceScan.file",
+            "sourceScan.open",
+            "sourceScan.read",
+            "scanFile.parse"
           ]
         }
       ]
@@ -124,6 +96,38 @@
       "layer": "data",
       "direction": "roundtrip",
       "label": "解析符号和实质行以计算覆盖缺口"
+    },
+    {
+      "id": "drift-gate-gate-quality->drift-gate-source-scan@control",
+      "from": "drift-gate-gate-quality",
+      "to": "drift-gate-source-scan",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "建立本次门禁共用的扫描缓存"
+    },
+    {
+      "id": "drift-gate-gate-coverage->drift-gate-source-scan@data",
+      "from": "drift-gate-gate-coverage",
+      "to": "drift-gate-source-scan",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "复用已读取文件和源码索引"
+    },
+    {
+      "id": "drift-gate-gate-coverage->drift-gate-gate-paths@data",
+      "from": "drift-gate-gate-coverage",
+      "to": "drift-gate-gate-paths",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "按精确路径和通配锚点匹配文件"
+    },
+    {
+      "id": "drift-gate-gate-quality->drift-gate-dependencies-match@control",
+      "from": "drift-gate-gate-quality",
+      "to": "drift-gate-dependencies-match",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "扫描候选依赖及声明偏差"
     }
   ]
 }

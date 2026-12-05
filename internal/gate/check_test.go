@@ -16,7 +16,6 @@ import (
 )
 
 type fixtureDiff struct {
-	worktree.Engine
 	diff worktree.Diff
 }
 
@@ -33,7 +32,12 @@ func TestRepositoryTopologyAnchors(t *testing.T) {
 		t.Fatal(err)
 	}
 	tracked := strings.Split(strings.TrimSuffix(string(data), "\x00"), "\x00")
-	failures, err := checkAnchors(context.Background(), root, tree, tracked)
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	failures, err := checkAnchors(context.Background(), newSourceScan(dir), tree, tracked)
 	if err != nil || len(failures) != 0 {
 		t.Fatalf("repository anchors: %v, %v", failures, err)
 	}
@@ -65,7 +69,7 @@ func TestOrphanCodeWarning(t *testing.T) {
 	}}}
 	for _, anchor := range []string{"", `,"code_anchors":[{"path":"feature.go"}]`} {
 		write(topology.JSONFile, `{"auxiliary_paths":["*.log"],"nodes":[{"id":"feature","name":"Feature","summary":"Implements feature"`+anchor+`}]}`)
-		_, report, err := g.Review(context.Background(), worktree.Workspace{Path: root}, nil, "", 0, false)
+		_, report, err := g.Review(context.Background(), worktree.Workspace{Path: root}, nil, nil, 0, false)
 		if err != nil || len(report.HardErrors) != 0 {
 			t.Fatalf("review: %+v, %v", report, err)
 		}
@@ -98,7 +102,7 @@ func TestUnlistedPackageTestsAndProbeSidecars(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	base, err := ReadTopology(root)
+	base, err := topology.Load(root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +118,7 @@ func TestUnlistedPackageTestsAndProbeSidecars(t *testing.T) {
 			tracked = append(tracked, test)
 		}
 		g := Gate{Git: fixtureDiff{diff: worktree.Diff{Files: files, Tracked: tracked}}}
-		_, report, err := g.Review(context.Background(), worktree.Workspace{Path: root}, base, "feature", 0, false)
+		_, report, err := g.Review(context.Background(), worktree.Workspace{Path: root}, base, []string{"feature"}, 0, false)
 		if err != nil || len(report.HardErrors) != 0 || len(report.OutOfBounds) != 0 || report.TopologyChanged {
 			t.Fatalf("review for %q: %+v, %v", test, report, err)
 		}

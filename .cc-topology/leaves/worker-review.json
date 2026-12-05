@@ -51,15 +51,6 @@
   ],
   "edges": [
     {
-      "id": "worker-review->drift-gate@control#34",
-      "from": "worker-review-worker-submit",
-      "to": "drift-gate-gate-review",
-      "layer": "control",
-      "direction": "roundtrip",
-      "label": "提交时检查工作树并执行验收",
-      "response": "告警与验收回执"
-    },
-    {
       "id": "worker-review->task-history@data#35",
       "from": "worker-review-worker-submit",
       "to": "task-history-history-persist",

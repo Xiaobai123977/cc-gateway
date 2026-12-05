@@ -9,16 +9,11 @@
         {
           "path": "internal/manager/review.go",
           "symbols": [
+            "Manager.prepareWorkspace",
             "Manager.trackedTopology",
-            "Manager.prepareWorkspace"
-          ]
-        },
-        {
-          "path": "internal/manager/review.go",
-          "symbols": [
-            "committedTopologySource",
-            "committedTopologySource.ReadFile",
-            "committedTopologySource.ListDir"
+            "commitTopologyKey",
+            "commitTopologyEntry",
+            "commitTopologyCache"
           ]
         }
       ]
@@ -124,7 +119,7 @@
       "to": "git-worktree-worktree-create",
       "layer": "control",
       "direction": "oneway",
-      "label": "读取基准提交中的拓扑与外部依赖清单"
+      "label": "识别主工作树、批读基准拓扑并创建隔离工作树"
     },
     {
       "id": "pr-manager-pr-topology-view->topology-engine-topo-index-cache@data",
@@ -167,6 +162,54 @@
       "layer": "control",
       "direction": "roundtrip",
       "label": "复用同树验收回执或执行声明计划"
+    },
+    {
+      "id": "pr-manager-pr-workspace->git-worktree-worktree-hook@control",
+      "from": "pr-manager-pr-workspace",
+      "to": "git-worktree-worktree-hook",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "安装并排除隔离子任务 Hook 设置"
+    },
+    {
+      "id": "pr-manager-pr-workspace->topology-engine-topo-contract@control",
+      "from": "pr-manager-pr-workspace",
+      "to": "topology-engine-topo-contract",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "生成绑定节点的任务契约"
+    },
+    {
+      "id": "pr-manager-pr-verify->pr-manager-pr-review@control",
+      "from": "pr-manager-pr-verify",
+      "to": "pr-manager-pr-review",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "审查隔离任务差异与基准拓扑"
+    },
+    {
+      "id": "pr-manager-pr-review->drift-gate-gate-review@control",
+      "from": "pr-manager-pr-review",
+      "to": "drift-gate-gate-review",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "检查隔离任务的范围和候选拓扑"
+    },
+    {
+      "id": "pr-manager-pr-verify->pr-manager-pr-tree@control",
+      "from": "pr-manager-pr-verify",
+      "to": "pr-manager-pr-tree",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "定位任务源码并复核动态验证后的快照"
+    },
+    {
+      "id": "pr-manager-pr-merge->topology-engine-topo-loader@control",
+      "from": "pr-manager-pr-merge",
+      "to": "topology-engine-topo-loader",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "确认合并候选拓扑可以解析"
     }
   ]
 }

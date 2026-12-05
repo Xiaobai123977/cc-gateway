@@ -306,7 +306,10 @@ func TestDependencyHistoryLoadsPublishedManifest(t *testing.T) {
 	git("commit", "-m", "publish dependencies")
 	commit := strings.TrimSpace(gitOutput(t, root, "rev-parse", "HEAD"))
 	writeFixture(t, filepath.Join(root, ".cc-topology"), "dependencies.json", `{"dependencies":[]}`)
-	source := dependencyHistorySource{ctx: ctx, git: &worktree.Git{}, repo: worktree.Repo{Root: root, BaseBranch: "main"}, ref: commit}
+	source, err := (&worktree.Git{}).ReadTopology(ctx, worktree.Repo{Root: root, BaseBranch: "main"}, commit)
+	if err != nil {
+		t.Fatal(err)
+	}
 	tree, err := topology.ReadSource(source)
 	if err != nil {
 		t.Fatalf("read committed topology: %v", err)
@@ -316,21 +319,6 @@ func TestDependencyHistoryLoadsPublishedManifest(t *testing.T) {
 		t.Fatalf("historical dependencies: file=%q declared=%v deps=%+v",
 			tree.DepsFile(), tree.DependenciesDeclared(), tree.Dependencies)
 	}
-}
-
-type dependencyHistorySource struct {
-	ctx  context.Context
-	git  *worktree.Git
-	repo worktree.Repo
-	ref  string
-}
-
-func (source dependencyHistorySource) ReadFile(name string) ([]byte, error) {
-	return source.git.ReadFile(source.ctx, source.repo, source.ref, name)
-}
-
-func (source dependencyHistorySource) ListDir(prefix string) ([]string, error) {
-	return source.git.ListFiles(source.ctx, source.repo, source.ref, prefix)
 }
 
 func gitOutput(t *testing.T, dir string, args ...string) string {

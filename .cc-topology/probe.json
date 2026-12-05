@@ -30,7 +30,7 @@
     },
     "web-topology-api": {
       "status": "probed",
-      "note": "D 盘安装的 Windows 托盘版通过 127.0.0.1:8765 实测：depth=1 返回有效目录拓扑和 31 个分片；topology-engine 下钻返回自身、祖先和对端索引；Web 搜索 CompilePath 返回 .cc-topology/leaves/topology-engine.json。"
+      "note": "Windows 临时网关实测目录拓扑显示有效，展开 Git 工作树节点返回合入叶子，反查 mergeCandidate 返回 Git 工作树分片。"
     },
     "web-topology-review": {
       "status": "probed",
@@ -46,23 +46,23 @@
     },
     "task-history": {
       "status": "probed",
-      "note": "Windows 网关换成 v0.8.3 后沿用现有历史文件。TestWorkerHistoryRestoresScopeAndRejectsStaleSubmission 验证续跑范围、旧令牌失效和工作树变更后撤销提交状态。"
+      "note": "临时 Git 仓库的历史回放测试验证续跑范围恢复、旧令牌失效和工作树变更后撤销提交状态。"
     },
     "pr-manager": {
       "status": "probed",
-      "note": "Windows 临时 Git 仓库回归测试验证：仅在合并候选树上出现的锚点告警会阻止合入，基准前进时 .cc-probe.json 变动不触发未归属路径的根级验收。"
+      "note": "临时 Git 仓库测试验证基准前进后复用同树验收回执，合并候选引入无效依赖引用时拒绝推进基准。Git Trace2 验证同一历史提交再次查询命中拓扑缓存。"
     },
     "worker-review": {
       "status": "probed",
-      "note": "Windows 临时仓库实测跨界编辑拦截、explain 后放行、提交和终审合入。真实中断发生于第二轮验收，第三轮重新提交后合入时未重跑验收。"
+      "note": "临时仓库经实际 MCP 请求验证子任务提交、主控审批及合入，同树回执复用时验收命令计数保持不变。子任务执行器由集成测试替代。"
     },
     "topology-query": {
       "status": "probed",
-      "note": "Windows v0.9.0 在临时 Git 仓库实测 MCP 四种查询模式。server.go:5 反查到 TCPGroup.Listen，覆盖查询按页返回 1 个未归属文件和 1 个代码块。task_id 读到候选拓扑而基准不变；测试 Worker 在 CLI 回环接口执行 lookup 和 coverage 成功。D 盘安装版对本仓库查询 CompilePath 返回来源分片，coverage 返回零未归属文件和代码块。"
+      "note": "临时 Git 仓库通过 MCP 实测浅层、节点、归属和覆盖查询。行号成功定位方法符号，覆盖查询分页返回缺口，task_id 读取候选拓扑，Worker CLI 经回环接口查询归属和覆盖。"
     },
     "drift-gate": {
       "status": "probed",
-      "note": "运行中的 v0.8.6 自举验收通过拓扑结构和代码锚点静态门禁。默认 go test ./... 在网关内分别触发 120 秒和 300 秒超时；Windows 本地无缓存全量测试通过，耗时约 217 秒。回归测试确认改节点描述不影响锚点指纹，改锚点声明或匹配源码会改变指纹。"
+      "note": "本仓库 TestRepositoryTopologyAnchors 通过，结构、锚点、文件和实质代码覆盖检查零告警。Go、JavaScript、Rust 和 Python 的依赖清单由扫描器回归用例验证。"
     }
   }
 }

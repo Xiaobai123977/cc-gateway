@@ -56,19 +56,11 @@ type MergedFile struct {
 
 type MergedTree struct {
 	Dir, Hash string
+	Commit    string // Set when the candidate has no checkout.
 }
 
 type MergeChecks struct {
-	VerifyTask      func() error
+	TreeHash        string
 	BaseHead        string
 	VerifyCandidate func(context.Context, MergedTree) error
-}
-
-type Engine interface {
-	Detect(context.Context, string, string) (Repo, error)
-	Create(context.Context, Repo, string, []string) (Workspace, error)
-	Diff(context.Context, Workspace, int, func(string)) (Diff, error)
-	AutoCommit(context.Context, Workspace, string) error
-	Merge(context.Context, Workspace, string, MergeChecks) (MergeResult, error)
-	Cleanup(context.Context, Workspace, bool) error
 }

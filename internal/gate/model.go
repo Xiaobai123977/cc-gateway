@@ -1,7 +1,6 @@
 package gate
 
 import (
-	"context"
 	"crypto/sha256"
 	"fmt"
 	"slices"
@@ -9,7 +8,6 @@ import (
 	"time"
 
 	"cc-gateway/internal/topology"
-	"cc-gateway/internal/worktree"
 )
 
 type Report struct {
@@ -113,8 +111,4 @@ type StepResult struct {
 	DurationMS    *int64 `json:"duration_ms,omitempty"`
 	ExitCode      *int   `json:"exit_code,omitempty"`
 	FailureDigest string `json:"failure_digest,omitempty"`
-}
-
-type Checker interface {
-	Review(context.Context, worktree.Workspace, *topology.Topology, string, int, bool) (worktree.Diff, Report, error)
 }

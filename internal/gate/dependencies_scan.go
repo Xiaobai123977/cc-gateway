@@ -1,14 +1,13 @@
 package gate
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"go/ast"
-	"go/parser"
 	"go/token"
-	"io"
 	"os"
 	"path"
 	"slices"
@@ -68,6 +67,11 @@ func ScanDependencies(ctx context.Context, root string, tracked []string) (Depen
 		return result, err
 	}
 	defer dir.Close()
+	return scanDependencies(ctx, newSourceScan(dir), tracked)
+}
+
+func scanDependencies(ctx context.Context, scan *sourceScan, tracked []string) (DependencyScan, error) {
+	result := DependencyScan{Observations: []DependencyObservation{}}
 	names := slices.Clone(tracked)
 	slices.Sort(names)
 	collector := newDependencyCollector()
@@ -78,7 +82,7 @@ func ScanDependencies(ctx context.Context, root string, tracked []string) (Depen
 		if !dependencyTrackedFile(name) {
 			continue
 		}
-		observations, err := dependencyScanFile(dir, name)
+		observations, err := dependencyScanFile(scan, name)
 		if err != nil {
 			return DependencyScan{}, fmt.Errorf("scan dependency file %q: %w", name, err)
 		}
@@ -102,7 +106,7 @@ func dependencyTrackedFile(name string) bool {
 	case "requirements.txt":
 		return name == "requirements.txt"
 	}
-	return strings.EqualFold(path.Ext(name), ".go")
+	return strings.EqualFold(path.Ext(name), ".go") && !topology.IsTestPath(name)
 }
 
 // dependencyExcluded rejects manifests and sources below vendored, generated,
@@ -120,9 +124,13 @@ func dependencyExcluded(name string) bool {
 }
 
 // dependencyScanFile dispatches one tracked file to the matching parser.
-func dependencyScanFile(root *os.Root, name string) ([]DependencyObservation, error) {
-	data, ok, err := readDependencySource(root, name)
-	if err != nil || !ok {
+func dependencyScanFile(scan *sourceScan, name string) ([]DependencyObservation, error) {
+	file := scan.file(name)
+	if errors.Is(file.err, os.ErrNotExist) || file.err == nil && !file.info.Mode().IsRegular() {
+		return nil, nil
+	}
+	data, err := scan.read(name, file, dependencySourceSizeLimit)
+	if err != nil || len(data) == 0 {
 		return nil, err
 	}
 	switch path.Base(name) {
@@ -140,38 +148,18 @@ func dependencyScanFile(root *os.Root, name string) ([]DependencyObservation, er
 		}
 		return nil, nil
 	}
-	if strings.EqualFold(path.Ext(name), ".go") && !topology.IsTestPath(name) {
-		return scanGoDLLCalls(name, data), nil
+	// Escaped import literals still need parsing even without a plain match.
+	if !bytes.Contains(data, []byte("syscall")) && !bytes.Contains(data, []byte("x/sys/windows")) && !bytes.Contains(data, []byte(`\`)) {
+		return nil, nil
 	}
-	return nil, nil
-}
-
-// readDependencySource reads a regular tracked file under the repository root.
-// Missing, non-regular and oversized files are skipped without an error.
-func readDependencySource(root *os.Root, name string) ([]byte, bool, error) {
-	info, err := root.Lstat(name)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, false, nil
+	source, positions, syntax, err := topology.ParseGoSource(name, data)
+	if file.loaded {
+		file.source = source
 	}
 	if err != nil {
-		return nil, false, err
+		return nil, nil
 	}
-	if !info.Mode().IsRegular() || info.Size() > dependencySourceSizeLimit {
-		return nil, false, nil
-	}
-	file, err := openRootRegular(root, name)
-	if err != nil {
-		return nil, false, err
-	}
-	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, dependencySourceSizeLimit+1))
-	if err != nil {
-		return nil, false, err
-	}
-	if len(data) > dependencySourceSizeLimit {
-		return nil, false, nil
-	}
-	return data, true, nil
+	return scanGoDLLCalls(name, positions, syntax), nil
 }
 
 // manifestObservation builds an observation whose evidence lives in a manifest
@@ -269,12 +257,7 @@ func dependencyDLLImport(importPath string) bool {
 // scanGoDLLCalls finds string-literal DLL loads in one Go file. Only calls on
 // the syscall or golang.org/x/sys/windows packages (including aliases and dot
 // imports) are accepted, so unrelated LoadDLL-shaped methods are ignored.
-func scanGoDLLCalls(name string, data []byte) []DependencyObservation {
-	positions := token.NewFileSet()
-	file, err := parser.ParseFile(positions, name, data, parser.SkipObjectResolution)
-	if err != nil {
-		return nil
-	}
+func scanGoDLLCalls(name string, positions *token.FileSet, file *ast.File) []DependencyObservation {
 	imports := make(map[string]string)
 	dotImport := ""
 	for _, spec := range file.Imports {

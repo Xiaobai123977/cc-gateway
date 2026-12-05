@@ -121,7 +121,10 @@
             "sourceMask.clean",
             "braceEnd",
             "indentationEnd",
-            "IsSourcePath"
+            "IsSourcePath",
+            "ParseGoSource",
+            "newSource",
+            "Source.indexDeclarations"
           ]
         }
       ]
@@ -137,7 +140,6 @@
             "ProbeDocument",
             "DecodeProbeDocument",
             "LoadProbeDocument",
-            "ActiveProbePath",
             "activeProbePath"
           ]
         }

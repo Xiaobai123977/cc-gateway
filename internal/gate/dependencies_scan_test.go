@@ -391,7 +391,7 @@ Home = 'https://example.invalid/#frag'
 	if len(assignments) != 3 {
 		t.Fatalf("assignments: %+v", assignments)
 	}
-	if assignments[0].section != "project" || assignments[0].key != "name" || assignments[0].line != 2 {
+	if assignments[0].section != "project" || assignments[0].key != "name" || assignments[0].value != `"fixture"` {
 		t.Fatalf("name assignment: %+v", assignments[0])
 	}
 	if assignments[1].section != "project" || assignments[1].key != "dependencies" {

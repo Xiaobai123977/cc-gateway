@@ -33,6 +33,30 @@ func IsSourcePath(name string) bool {
 }
 
 func ParseSource(name string, data []byte) *Source {
+	extension := strings.ToLower(path.Ext(name))
+	if extension == ".go" {
+		source, _, _, _ := ParseGoSource(name, data)
+		return source
+	}
+	source := newSource(data)
+	if IsSourcePath(name) {
+		source.classifyText(extension)
+	}
+	source.indexDeclarations()
+	return source
+}
+
+// ParseGoSource returns the source index and the syntax tree from the same parse.
+func ParseGoSource(name string, data []byte) (*Source, *token.FileSet, *ast.File, error) {
+	source := newSource(data)
+	positions, file, err := parseGo(name, data)
+	source.declarations = goSymbolSpans(positions, file, true)
+	source.classifyGo(name, data, positions, file)
+	source.indexDeclarations()
+	return source, positions, file, err
+}
+
+func newSource(data []byte) *Source {
 	source := &Source{spans: make(map[string][][2]int)}
 	if len(data) == 0 {
 		return source
@@ -42,21 +66,16 @@ func ParseSource(name string, data []byte) *Source {
 		source.Lines[index] = strings.TrimSuffix(line, "\r")
 	}
 	source.Substantive = make([]bool, len(source.Lines))
-	extension := strings.ToLower(path.Ext(name))
-	if extension == ".go" {
-		positions, file := parseGo(name, data)
-		source.declarations = goSymbolSpans(positions, file, true)
-		source.classifyGo(name, data, positions, file)
-	} else if IsSourcePath(name) {
-		source.classifyText(extension)
-	}
-	for _, declaration := range source.declarations {
-		source.spans[declaration.name] = append(source.spans[declaration.name], declaration.span)
+	return source
+}
+
+func (s *Source) indexDeclarations() {
+	for _, declaration := range s.declarations {
+		s.spans[declaration.name] = append(s.spans[declaration.name], declaration.span)
 		if declaration.alias != "" {
-			source.spans[declaration.alias] = append(source.spans[declaration.alias], declaration.span)
+			s.spans[declaration.alias] = append(s.spans[declaration.alias], declaration.span)
 		}
 	}
-	return source
 }
 
 func (s *Source) SymbolSpans(symbol string) [][2]int { return s.spans[symbol] }
@@ -72,7 +91,7 @@ func (s *Source) SymbolAt(line int) string {
 }
 
 func GoDeclarations(name string, data []byte, includeMethods bool) map[string]bool {
-	positions, file := parseGo(name, data)
+	positions, file, _ := parseGo(name, data)
 	declared := make(map[string]bool)
 	for _, declaration := range goSymbolSpans(positions, file, includeMethods) {
 		declared[declaration.name] = true
@@ -83,10 +102,10 @@ func GoDeclarations(name string, data []byte, includeMethods bool) map[string]bo
 	return declared
 }
 
-func parseGo(name string, data []byte) (*token.FileSet, *ast.File) {
+func parseGo(name string, data []byte) (*token.FileSet, *ast.File, error) {
 	positions := token.NewFileSet()
-	file, _ := parser.ParseFile(positions, name, data, parser.ParseComments|parser.SkipObjectResolution)
-	return positions, file
+	file, err := parser.ParseFile(positions, name, data, parser.ParseComments|parser.SkipObjectResolution)
+	return positions, file, err
 }
 
 func goSymbolSpans(positions *token.FileSet, file *ast.File, includeMethods bool) []sourceDeclaration {

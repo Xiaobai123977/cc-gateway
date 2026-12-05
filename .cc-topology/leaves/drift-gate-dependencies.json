@@ -17,7 +17,6 @@
             "dependencyTrackedFile",
             "dependencyExcluded",
             "dependencyScanFile",
-            "readDependencySource",
             "manifestObservation",
             "dependencyKey",
             "dependencyCollector",
@@ -30,7 +29,8 @@
             "scanGoDLLCalls",
             "dependencyDLLCall",
             "dependencyStringLiteral",
-            "dependencyDLLName"
+            "dependencyDLLName",
+            "scanDependencies"
           ]
         }
       ]
@@ -98,7 +98,7 @@
             "dependencyDrift.reportManifests",
             "dependencyUntrackedTarget",
             "dependencyDrift.untrackedEvidence",
-            "dependencyConsumers",
+            "dependencyDrift.dependencyConsumers",
             "dependencyIdentityMatches",
             "dependencyPhaseMatches",
             "dependencyLibraryKey",
@@ -120,6 +120,30 @@
       "layer": "data",
       "direction": "oneway",
       "label": "消费确定性依赖观测"
+    },
+    {
+      "id": "drift-gate-dependencies-scan->drift-gate-dependencies-manifest@data",
+      "from": "drift-gate-dependencies-scan",
+      "to": "drift-gate-dependencies-manifest",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "解析各语言运行时及直接依赖清单"
+    },
+    {
+      "id": "drift-gate-dependencies-scan->drift-gate-source-scan@data",
+      "from": "drift-gate-dependencies-scan",
+      "to": "drift-gate-source-scan",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "读取文件并复用 Go 源码索引"
+    },
+    {
+      "id": "drift-gate-dependencies-match->drift-gate-gate-paths@data",
+      "from": "drift-gate-dependencies-match",
+      "to": "drift-gate-gate-paths",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "复用锚点索引匹配建议的依赖消费者"
     }
   ]
 }
