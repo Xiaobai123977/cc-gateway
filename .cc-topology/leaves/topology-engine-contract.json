@@ -15,6 +15,7 @@
             "StripTaskPromptProbes",
             "trimContextNodes",
             "trimContextNode",
+            "trimContextDependencies",
             "subtreeIDs",
             "externalBoundaryName",
             "taskContextHeader",

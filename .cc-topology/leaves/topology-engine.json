@@ -29,10 +29,16 @@
             "Dir",
             "DirJSONFile",
             "DirYAMLFile",
+            "DirDepsJSONFile",
+            "DirDepsYAMLFile",
             "LeavesDir",
             "DirProbeJSONFile",
             "DirProbeYAMLFile",
-            "LeafShard"
+            "LeafShard",
+            "DependencyDocument",
+            "Dependency",
+            "Topology.DepsFile",
+            "Topology.DependenciesDeclared"
           ],
           "lines": [
             [
@@ -89,6 +95,7 @@
             "validateAnchorLineShape",
             "hasAnchorLines",
             "Topology.Validate",
+            "Topology.validateStructure",
             "Edge.withDefaults",
             "CompilePath",
             "SizeLimit",
@@ -102,6 +109,7 @@
           "symbols": [
             "Load",
             "IsFile",
+            "IsDepsFile",
             "IsProbeFile",
             "TotalSizeLimit",
             "MaxShards",
@@ -115,7 +123,9 @@
             "snapshotTopology",
             "ReadSource",
             "topologyDocuments.assemble",
-            "Topology.recordSources"
+            "Topology.recordSources",
+            "Topology.loadDependencies",
+            "Topology.dependencyPath"
           ],
           "lines": [
             [
@@ -153,6 +163,77 @@
           ]
         }
       ]
+    },
+    {
+      "id": "topology-engine-topo-dependencies",
+      "name": "dependencies.go 依赖模型、校验与选择",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/topology/dependencies.go",
+          "symbols": [
+            "MaxDependencies",
+            "dependencyKinds",
+            "dependencyPhases",
+            "dependencyProbeabilities",
+            "dependencyKindRank",
+            "dependencyPlatform",
+            "Dependency.validate",
+            "hasControl",
+            "Topology.validateDependencies",
+            "Topology.validateDependencyConsumers",
+            "dependencyKindOrder",
+            "compareDependencies",
+            "sortedDependencies",
+            "Topology.dependenciesFor",
+            "Topology.allDependencies"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "topology-engine-topo-deps-schema",
+      "name": "dependencies.schema.json 依赖清单 Schema",
+      "kind": "file",
+      "code_anchors": [
+        {
+          "path": "schemas/dependencies.schema.json"
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "topology-engine-topo-loader",
+      "to": "topology-engine-topo-dependencies",
+      "layer": "data",
+      "direction": "oneway",
+      "label": "装配目录依赖清单并校验字段与消费者",
+      "id": "topology-engine-topo-loader->topology-engine-topo-dependencies@data"
+    },
+    {
+      "from": "topology-engine-topo-index-query",
+      "to": "topology-engine-topo-dependencies",
+      "layer": "data",
+      "direction": "oneway",
+      "label": "按节点子树与类别过滤依赖",
+      "id": "topology-engine-topo-index-query->topology-engine-topo-dependencies@data"
+    },
+    {
+      "from": "topology-engine-topo-contract",
+      "to": "topology-engine-topo-dependencies",
+      "layer": "data",
+      "direction": "oneway",
+      "label": "注入绑定节点继承与全局依赖",
+      "id": "topology-engine-topo-contract->topology-engine-topo-dependencies@data"
+    },
+    {
+      "from": "topology-engine-topo-deps-schema",
+      "to": "topology-engine-topo-dependencies",
+      "layer": "data",
+      "direction": "oneway",
+      "label": "约束依赖清单字段与枚举",
+      "id": "topology-engine-topo-deps-schema->topology-engine-topo-dependencies@data"
     }
   ]
 }

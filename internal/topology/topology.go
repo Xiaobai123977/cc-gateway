@@ -71,6 +71,7 @@ func readDocumentTopology(name string, data []byte) (*Topology, error) {
 			}
 		}
 	}
+	t.depsDeclared = t.Dependencies != nil
 	if err := t.Validate(); err != nil {
 		return nil, err
 	}
@@ -189,6 +190,15 @@ func (e Edge) withDefaults(index int) Edge {
 }
 
 func (t *Topology) Validate() error {
+	if err := t.validateStructure(); err != nil {
+		return err
+	}
+	return t.validateDependencyConsumers()
+}
+
+// validateStructure checks the skeleton and dependency fields, but not
+// consumer node references that only resolve after shard assembly.
+func (t *Topology) validateStructure() error {
 	switch t.Granularity {
 	case "", "standard", "leaf":
 	default:
@@ -211,7 +221,10 @@ func (t *Topology) Validate() error {
 		}
 		return nil
 	}
-	return walk(t.Nodes, 1)
+	if err := walk(t.Nodes, 1); err != nil {
+		return err
+	}
+	return t.validateDependencies()
 }
 
 func blank(s string) bool { return strings.TrimSpace(s) == "" }
@@ -441,6 +454,7 @@ func (t *Topology) BuildTaskContext(ids []string, budget int) (Contract, string,
 		}
 	}
 	c = c.WithoutProbes()
+	c.Dependencies = t.dependenciesFor(ids)
 	const verification = "\nDynamic verification and delivery:\n" +
 		"Probe affected local CLI, subprocess, HTTP/IPC, or Git/file behavior in an isolated temporary directory with a timeout. Clean up after the probe.\n" +
 		"Report commands and key real results, or the unprobed paths and reasons. Avoid unreachable, host-altering, or costly dependencies. State when evidence is mock-only."
@@ -458,24 +472,46 @@ func (t *Topology) BuildTaskContext(ids []string, budget int) (Contract, string,
 			view.Node = trimContextNode(view.Node, level)
 			view.Nodes = trimContextNodes(view.Nodes, level)
 			view.Neighbors = trimContextNodes(view.Neighbors, level)
+			view.Dependencies = trimContextDependencies(view.Dependencies)
 		}
 		if len(view.Nodes) > 0 {
 			view.Node = brief(&view.Node)
 			view.Node.Anchors, view.Node.Constraints, view.Node.Verify = nil, nil, nil
 		}
+		levelFooter := footer
 		if level == 2 {
 			view.Neighbors, view.Edges, view.AllowedPaths, view.TopologyPaths, view.OtherShards = nil, nil, nil, nil, nil
+			view.Dependencies = nil
+			if len(c.Dependencies) != 0 {
+				levelFooter += "\nExternal dependencies were omitted at this budget level. Use worker topology --mode deps to query them."
+			}
 		}
 		data, err := json.Marshal(view)
 		if err != nil {
 			return Contract{}, "", false, err
 		}
-		prompt := taskContextHeader + string(data) + footer
+		prompt := taskContextHeader + string(data) + levelFooter
 		if budget <= 0 || len(prompt) <= budget {
 			return c, prompt, level != 0, nil
 		}
 	}
 	return c, "Topology context exceeds the prompt budget. Use worker topology to locate the bound nodes and their source files before editing.\n" + verification, true, nil
+}
+
+// trimContextDependencies keeps only the fields an agent needs to respect
+// versions, phases, platforms, and probe limits under a tight prompt budget.
+func trimContextDependencies(deps []Dependency) []Dependency {
+	if len(deps) == 0 {
+		return nil
+	}
+	out := make([]Dependency, len(deps))
+	for i, dep := range deps {
+		out[i] = Dependency{
+			ID: dep.ID, Kind: dep.Kind, Name: dep.Name, Version: dep.Version,
+			Phase: dep.Phase, Platforms: dep.Platforms, Probeability: dep.Probeability,
+		}
+	}
+	return out
 }
 
 func trimContextNodes(nodes []Node, level int) []Node {

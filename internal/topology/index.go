@@ -47,6 +47,9 @@ type Index struct {
 	DepthOf  map[string]int
 	ByPath   map[string][]PathBinding
 	BySymbol map[string][]SymbolBinding
+	ByDepID  map[string]*Dependency
+	// DepsByNode maps a consumer node ID to dependency indexes in declaration order.
+	DepsByNode map[string][]int
 
 	tree              *Topology
 	positions         map[string]int
@@ -72,6 +75,7 @@ func NewIndex(tree *Topology) *Index {
 	idx := &Index{
 		ByID: make(map[string]*Node), ParentOf: make(map[string]string), DepthOf: make(map[string]int),
 		ByPath: make(map[string][]PathBinding), BySymbol: make(map[string][]SymbolBinding),
+		ByDepID: make(map[string]*Dependency), DepsByNode: make(map[string][]int),
 		tree: tree, positions: make(map[string]int), globs: make(map[string][]*indexGlob),
 	}
 	patterns := make(map[string]*indexGlob)
@@ -114,11 +118,19 @@ func NewIndex(tree *Topology) *Index {
 	if tree.IsLeafGranularity() {
 		granularity = "leaf"
 	}
+	shards := 0
+	for _, file := range tree.sourceFiles {
+		if IsShardFile(file) {
+			shards++
+		}
+	}
 	idx.stats = IndexStats{
-		Layout: tree.Layout(), RootFile: tree.RootFile(), ShardCount: max(0, len(tree.sourceFiles)-1),
+		Layout: tree.Layout(), RootFile: tree.RootFile(), ShardCount: shards,
 		Granularity: granularity, TotalNodes: len(idx.nodes), LeafNodes: leaves, MaxDepth: len(idx.levels),
 		EdgeCount: len(tree.Edges), IndexedPaths: len(idx.ByPath) + len(patterns), IndexedSymbols: len(idx.BySymbol),
+		DepsFile: tree.DepsFile(), DependencyCount: len(tree.Dependencies),
 	}
+	idx.indexDependencies()
 	idx.indexEdges()
 	idx.legend = tree.EffectiveLegend()
 	idx.rootWebProjection = idx.webProjection("", -1, 0, len(idx.nodes))
@@ -129,6 +141,37 @@ func NewIndex(tree *Topology) *Index {
 func (idx *Index) Tree() *Topology { return idx.tree }
 
 func (idx *Index) Stats() IndexStats { return idx.stats }
+
+func (idx *Index) indexDependencies() {
+	for index := range idx.tree.Dependencies {
+		dep := &idx.tree.Dependencies[index]
+		if dep.ID != "" && idx.ByDepID[dep.ID] == nil {
+			idx.ByDepID[dep.ID] = dep
+		}
+		seen := make(map[string]bool, len(dep.Consumers))
+		for _, consumer := range dep.Consumers {
+			if seen[consumer] {
+				continue
+			}
+			seen[consumer] = true
+			idx.DepsByNode[consumer] = append(idx.DepsByNode[consumer], index)
+		}
+	}
+}
+
+// SubtreeDeps merges dependencies consumed by a node and its descendants with
+// dependencies inherited from ancestor containers and global runtime
+// dependencies. An empty ID returns every declared dependency. Results are
+// deduplicated and ordered by kind, then ID.
+func (idx *Index) SubtreeDeps(nodeID string) []Dependency {
+	if nodeID == "" {
+		return idx.tree.allDependencies()
+	}
+	if idx.position(nodeID) < 0 {
+		return nil
+	}
+	return idx.tree.dependenciesFor([]string{nodeID})
+}
 
 func (idx *Index) Legend() Legend { return idx.legend }
 
