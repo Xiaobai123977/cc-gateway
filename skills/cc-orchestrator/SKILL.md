@@ -17,7 +17,7 @@ description: 生成、更新或校验 cc-gateway 项目拓扑（.cc-topology/ �
 
 业务逻辑一律由子代理编辑。主 Agent 原生编辑隔离目录仅限 10 行以内的拓扑锚点或格式微修，随后要求子代理重新提交。
 
-合入成功后，直接用 `merge_commit`、`files_changed`和 `reused_verify` 写交付汇报。若文件列表已截断，报告 `files_changed_total`。合入后禁止在基准分支运行 `git show`、`git status`、用 `rg` 核对行号或重跑 `go test`。
+合入成功后，直接用 `merge_commit`、`files_changed` 和 `reused_verify` 写交付汇报。若文件列表已截断，报告 `files_changed_total`。无需重复用 `git show`、`git status` 或 `rg` 复核已返回摘要。合入后按需在基准分支做最终集成验证。
 
 ## 动态模块验证纪律（可测必实测，不可测必声明）
 
@@ -27,10 +27,10 @@ description: 生成、更新或校验 cc-gateway 项目拓扑（.cc-topology/ �
 
 ## 制图语法指南
 
-按当前源码和实际调用链制图，保留已有节点 ID。新建或迁移深度图时，在 `.cc-topology/topology.json` 写浅层骨架、`granularity: "leaf"`、核心连线、验收和外围路径。在 `.cc-topology/leaves/` 按模块容器拆片，每片通常 2–8 KB，用 `parent` 指向骨架节点 ID。多个源码文件可归入同一个模块分片。已有单文件 JSON 或 YAML 仍可读取。
+按当前源码和实际调用链制图，保留已有节点 ID。新建或迁移深度图时，在 `.cc-topology/topology.json` 写浅层骨架、`granularity: "leaf"`、验收和外围路径。在 `.cc-topology/leaves/` 按模块容器拆片，每片通常 2–8 KB，用 `parent` 指向骨架节点 ID。多个源码文件可归入同一个模块分片。已有单文件 JSON 或 YAML 仍可读取。
 
 - 节点用全局唯一的 `id`。架构节点用 `name` 和一句 `summary` 说明职责，按需填写 `kind`、`children` 和 `meta`。
-- 画布使用默认图例，主拓扑省略 `legend`。顶层 `edges` 只记录最底层的核心运行时 `data` 和 `control` 连线。同步调用用 `direction: "roundtrip"`，重要的返回契约可用短词组写在 `response`。网关自动汇总上层连线。跨版本追踪的边可以保留显式 `id`。
+- 画布使用默认图例，主拓扑省略 `legend`。目录布局将真实叶子间的 `data` 和 `control` 连线写入分片，顶层 `topology.json` 的 `edges` 保持空数组。单文件布局在文档的 `edges` 中记录这些连线。同步调用用 `direction: "roundtrip"`，重要的返回契约可用短词组写在 `response`。网关自动汇总上层连线。跨版本追踪的边可以保留显式 `id`。
 - 用 `constraints` 记录可核对的硬边界。`code_anchors` 使用仓库相对路径，可附 `symbols`、`lines` 和 `note`。同包 `*_test.go` 随已锚定的生产源码归属，无需逐个列出。将外围文件放入 `auxiliary_paths`。
 - `verify.steps` 可挂在卡片或文档顶层。选中卡片时，验收从该卡片向祖先和根级继承。同名步骤采用离目标最近的定义，`inherit_root: false` 停止继承。
 - 实测记录写入 `.cc-topology/probe.json`，旧布局使用根目录 `.cc-probe.json`。在 `nodes` 下按 ID 存放状态与说明。告警批准绑定当前任务树。
@@ -44,6 +44,7 @@ description: 生成、更新或校验 cc-gateway 项目拓扑（.cc-topology/ �
 - 新建代码级拓扑时设 `"granularity": "leaf"`。顶层至业务模块容器继续使用简洁中文 `name`、`summary` 和真实的核心业务连线。
 - 模块下无子节点、具备 `symbols` / `lines` 锚点或使用 `file`、`symbol`、`block`、`code` 类型的代码叶子，直接用文件名、符号名或行段作为 `name`（如 `TCPGroup.Listen`、`router.go:45-92`），省略 `summary` 和 `description`。只记录真实的关键调用，不为消除诊断造边；顶层、容器和普通业务叶子不适用这项豁免。
 - 每个源码或工程文件都应有归属，外围文件进 `auxiliary_paths`。实质代码逐块归到具体叶子：优先 `symbols`（Go 支持 `Type.Method`），脚本或长函数内分段用闭区间 `lines: [[start, end]]`；不超过 80 行实质代码的小文件可以用路径叶子整文件认领。
+- Go 的 `const (`、`var (`、`type (` 块头与 `var _ T = v` 编译期断言已自动豁免。其余代码按职责归组，或用连续的行区间标注。禁止为凑覆盖率把剩余符号机械地按每组六个拆成叶子。
 - 隔离任务跨写范围前使用 `worker explain --file`。用 `worker topology --mode coverage` 分页查缺口，结束前运行 `worker submit`。修完未归属文件、未归属代码段和粒度过粗的叶子。无法修复的告警用 `worker explain --warning ID --reason REASON` 提交主 Agent 审核。
 
 ## 外部依赖与运行环境（dependencies.json）

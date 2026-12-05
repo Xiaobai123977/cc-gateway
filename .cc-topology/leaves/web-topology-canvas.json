@@ -28,12 +28,7 @@
             [
               1,
               28
-            ]
-          ]
-        },
-        {
-          "path": "internal/web/static/topology_canvas.js",
-          "lines": [
+            ],
             [
               134,
               291
@@ -69,12 +64,7 @@
             [
               106,
               132
-            ]
-          ]
-        },
-        {
-          "path": "internal/web/static/topology_canvas.js",
-          "lines": [
+            ],
             [
               341,
               364

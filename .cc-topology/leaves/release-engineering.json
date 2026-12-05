@@ -139,6 +139,14 @@
       "label": "校验构建脚本语法"
     },
     {
+      "id": "release-ci-yml->release-bump-sh@control",
+      "from": "release-ci-yml",
+      "to": "release-bump-sh",
+      "layer": "control",
+      "direction": "oneway",
+      "label": "校验 AUR 版本更新脚本语法"
+    },
+    {
       "id": "release-release-yml->release-install-sh-93-127@data",
       "from": "release-release-yml",
       "to": "release-install-sh-93-127",

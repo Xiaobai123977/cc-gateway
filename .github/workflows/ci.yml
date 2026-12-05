@@ -43,7 +43,12 @@ jobs:
           CGO_ENABLED: '0'
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
-        run: go build -trimpath -o /dev/null ./cmd/cc-gateway
+        run: |
+          if [ "$GOOS" = windows ]; then
+            go build -trimpath -ldflags="-H=windowsgui" -o /dev/null ./cmd/cc-gateway
+          else
+            go build -trimpath -o /dev/null ./cmd/cc-gateway
+          fi
 
       - name: Check shell scripts
         if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
@@ -51,3 +56,4 @@ jobs:
           sh -n scripts/build-linux.sh
           sh -n scripts/build-windows.sh
           sh -n scripts/install.sh
+          sh -n packaging/aur/bump.sh

@@ -3,7 +3,7 @@
   "nodes": [
     {
       "id": "portable-data-data-directory",
-      "name": "data.go",
+      "name": "dataDirectory",
       "kind": "symbol",
       "code_anchors": [
         {
@@ -18,7 +18,7 @@
     },
     {
       "id": "portable-data-rotating-log",
-      "name": "data.go",
+      "name": "openLog",
       "kind": "symbol",
       "code_anchors": [
         {
