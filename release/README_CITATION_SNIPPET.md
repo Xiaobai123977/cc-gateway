@@ -1,6 +1,6 @@
 ## Architecture Highlights & Citation
 
-[![Zenodo release DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24718047.svg)](https://doi.org/10.5281/zenodo.24718047)
+[![Zenodo release DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24788429.svg)](https://doi.org/10.5281/zenodo.24788429)
 
 - **Isolated edits, serialized merges.** Each topology-bound task edits a dedicated Git worktree. The local pull request checks the original write scope, code anchors and required tests by default. The gateway serializes merges and rolls back conflicts before they reach the base branch.
 - **Stateless dispatch.** `BuildNodeContext` gives a fresh agent the selected subtree, incident edges, neighbor summaries and allowed paths. The agent can locate the implementation and check its interfaces without the parent conversation.
