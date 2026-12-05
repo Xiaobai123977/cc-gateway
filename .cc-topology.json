@@ -62,10 +62,15 @@
     "NOTICE",
     "README.md",
     "README.zh-CN.md",
+    "CITATION.cff",
+    ".zenodo.json",
+    "mise.toml",
     "schemas/**",
     "examples/**",
     "skills/**",
-    "scripts/**"
+    "scripts/**",
+    "packaging/**",
+    "release/**"
   ],
   "nodes": [
     {
@@ -236,10 +241,10 @@
               "kind": "service",
               "probe": {
                 "status": "probed",
-                "note": "对隔离实例的 /mcp 实测 Streamable HTTP，initialize 成功，tools/list 返回 11 项，task_list 返回结构化结果。"
+                "note": "对隔离实例的 /mcp 实测 Streamable HTTP，initialize 成功，tools/list 返回 12 项，task_list 返回结构化结果。"
               },
               "summary": "解析 MCP 工具参数，返回异步任务、告警处置和本地合并结果。",
-              "description": "通过 Streamable HTTP 和旧版 SSE 提供十一项任务、验收与审查工具。",
+              "description": "通过 Streamable HTTP 和旧版 SSE 提供十二项任务、验收与审查工具。",
               "constraints": [
                 "限制等待时间、事件数量和展示的补丁大小。"
               ],
@@ -287,7 +292,7 @@
               "kind": "service",
               "probe": {
                 "status": "probed",
-                "note": "在临时目录运行 cc-gateway.exe mcp-stdio --addr 127.0.0.1:18731，通过标准输入输出完成握手、发现 11 项工具并收到 task_list 结果。"
+                "note": "在临时目录运行 cc-gateway.exe mcp-stdio --addr 127.0.0.1:18731，通过标准输入输出完成握手、发现 12 项工具并收到 task_list 结果。"
               },
               "summary": "从网关发现工具，把 stdio 工具调用转发到 Streamable HTTP。",
               "description": "让仅支持 stdio 的客户端连接本地网关。",
