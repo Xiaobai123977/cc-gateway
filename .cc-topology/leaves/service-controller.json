@@ -23,13 +23,23 @@
       "kind": "symbol",
       "code_anchors": [
         {
-          "path": "internal/tray/open.go"
+          "path": "internal/tray/open.go",
+          "symbols": [
+            "DashboardURL"
+          ]
         },
         {
-          "path": "internal/tray/open_windows.go"
+          "path": "internal/tray/open_windows.go",
+          "symbols": [
+            "shellExecute",
+            "OpenURL"
+          ]
         },
         {
-          "path": "internal/tray/open_other.go"
+          "path": "internal/tray/open_other.go",
+          "symbols": [
+            "OpenURL"
+          ]
         }
       ]
     }
