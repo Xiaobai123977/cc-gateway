@@ -71,7 +71,7 @@
         "windows-tray"
       ],
       "probeability": "platform_only",
-      "note": "托盘窗口、消息循环与剪贴板 API。"
+      "note": "托盘窗口、消息循环与退出菜单。"
     },
     {
       "id": "native-shell32",
@@ -82,7 +82,8 @@
         "windows"
       ],
       "consumers": [
-        "windows-tray"
+        "windows-tray",
+        "service-controller-open-browser"
       ],
       "probeability": "platform_only",
       "note": "托盘图标通知与 ShellExecuteW 打开默认浏览器。"
@@ -100,21 +101,7 @@
         "drift-gate"
       ],
       "probeability": "platform_only",
-      "note": "托盘模块句柄、控制台附加与剪贴板内存，另有进程树 ResumeThread。"
-    },
-    {
-      "id": "native-ntdll",
-      "kind": "native_lib",
-      "name": "ntdll.dll",
-      "phase": "runtime",
-      "platforms": [
-        "windows"
-      ],
-      "consumers": [
-        "windows-tray"
-      ],
-      "probeability": "platform_only",
-      "note": "剪贴板写入使用 RtlMoveMemory。"
+      "note": "托盘模块句柄与控制台附加，另有进程树 ResumeThread。"
     },
     {
       "id": "cli-git",
@@ -177,10 +164,10 @@
         "linux"
       ],
       "consumers": [
-        "service-controller"
+        "service-controller-open-browser"
       ],
       "probeability": "platform_only",
-      "note": "Linux 下托盘或 --open 打开仪表盘。"
+      "note": "Linux 下 --open 打开仪表盘。"
     },
     {
       "id": "cli-macos-open",
@@ -191,10 +178,10 @@
         "darwin"
       ],
       "consumers": [
-        "service-controller"
+        "service-controller-open-browser"
       ],
       "probeability": "platform_only",
-      "note": "macOS 下托盘或 --open 打开仪表盘；Windows 改用 shell32 的 ShellExecuteW。"
+      "note": "macOS 下 --open 打开仪表盘。"
     },
     {
       "id": "env-cc-gateway-url",

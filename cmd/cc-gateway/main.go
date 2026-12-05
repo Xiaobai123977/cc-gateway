@@ -89,11 +89,15 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return fmt.Errorf("resolve data directory (override with --data-dir): %w", err)
 	}
-	service := &serviceController{addr: *addr, claude: *claude, history: *history, dataDir: dir, openDashboard: *open,
-		cacheKeepalive: time.Duration(*cacheKeepalive) * time.Second}
-	if !desktop {
-		return service.Serve(ctx)
+	options := serviceOptions{
+		addr: *addr, claude: *claude, history: *history, dataDir: dir,
+		cacheKeepalive: time.Duration(*cacheKeepalive) * time.Second,
+		desktop:        desktop, openDashboard: *open,
 	}
+	if !desktop {
+		return serve(ctx, options)
+	}
+	options.openDashboard = !*silent
 	logFile, err := openLog(dir, 2<<20)
 	if err != nil {
 		return fmt.Errorf("open tray log: %w", err)
@@ -102,15 +106,25 @@ func run(ctx context.Context, args []string) error {
 	defer logFile.Close()
 	defer log.SetOutput(previousLog)
 	log.SetOutput(logFile)
-	err = runDesktop(ctx, service, *silent)
+	err = serve(ctx, options)
 	if err != nil {
 		log.Print(err)
 	}
 	return err
 }
 
-func localRequests(next http.Handler, loopback bool) http.Handler {
+func localRequests(next http.Handler, addr *net.TCPAddr) http.Handler {
+	loopback := addr.IP.IsLoopback()
+	specific := addr.IP != nil && !addr.IP.IsUnspecified() && !loopback
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if specific {
+			local, _ := r.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr)
+			if local == nil || (!local.IP.IsLoopback() &&
+				(!addr.IP.Equal(local.IP) || addr.Zone != "" && addr.Zone != local.Zone)) {
+				http.Error(w, "Invalid local address", http.StatusForbidden)
+				return
+			}
+		}
 		if loopback {
 			host, _, err := net.SplitHostPort(r.Host)
 			if err != nil {

@@ -24,20 +24,17 @@ const Available = true
 const (
 	wmNull           = 0x0000
 	wmClose          = 0x0010
-	wmTimer          = 0x0113
 	wmLButtonUp      = 0x0202
 	wmRButtonUp      = 0x0205
 	wmTray           = 0x8000 + 1
 	nimAdd           = 0
-	nimModify        = 1
 	nimDelete        = 2
 	nifMessage       = 1
 	nifIcon          = 2
 	nifTip           = 4
-	mfGrayed         = 1
-	mfSeparator      = 0x800
 	tpmRightButton   = 0x0002
 	tpmReturnCommand = 0x0100
+	exitCommand      = 1
 )
 
 //go:embed icon.ico
@@ -58,8 +55,6 @@ var (
 	getMessage          = user32.NewProc("GetMessageW")
 	translateMessage    = user32.NewProc("TranslateMessage")
 	dispatchMessage     = user32.NewProc("DispatchMessageW")
-	setTimer            = user32.NewProc("SetTimer")
-	killTimer           = user32.NewProc("KillTimer")
 	systemMetrics       = user32.NewProc("GetSystemMetrics")
 	createIcon          = user32.NewProc("CreateIconFromResourceEx")
 	destroyIcon         = user32.NewProc("DestroyIcon")
@@ -71,7 +66,6 @@ var (
 	setForegroundWindow = user32.NewProc("SetForegroundWindow")
 	getCursorPos        = user32.NewProc("GetCursorPos")
 	notifyIcon          = shell32.NewProc("Shell_NotifyIconW")
-	shellExecute        = shell32.NewProc("ShellExecuteW")
 	getModuleHandle     = kernel32.NewProc("GetModuleHandleW")
 	attachConsole       = kernel32.NewProc("AttachConsole")
 
@@ -81,11 +75,9 @@ var (
 
 // All window and icon operations run on the message loop's OS thread.
 type trayWindow struct {
-	hwnd, icon, taskbarCreated              uintptr
-	model                                   *Model
-	actions                                 chan<- Action
-	iconAdded, autoOpen, closing, requested bool
-	displayed                               State
+	hwnd, icon, taskbarCreated uintptr
+	openDashboard              func()
+	closing                    bool
 }
 
 type point struct{ X, Y int32 }
@@ -172,26 +164,13 @@ func AttachConsole() {
 	log.SetOutput(os.Stderr)
 }
 
-func OpenURL(address string) error {
-	if strings.ContainsRune(address, 0) {
-		return errors.New("invalid dashboard address")
-	}
-	result, _, _ := shellExecute.Call(0, uintptr(unsafe.Pointer(utf16Ptr("open"))), uintptr(unsafe.Pointer(utf16Ptr(address))), 0, 0, 1)
-	if result <= 32 {
-		return fmt.Errorf("open dashboard: ShellExecuteW returned %d", result)
-	}
-	return nil
-}
-
-func Run(ctx context.Context, model *Model, actions chan<- Action, silent bool) error {
+func Run(ctx context.Context, openDashboard func(), autoOpen bool) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	w := trayWindow{model: model, actions: actions, autoOpen: !silent}
 	icon, err := loadIcon()
 	if err != nil {
 		return err
 	}
-	w.icon = icon
 	defer destroyIcon.Call(icon)
 	module, _, callErr := getModuleHandle.Call(0)
 	if module == 0 {
@@ -209,19 +188,14 @@ func Run(ctx context.Context, model *Model, actions chan<- Action, silent bool) 
 	if hwnd == 0 {
 		return fmt.Errorf("create tray window: %w", err)
 	}
-	w.hwnd = hwnd
-	w.taskbarCreated, _, _ = registerMessage.Call(uintptr(unsafe.Pointer(utf16Ptr("TaskbarCreated"))))
+	taskbarCreated, _, _ := registerMessage.Call(uintptr(unsafe.Pointer(utf16Ptr("TaskbarCreated"))))
+	w := trayWindow{hwnd: hwnd, icon: icon, taskbarCreated: taskbarCreated, openDashboard: openDashboard}
 	windowsByHandle.Store(hwnd, &w)
 	defer func() {
-		w.updateIcon(nimDelete, w.model.Snapshot())
+		w.updateIcon(nimDelete)
 		windowsByHandle.Delete(hwnd)
 		destroyWindow.Call(hwnd)
 	}()
-	id, _, err := setTimer.Call(hwnd, 1, 200, 0)
-	if id == 0 {
-		return fmt.Errorf("start tray state timer: %w", err)
-	}
-	defer killTimer.Call(hwnd, id)
 
 	finished, watcher := make(chan struct{}), make(chan struct{})
 	go func() {
@@ -233,7 +207,10 @@ func Run(ctx context.Context, model *Model, actions chan<- Action, silent bool) 
 		}
 	}()
 	defer func() { close(finished); <-watcher }()
-	w.refresh()
+	w.updateIcon(nimAdd)
+	if autoOpen && ctx.Err() == nil {
+		openDashboard()
+	}
 	for !w.closing {
 		var msg message
 		got, _, err := getMessage.Call(uintptr(unsafe.Pointer(&msg)), 0, 0, 0)
@@ -257,21 +234,17 @@ func windowProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 			w.closing = true
 			endMenu.Call()
 			return 0
-		case wmTimer:
-			w.refresh()
-			return 0
 		case wmTray:
 			switch lParam {
 			case wmLButtonUp:
-				w.dispatch(OpenDashboard)
+				w.openDashboard()
 			case wmRButtonUp:
 				w.popup()
 			}
 			return 0
 		}
 		if w.taskbarCreated != 0 && uintptr(msg) == w.taskbarCreated {
-			w.iconAdded = false
-			w.refresh()
+			w.updateIcon(nimAdd)
 			return 0
 		}
 	}
@@ -279,26 +252,14 @@ func windowProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 	return ret
 }
 
-func (w *trayWindow) refresh() {
-	state := w.model.Snapshot()
-	if !w.iconAdded {
-		w.iconAdded = w.updateIcon(nimAdd, state)
-		w.displayed = state
-	} else if state != w.displayed && w.updateIcon(nimModify, state) {
-		w.displayed = state
-	}
-	if w.iconAdded && state.Phase == Running && w.autoOpen {
-		w.autoOpen = false
-		w.dispatch(OpenDashboard)
-	}
-}
-
-func (w *trayWindow) updateIcon(operation uintptr, state State) bool {
+func (w *trayWindow) updateIcon(operation uintptr) {
 	data := notifyIconData{Hwnd: w.hwnd, ID: 1, Flags: nifIcon | nifMessage | nifTip, Callback: wmTray, Icon: w.icon}
 	data.Size = uint32(unsafe.Sizeof(data))
-	copy(data.Tip[:len(data.Tip)-1], windows.StringToUTF16(state.Tooltip()))
-	result, _, _ := notifyIcon.Call(operation, uintptr(unsafe.Pointer(&data)))
-	return result != 0
+	copy(data.Tip[:], windows.StringToUTF16("cc-gateway"))
+	result, _, err := notifyIcon.Call(operation, uintptr(unsafe.Pointer(&data)))
+	if operation == nimAdd && result == 0 {
+		log.Printf("add tray icon: %v", err)
+	}
 }
 
 func (w *trayWindow) popup() {
@@ -307,15 +268,8 @@ func (w *trayWindow) popup() {
 		return
 	}
 	defer destroyMenu.Call(menu)
-	for _, item := range w.model.Snapshot().Items() {
-		flags := uintptr(0)
-		if !item.Enabled || w.requested {
-			flags = mfGrayed
-		}
-		if item.Label == "" {
-			flags = mfSeparator
-		}
-		appendMenu.Call(menu, flags, uintptr(item.Action), uintptr(unsafe.Pointer(utf16Ptr(item.Label))))
+	if ok, _, _ := appendMenu.Call(menu, 0, exitCommand, uintptr(unsafe.Pointer(utf16Ptr("退出")))); ok == 0 {
+		return
 	}
 	var position point
 	if ok, _, _ := getCursorPos.Call(uintptr(unsafe.Pointer(&position))); ok == 0 {
@@ -324,32 +278,8 @@ func (w *trayWindow) popup() {
 	setForegroundWindow.Call(w.hwnd)
 	action, _, _ := trackPopupMenu.Call(menu, tpmReturnCommand|tpmRightButton, uintptr(position.X), uintptr(position.Y), 0, w.hwnd, 0)
 	postMessage.Call(w.hwnd, wmNull, 0, 0)
-	w.dispatch(Action(action))
-}
-
-func (w *trayWindow) dispatch(action Action) {
-	state := w.model.Snapshot()
-	if w.requested || !state.Allows(action) {
-		return
-	}
-	var err error
-	switch action {
-	case OpenDashboard:
-		err = OpenURL(DashboardURL(state.Addr))
-	case CopyMCPAddress:
-		err = copyText(w.hwnd, DashboardURL(state.Addr)+"mcp")
-	case Restart, Quit:
-		select {
-		case w.actions <- action:
-			w.requested = action == Quit
-			if action == Restart {
-				w.refresh()
-			}
-		default:
-		}
-	}
-	if err != nil {
-		log.Print(err)
+	if action == exitCommand {
+		w.closing = true
 	}
 }
 

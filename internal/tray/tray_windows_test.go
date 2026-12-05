@@ -4,7 +4,6 @@ package tray
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"testing"
@@ -34,11 +33,12 @@ func TestNativeIconAndMutex(t *testing.T) {
 	last()
 }
 
-func TestNativeMessageLoopCanClose(t *testing.T) {
+func TestNativeMessageLoopOpensAndCloses(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	result := make(chan error, 1)
-	go func() { result <- Run(ctx, NewModel("127.0.0.1:8765"), make(chan Action), true) }()
+	opened := make(chan struct{}, 2)
+	go func() { result <- Run(ctx, func() { opened <- struct{}{} }, false) }()
 	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
 	timeout := time.After(3 * time.Second)
@@ -49,17 +49,28 @@ func TestNativeMessageLoopCanClose(t *testing.T) {
 		case <-timeout:
 			t.Fatal("tray window did not start")
 		case <-ticker.C:
-			ready := false
-			windowsByHandle.Range(func(_, _ any) bool { ready = true; return false })
-			if ready {
+			var hwnd uintptr
+			windowsByHandle.Range(func(key, _ any) bool { hwnd = key.(uintptr); return false })
+			if hwnd != 0 {
+				if ok, _, err := postMessage.Call(hwnd, wmTray, 1, wmLButtonUp); ok == 0 {
+					t.Fatal(err)
+				}
+				select {
+				case <-opened:
+				case <-timeout:
+					t.Fatal("left click did not open the dashboard")
+				}
 				cancel()
 				select {
 				case err := <-result:
-					if err != nil && !errors.Is(err, context.Canceled) {
+					if err != nil {
 						t.Fatal(err)
 					}
 				case <-time.After(3 * time.Second):
 					t.Fatal("tray did not exit after cancellation")
+				}
+				if len(opened) != 0 {
+					t.Fatal("silent tray opened the dashboard more than once")
 				}
 				return
 			}

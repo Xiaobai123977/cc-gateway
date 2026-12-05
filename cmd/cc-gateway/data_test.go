@@ -53,8 +53,14 @@ func TestResolveDataDirectory(t *testing.T) {
 	}
 }
 
-func TestLogRotationKeepsOneBackup(t *testing.T) {
+func TestLogRotatesOnceAtStartup(t *testing.T) {
 	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "cc-gateway.log"), []byte("previous\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "cc-gateway.log.1"), []byte("old backup\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	log, err := openLog(dir, 4)
 	if err != nil {
 		t.Fatal(err)
@@ -67,7 +73,7 @@ func TestLogRotationKeepsOneBackup(t *testing.T) {
 	if err = log.Close(); err != nil {
 		t.Fatal(err)
 	}
-	for name, want := range map[string]string{"cc-gateway.log": "ghi\n", "cc-gateway.log.1": "def\n"} {
+	for name, want := range map[string]string{"cc-gateway.log": "abc\ndef\nghi\n", "cc-gateway.log.1": "previous\n"} {
 		got, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil || string(got) != want {
 			t.Fatalf("%s = %q, %v", name, got, err)

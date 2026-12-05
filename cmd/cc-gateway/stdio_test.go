@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -57,7 +58,7 @@ func TestStdioBridge(t *testing.T) {
 	mux := http.NewServeMux()
 	mcp.Register(mux, tasks, 150*time.Millisecond)
 	web.Register(mux, tasks, repos)
-	server := httptest.NewServer(localRequests(mux, true))
+	server := httptest.NewServer(localRequests(mux, &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)}))
 	t.Cleanup(server.Close)
 
 	dashboard, err := server.Client().Get(server.URL)
@@ -227,7 +228,7 @@ func TestStdioWaitForwardsProgressAndPings(t *testing.T) {
 func TestLocalOrigin(t *testing.T) {
 	handler := localRequests(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
-	}), true)
+	}), &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	for _, test := range []struct {
 		host, origin string
 		code         int

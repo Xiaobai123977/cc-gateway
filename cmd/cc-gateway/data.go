@@ -2,11 +2,9 @@ package main
 
 import (
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"runtime"
-	"sync"
 )
 
 func dataDirectory(explicit string) (string, error) {
@@ -46,70 +44,18 @@ func writableDirectory(dir string) error {
 	return errors.Join(f.Close(), os.Remove(f.Name()))
 }
 
-type rotatingLog struct {
-	mu    sync.Mutex
-	path  string
-	file  *os.File
-	size  int64
-	limit int64
-}
-
-func openLog(dir string, limit int64) (*rotatingLog, error) {
+func openLog(dir string, limit int64) (*os.File, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	log := &rotatingLog{path: filepath.Join(dir, "cc-gateway.log"), limit: limit}
-	if err := log.open(); err != nil {
+	path := filepath.Join(dir, "cc-gateway.log")
+	info, err := os.Stat(path)
+	if err == nil && info.Size() >= limit {
+		if err := os.Rename(path, path+".1"); err != nil {
+			return nil, err
+		}
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	return log, nil
+	return os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 }
-
-func (l *rotatingLog) open() error {
-	f, err := os.OpenFile(l.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	info, err := f.Stat()
-	if err != nil {
-		f.Close()
-		return err
-	}
-	l.file, l.size = f, info.Size()
-	return nil
-}
-
-func (l *rotatingLog) Write(p []byte) (int, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.file == nil {
-		return 0, os.ErrClosed
-	}
-	if l.size > 0 && l.size+int64(len(p)) > l.limit {
-		_ = l.file.Close()
-		l.file = nil
-		renameErr := os.Rename(l.path, l.path+".1")
-		if err := l.open(); err != nil {
-			return 0, errors.Join(renameErr, err)
-		}
-		if renameErr != nil {
-			return 0, renameErr
-		}
-	}
-	n, err := l.file.Write(p)
-	l.size += int64(n)
-	return n, err
-}
-
-func (l *rotatingLog) Close() error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.file == nil {
-		return nil
-	}
-	f := l.file
-	l.file = nil
-	return f.Close()
-}
-
-var _ io.WriteCloser = (*rotatingLog)(nil)

@@ -11,6 +11,6 @@ const Available = false
 
 var errUnsupported = errors.New("system tray is available on Windows")
 
-func AttachConsole()                                         {}
-func Claim(string) (func(), bool, error)                     { return nil, false, errUnsupported }
-func Run(context.Context, *Model, chan<- Action, bool) error { return errUnsupported }
+func AttachConsole()                          {}
+func Claim(string) (func(), bool, error)      { return nil, false, errUnsupported }
+func Run(context.Context, func(), bool) error { return errUnsupported }

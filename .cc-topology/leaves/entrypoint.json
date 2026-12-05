@@ -9,6 +9,7 @@
         {
           "path": "cmd/cc-gateway/main.go",
           "symbols": [
+            "defaultAddr",
             "main",
             "run"
           ]
@@ -46,22 +47,46 @@
           ]
         }
       ]
-    },
-    {
-      "id": "entrypoint-main-go-defaultaddr",
-      "name": "defaultAddr",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "cmd/cc-gateway/main.go",
-          "symbols": [
-            "defaultAddr"
-          ]
-        }
-      ]
     }
   ],
   "edges": [
+    {
+      "id": "windows-shell->entrypoint-cli-dispatch@control",
+      "from": "windows-shell",
+      "to": "entrypoint-cli-dispatch",
+      "layer": "control",
+      "label": "启动网关"
+    },
+    {
+      "id": "windows-shell->entrypoint-shutdown-signals@control",
+      "from": "windows-shell",
+      "to": "entrypoint-shutdown-signals",
+      "layer": "control",
+      "label": "发出退出信号"
+    },
+    {
+      "id": "entrypoint-cli-dispatch->service-controller-controller-lifecycle@control",
+      "from": "entrypoint-cli-dispatch",
+      "to": "service-controller-controller-lifecycle",
+      "layer": "control",
+      "label": "启动前台或托盘服务"
+    },
+    {
+      "id": "entrypoint-cli-dispatch->portable-data-data-directory@control",
+      "from": "entrypoint-cli-dispatch",
+      "to": "portable-data-data-directory",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "解析数据目录"
+    },
+    {
+      "id": "entrypoint-cli-dispatch->portable-data-rotating-log@control",
+      "from": "entrypoint-cli-dispatch",
+      "to": "portable-data-rotating-log",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "打开托盘日志"
+    },
     {
       "id": "entrypoint-cli-dispatch->worker-cli-worker-command@control",
       "from": "entrypoint-cli-dispatch",

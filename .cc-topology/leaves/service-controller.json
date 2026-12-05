@@ -9,40 +9,27 @@
         {
           "path": "cmd/cc-gateway/service.go",
           "symbols": [
-            "serviceController",
-            "serviceInstance",
-            "serviceController.Start",
-            "serviceController.Stop",
-            "serviceController.Restart",
-            "serviceController.Serve",
-            "openBrowser"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "service-controller-desktop-supervisor",
-      "name": "runDesktop",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "cmd/cc-gateway/service.go",
-          "symbols": [
-            "runDesktop"
+            "serviceOptions",
+            "openBrowser",
+            "serve",
+            "listenGateway"
           ]
         }
       ]
     },
     {
       "id": "service-controller-open-browser",
-      "name": "open_other.go",
+      "name": "OpenURL",
       "kind": "symbol",
       "code_anchors": [
         {
-          "path": "internal/tray/open_other.go",
-          "symbols": [
-            "OpenURL"
-          ]
+          "path": "internal/tray/open.go"
+        },
+        {
+          "path": "internal/tray/open_windows.go"
+        },
+        {
+          "path": "internal/tray/open_other.go"
         }
       ]
     }
@@ -63,6 +50,29 @@
       "layer": "control",
       "direction": "oneway",
       "label": "注册仪表盘 HTTP 路由"
+    },
+    {
+      "id": "service-controller-controller-lifecycle->worker-api-worker-api-route@control",
+      "from": "service-controller-controller-lifecycle",
+      "to": "worker-api-worker-api-route",
+      "layer": "control",
+      "label": "在同一 HTTP 端口提供 Worker 回调"
+    },
+    {
+      "id": "service-controller-controller-lifecycle->windows-tray-tray-win32@control",
+      "from": "service-controller-controller-lifecycle",
+      "to": "windows-tray-tray-win32",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "运行托盘消息循环",
+      "response": "退出或初始化错误"
+    },
+    {
+      "id": "service-controller-controller-lifecycle->service-controller-open-browser@control",
+      "from": "service-controller-controller-lifecycle",
+      "to": "service-controller-open-browser",
+      "layer": "control",
+      "label": "打开浏览器仪表盘"
     }
   ]
 }

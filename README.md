@@ -50,7 +50,7 @@ The installer defaults to `~/.local/bin` and verifies checksums when the release
 
 ### Windows
 
-Download the portable x64 executable and double-click it. The tray icon opens the dashboard and provides controls to view status, copy the MCP URL, restart, or exit. Use `--silent` to skip opening the dashboard on startup or run `.\cc-gateway.exe --no-tray` from PowerShell. [Download cc-gateway.exe](https://github.com/Xiaobai123977/cc-gateway/releases/latest/download/cc-gateway.exe)
+Download the portable x64 executable and double-click it to start the gateway and open the dashboard without a console window. Left-click the tray icon to open the dashboard. The right-click menu contains only **Exit**. Launching again at the same address opens the existing dashboard. Use `--silent` to skip opening the dashboard on startup or run `.\cc-gateway.exe --no-tray` from PowerShell. [Download cc-gateway.exe](https://github.com/Xiaobai123977/cc-gateway/releases/latest/download/cc-gateway.exe)
 
 ### Build from Source
 

@@ -24,24 +24,7 @@
         {
           "path": "cmd/cc-gateway/data.go",
           "symbols": [
-            "rotatingLog",
-            "openLog",
-            "rotatingLog.open",
-            "rotatingLog.Write",
-            "rotatingLog.Close"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "portable-data-data-go",
-      "name": "_",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "cmd/cc-gateway/data.go",
-          "symbols": [
-            "_"
+            "openLog"
           ]
         }
       ]

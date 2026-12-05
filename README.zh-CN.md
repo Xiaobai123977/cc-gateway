@@ -93,11 +93,11 @@ go build -trimpath -o bin/cc-gateway ./cmd/cc-gateway
 
 ## Windows 绿色版
 
-从 [Releases](https://github.com/Xiaobai123977/cc-gateway/releases) 下载 `cc-gateway.exe`，双击就能启动，默认监听 `127.0.0.1:8765`，启动成功后自动打开仪表盘。托盘左键打开仪表盘；右键菜单可以看状态、复制 MCP 地址、重启服务或退出。用同一个地址再启动一次，会打开已经在跑的实例的仪表盘。启动器加 `--silent` 可以跳过首次自动打开。
+从 [Releases](https://github.com/Xiaobai123977/cc-gateway/releases) 下载 `cc-gateway.exe`，双击即可启动，不弹出命令行窗口。网关默认监听 `127.0.0.1:8765`，启动后自动打开仪表盘。托盘左键打开仪表盘，右键菜单只有「退出」。用同一个地址再启动一次，会打开已有实例的仪表盘。使用 `--silent` 可以跳过首次自动打开。
 
-托盘把数据写在 EXE 同级的 `cc-gateway-data`，目录不可写时改用 `%LOCALAPPDATA%\cc-gateway`。托盘日志是 `cc-gateway.log`，涨到约 2 MiB 时轮转一次，保留一份备份。任务事件可以另用 `--history` 保存。重启或退出会中断正在跑的 Claude Code 任务；没开 `--history` 时，任务列表会随服务重启清空。
+托盘把数据写在 EXE 同级的 `cc-gateway-data`，目录不可写时改用 `%LOCALAPPDATA%\cc-gateway`。启动时，达到 2 MiB 的 `cc-gateway.log` 会轮转为一份备份。本次运行继续追加日志，直到下次启动再检查大小。退出会中断正在运行的 Claude Code 任务。使用 `--history` 可让任务列表和事件在下次启动时恢复。
 
-在 PowerShell 里用 `.\cc-gateway.exe --no-tray` 从终端运行。托盘复制出来的地址可以直接填进主 Agent 的 Streamable HTTP MCP 配置，默认是 `http://127.0.0.1:8765/mcp`。只支持 stdio 的客户端仍然可以用 `cc-gateway.exe mcp-stdio`。
+在 PowerShell 里用 `.\cc-gateway.exe --no-tray` 从终端运行。主 Agent 的 Streamable HTTP MCP 地址默认为 `http://127.0.0.1:8765/mcp`。只支持 stdio 的客户端可以用 `cc-gateway.exe mcp-stdio`。
 
 Windows 上用 `powershell -File scripts/build-windows.ps1` 打包，Linux 和 macOS 上用 `sh scripts/build-windows.sh` 交叉编译，两个脚本都会生成 `dist/cc-gateway.exe` 并打印大小。换了 `internal/tray/icon.ico` 之后，用 `-RefreshIcon` 或 `--refresh-icon` 同步 EXE 里的内嵌资源。
 

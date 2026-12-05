@@ -2,52 +2,29 @@
   "parent": "windows-tray",
   "nodes": [
     {
-      "id": "windows-tray-tray-model",
-      "name": "model.go",
+      "id": "windows-tray-tray-win32",
+      "name": "tray_windows.go",
       "kind": "symbol",
       "code_anchors": [
         {
-          "path": "internal/tray/model.go",
-          "symbols": [
-            "Phase",
-            "Action",
-            "State",
-            "State.Items",
-            "State.Allows",
-            "Model",
-            "NewModel",
-            "Model.Set",
-            "Model.Snapshot",
-            "DashboardURL"
-          ],
+          "path": "internal/tray/tray_windows.go",
           "lines": [
-            [
-              11,
-              11
-            ],
-            [
-              20,
-              20
-            ]
-          ]
-        }
-      ]
-    },
-    {
-      "id": "windows-tray-tray-clipboard",
-      "name": "clipboard_windows.go",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/tray/clipboard_windows.go",
-          "symbols": [
-            "copyText"
+            [22, 74]
           ],
-          "lines": [
-            [
-              12,
-              12
-            ]
+          "symbols": [
+            "trayWindow",
+            "point",
+            "message",
+            "windowClass",
+            "notifyIconData",
+            "Claim",
+            "AttachConsole",
+            "Run",
+            "windowProc",
+            "trayWindow.updateIcon",
+            "trayWindow.popup",
+            "loadIcon",
+            "utf16Ptr"
           ]
         }
       ]
@@ -55,282 +32,43 @@
     {
       "id": "windows-tray-tray-fallback",
       "name": "tray_other.go",
-      "kind": "symbol",
+      "kind": "file",
       "code_anchors": [
         {
-          "path": "internal/tray/tray_other.go",
-          "symbols": [
-            "Available",
-            "AttachConsole",
-            "Claim",
-            "Run"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "windows-tray-clipboard-windows-go-openclipboard",
-      "name": "openClipboard",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/tray/clipboard_windows.go",
-          "symbols": [
-            "openClipboard",
-            "closeClipboard",
-            "emptyClipboard",
-            "setClipboardData",
-            "globalAlloc",
-            "globalLock"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "windows-tray-clipboard-windows-go-globalunlock",
-      "name": "globalUnlock",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/tray/clipboard_windows.go",
-          "symbols": [
-            "globalUnlock",
-            "globalFree",
-            "moveMemory"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "windows-tray-model-go-starting",
-      "name": "Starting",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/tray/model.go",
-          "symbols": [
-            "Starting",
-            "Running",
-            "Restarting",
-            "Failed",
-            "None",
-            "OpenDashboard"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "windows-tray-model-go-copymcpaddress",
-      "name": "CopyMCPAddress",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/tray/model.go",
-          "symbols": [
-            "CopyMCPAddress",
-            "Restart",
-            "Quit",
-            "State.status",
-            "State.Tooltip",
-            "Item"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "windows-tray-tray-other-go-errunsupported",
-      "name": "errUnsupported",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/tray/tray_other.go",
-          "symbols": [
-            "errUnsupported"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "windows-tray-tray-windows-go-wmnull",
-      "name": "wmNull",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/tray/tray_windows.go",
-          "symbols": [
-            "wmNull",
-            "wmClose",
-            "wmTimer",
-            "wmLButtonUp",
-            "wmRButtonUp",
-            "wmTray"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "windows-tray-tray-windows-go-nimadd",
-      "name": "nimAdd",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/tray/tray_windows.go",
-          "symbols": [
-            "nimAdd",
-            "nimModify",
-            "nimDelete",
-            "nifMessage",
-            "nifIcon",
-            "nifTip"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "windows-tray-tray-windows-go-mfgrayed",
-      "name": "mfGrayed",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/tray/tray_windows.go",
-          "symbols": [
-            "mfGrayed",
-            "mfSeparator",
-            "tpmRightButton",
-            "tpmReturnCommand",
-            "iconBytes",
-            "user32"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "windows-tray-tray-windows-go-shell32",
-      "name": "shell32",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/tray/tray_windows.go",
-          "symbols": [
-            "shell32",
-            "kernel32",
-            "registerClass",
-            "unregisterClass",
-            "createWindow",
-            "destroyWindow"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "windows-tray-tray-windows-go-defaultwindowproc",
-      "name": "defaultWindowProc",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/tray/tray_windows.go",
-          "symbols": [
-            "defaultWindowProc",
-            "registerMessage",
-            "postMessage",
-            "getMessage",
-            "translateMessage",
-            "dispatchMessage"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "windows-tray-tray-windows-go-settimer",
-      "name": "setTimer",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/tray/tray_windows.go",
-          "symbols": [
-            "setTimer",
-            "killTimer",
-            "systemMetrics",
-            "createIcon",
-            "destroyIcon",
-            "createPopupMenu"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "windows-tray-tray-windows-go-destroymenu",
-      "name": "destroyMenu",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/tray/tray_windows.go",
-          "symbols": [
-            "destroyMenu",
-            "endMenu",
-            "appendMenu",
-            "trackPopupMenu",
-            "setForegroundWindow",
-            "getCursorPos"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "windows-tray-tray-windows-go-notifyicon",
-      "name": "notifyIcon",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/tray/tray_windows.go",
-          "symbols": [
-            "notifyIcon",
-            "shellExecute",
-            "getModuleHandle",
-            "attachConsole",
-            "windowsByHandle",
-            "windowCallback"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "windows-tray-tray-windows-go-traywindow",
-      "name": "trayWindow",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/tray/tray_windows.go",
-          "symbols": [
-            "trayWindow",
-            "point",
-            "message",
-            "windowClass",
-            "notifyIconData",
-            "utf16Ptr"
-          ]
+          "path": "internal/tray/tray_other.go"
         }
       ]
     },
     {
       "id": "windows-tray-icon-ico",
-      "name": "icon.ico",
+      "name": "icon.ico / icon_windows_amd64.syso",
       "kind": "file",
       "code_anchors": [
         {
           "path": "internal/tray/icon.ico"
-        }
-      ]
-    },
-    {
-      "id": "windows-tray-icon-windows-amd64-syso",
-      "name": "icon_windows_amd64.syso",
-      "kind": "file",
-      "code_anchors": [
+        },
         {
           "path": "cmd/cc-gateway/icon_windows_amd64.syso"
         }
       ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "windows-shell->windows-tray@control#9",
+      "from": "windows-shell",
+      "to": "windows-tray-tray-win32",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "点击托盘打开仪表盘或退出"
+    },
+    {
+      "id": "entrypoint-cli-dispatch->windows-tray-tray-win32@control",
+      "from": "entrypoint-cli-dispatch",
+      "to": "windows-tray-tray-win32",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "检测同地址的现有实例"
     }
   ]
 }

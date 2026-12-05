@@ -50,22 +50,22 @@
           "id": "service-lifecycle",
           "name": "启动与服务生命周期",
           "kind": "service",
-          "summary": "协调前台服务和 Windows 托盘的启停，管理数据目录、重启和关闭。",
+          "summary": "启动前台或 Windows 托盘服务，管理数据目录与关闭流程。",
           "children": [
             {
               "id": "service-controller",
               "name": "HTTP 服务启停",
               "kind": "service",
-              "summary": "创建 HTTP 监听、任务管理器和路由，启停时管理连接及后台任务。",
+              "summary": "创建单个 HTTP 监听、任务管理器和路由，退出时关闭连接与后台任务。",
               "constraints": [
-                "上一轮服务停止后才启动下一轮。"
+                "仪表盘、MCP 与 Worker 回调共用端口，Worker 从回环地址回调。"
               ]
             },
             {
               "id": "windows-tray",
               "name": "Windows 系统托盘",
               "kind": "service",
-              "summary": "提供托盘图标、菜单和同地址单实例保护，支持打开仪表盘、复制地址与控制服务。",
+              "summary": "提供托盘图标和同地址单实例保护，左键打开仪表盘，右键只显示退出。",
               "constraints": [
                 "托盘与单实例检测仅在 Windows 桌面模式启用。"
               ]
@@ -74,7 +74,7 @@
               "id": "portable-data",
               "name": "便携数据与日志",
               "kind": "service",
-              "summary": "选择系统或便携数据目录，并写入有体积上限的托盘日志。"
+              "summary": "选择系统或便携数据目录，在启动时轮转达到大小阈值的托盘日志。"
             }
           ]
         },
@@ -391,28 +391,6 @@
       "layer": "control",
       "direction": "roundtrip",
       "label": "解析拓扑与任务约束，读写拓扑告警豁免"
-    },
-    {
-      "from": "windows-shell",
-      "to": "entrypoint",
-      "layer": "control",
-      "label": "启动网关或发出退出信号",
-      "id": "windows-shell->entrypoint@control"
-    },
-    {
-      "from": "entrypoint",
-      "to": "service-controller",
-      "layer": "control",
-      "label": "启动前台或托盘服务",
-      "id": "entrypoint->service-controller@control"
-    },
-    {
-      "from": "entrypoint",
-      "to": "portable-data",
-      "layer": "control",
-      "direction": "roundtrip",
-      "label": "解析数据目录",
-      "id": "entrypoint->portable-data@control"
     }
   ],
   "granularity": "leaf"

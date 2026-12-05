@@ -6,7 +6,7 @@
     },
     "windows-tray": {
       "status": "unprobeable",
-      "note": "托盘菜单、系统剪贴板和浏览器唤起需要交互式 Windows 桌面，本轮的无头浏览器与回环测试未覆盖这些交互。"
+      "note": "托盘右键退出和默认浏览器唤起需要交互式 Windows 桌面，原有无头浏览器与回环测试未覆盖这些交互。"
     },
     "portable-data": {
       "status": "probed",
