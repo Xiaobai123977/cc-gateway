@@ -16,6 +16,7 @@
   "auxiliary_paths": [
     "go.mod",
     "go.sum",
+    ".cc-topology/dependencies.json",
     ".gitattributes",
     ".gitignore",
     ".zenodo.json",
@@ -432,7 +433,7 @@
               "id": "topology-file",
               "name": "仓库拓扑文件",
               "kind": "store",
-              "summary": "骨架和模块分片保存节点、连线与验收计划，探测台账保存实测记录和已批准的告警豁免。"
+              "summary": "骨架和模块分片保存节点、连线与验收计划，依赖清单登记运行环境与外部依赖，探测台账保存实测记录和已批准的告警豁免。"
             },
             {
               "id": "git-state",

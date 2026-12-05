@@ -46,6 +46,14 @@ description: 生成、更新或校验 cc-gateway 项目拓扑（.cc-topology/ �
 - 每个源码或工程文件都应有归属，外围文件进 `auxiliary_paths`。实质代码逐块归到具体叶子：优先 `symbols`（Go 支持 `Type.Method`），脚本或长函数内分段用闭区间 `lines: [[start, end]]`；不超过 80 行实质代码的小文件可以用路径叶子整文件认领。
 - 隔离任务跨写范围前使用 `worker explain --file`。用 `worker topology --mode coverage` 分页查缺口，结束前运行 `worker submit`。修完未归属文件、未归属代码段和粒度过粗的叶子。无法修复的告警用 `worker explain --warning ID --reason REASON` 提交主 Agent 审核。
 
+## 外部依赖与运行环境（dependencies.json）
+
+在 `.cc-topology/dependencies.json` 登记 6 类运行前提与外部依赖：`runtime`、`native_lib`、`library`、`cli`、`service`、`env`。
+
+- 只记直接依赖、系统动态库（DLL/`.so`/`.dylib`）、外部 CLI/服务、关键环境变量与平台约束；不记间接传递依赖和普通标准库。
+- 用 `consumers` 绑定消费它们的架构模块或代码叶子 ID，用 `platforms`、`phase` 和 `probeability` 标清生效平台、阶段与实测边界。版本写清单中的精确值，凭据只写变量名，不写具体值。
+- 查询依赖、评估升级影响面或维护清单时使用 `topology(mode="deps")` / `worker topology --mode deps`。
+
 ## 通过批注坐标定位
 
 收到 `[cc-node: <workdir> #<node_id> | <node_name>]` 时，用 `topology(mode="node", node_id=...)` 定位卡片和锚点。遇到过期 ID 时核对当前拓扑并说明哪项坐标已失效。
