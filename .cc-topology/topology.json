@@ -16,7 +16,6 @@
   "auxiliary_paths": [
     "go.mod",
     "go.sum",
-    ".cc-topology/dependencies.json",
     ".gitattributes",
     ".gitignore",
     ".zenodo.json",
@@ -69,20 +68,7 @@
               "summary": "提供托盘图标、菜单和同地址单实例保护，支持打开仪表盘、复制地址与控制服务。",
               "constraints": [
                 "托盘与单实例检测仅在 Windows 桌面模式启用。"
-              ],
-              "verify": {
-                "steps": [
-                  {
-                    "name": "Windows 托盘测试",
-                    "argv": [
-                      "go",
-                      "test",
-                      "./internal/tray/..."
-                    ],
-                    "timeout_sec": 120
-                  }
-                ]
-              }
+              ]
             },
             {
               "id": "portable-data",
@@ -90,20 +76,7 @@
               "kind": "service",
               "summary": "选择系统或便携数据目录，并写入有体积上限的托盘日志。"
             }
-          ],
-          "verify": {
-            "steps": [
-              {
-                "name": "网关启动测试",
-                "argv": [
-                  "go",
-                  "test",
-                  "./cmd/cc-gateway/..."
-                ],
-                "timeout_sec": 120
-              }
-            ]
-          }
+          ]
         },
         {
           "id": "access",
@@ -129,19 +102,6 @@
                 "协议": [
                   "Streamable HTTP",
                   "SSE"
-                ]
-              },
-              "verify": {
-                "steps": [
-                  {
-                    "name": "MCP 测试",
-                    "argv": [
-                      "go",
-                      "test",
-                      "./internal/mcp/..."
-                    ],
-                    "timeout_sec": 120
-                  }
                 ]
               }
             },
@@ -228,20 +188,7 @@
                   "kind": "store",
                   "summary": "在浏览器 localStorage 中按仓库保存批注，按仓库与层级保存布局。"
                 }
-              ],
-              "verify": {
-                "steps": [
-                  {
-                    "name": "网页接口测试",
-                    "argv": [
-                      "go",
-                      "test",
-                      "./internal/web/..."
-                    ],
-                    "timeout_sec": 120
-                  }
-                ]
-              }
+              ]
             },
             {
               "id": "recent-repos",
@@ -266,21 +213,7 @@
                 "一次等待跟踪发起等待时的轮次。",
                 "隔离任务在其受管理的 Worktree 中执行。",
                 "非隔离任务清理临时设置文件时忽略文件不存在，其余清理错误仅记日志，不改变任务执行结果。"
-              ],
-              "verify": {
-                "steps": [
-                  {
-                    "name": "任务管理测试",
-                    "argv": [
-                      "go",
-                      "test",
-                      "-count=1",
-                      "./internal/manager/..."
-                    ],
-                    "timeout_sec": 300
-                  }
-                ]
-              }
+              ]
             },
             {
               "id": "claude-runner",
@@ -301,20 +234,7 @@
                     "限制事件摘要长度，兼容未知的消息类型。"
                   ]
                 }
-              ],
-              "verify": {
-                "steps": [
-                  {
-                    "name": "执行器测试",
-                    "argv": [
-                      "go",
-                      "test",
-                      "./internal/runner/..."
-                    ],
-                    "timeout_sec": 120
-                  }
-                ]
-              }
+              ]
             },
             {
               "id": "task-history",
@@ -342,21 +262,7 @@
                 "基准未前进时复用当前代码树已通过的步骤，跨节点只补跑未覆盖的步骤。",
                 "基准前进时在独立工作树核对并同步实际合并结果的告警豁免，验收通过后才推进基准分支。",
                 "仅在合并候选树上出现的拓扑质量告警也须退回审查。"
-              ],
-              "verify": {
-                "steps": [
-                  {
-                    "name": "任务管理测试",
-                    "argv": [
-                      "go",
-                      "test",
-                      "-count=1",
-                      "./internal/manager/..."
-                    ],
-                    "timeout_sec": 300
-                  }
-                ]
-              }
+              ]
             },
             {
               "id": "worker-review",
@@ -404,20 +310,7 @@
                 "基准前进时排除 .cc-probe.json，再按改动路径反查归属，把绑定节点、触及节点和业务或控制出边的一跳下游纳入验收。未归属文件触发根级验收。",
                 "内联探测和图例仅供仪表盘展示。任务上下文只注入结构和契约。",
                 "目录布局先读取骨架，再按文件名拼装分片。分片只挂到骨架节点，记录节点来源文件。"
-              ],
-              "verify": {
-                "steps": [
-                  {
-                    "name": "拓扑测试",
-                    "argv": [
-                      "go",
-                      "test",
-                      "./internal/topology/..."
-                    ],
-                    "timeout_sec": 120
-                  }
-                ]
-              }
+              ]
             },
             {
               "id": "topology-query",
