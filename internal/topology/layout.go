@@ -55,8 +55,7 @@ func (t *Topology) IsDirectoryLayout() bool {
 	return t != nil && (t.rootFile == DirJSONFile || t.rootFile == DirYAMLFile)
 }
 
-func (t *Topology) RootFile() string      { return t.rootFile }
-func (t *Topology) SourceFiles() []string { return slices.Clone(t.sourceFiles) }
+func (t *Topology) RootFile() string { return t.rootFile }
 func (t *Topology) SourceFile(id string) string {
 	if t.IsDirectoryLayout() {
 		return t.nodeSources[id]
@@ -90,28 +89,20 @@ type FileSource interface {
 type diskSource struct{ root *os.Root }
 
 func (src diskSource) ReadFile(name string) ([]byte, error) {
-	root := src.root
-	parts := strings.Split(name, "/")
-	for _, part := range parts[:len(parts)-1] {
-		info, err := root.Lstat(part)
+	for end, char := range name {
+		if char != '/' {
+			continue
+		}
+		prefix := name[:end]
+		info, err := src.root.Lstat(prefix)
 		if err != nil {
 			return nil, err
 		}
 		if !info.IsDir() {
-			return nil, fmt.Errorf("%s contains a non-directory or symlink at %s", name, part)
+			return nil, fmt.Errorf("%s contains a non-directory or symlink at %s", name, prefix)
 		}
-		sub, err := root.OpenRoot(part)
-		if err != nil {
-			return nil, err
-		}
-		defer sub.Close()
-		opened, err := sub.Stat(".")
-		if err != nil || !os.SameFile(info, opened) {
-			return nil, fmt.Errorf("%s changed while opening %s", name, part)
-		}
-		root = sub
 	}
-	return readIndexFile(root, parts[len(parts)-1])
+	return readIndexFile(src.root, name)
 }
 
 func (src diskSource) ListDir(prefix string) ([]string, error) {
@@ -278,9 +269,6 @@ func (docs topologyDocuments) assemble() (*Topology, error) {
 	if err := decodeFile(root, data, t); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", root, err)
 	}
-	if err := validateAnchorLineShape(root, data); err != nil {
-		return nil, fmt.Errorf("parse %s: %w", root, err)
-	}
 	if err := t.loadDependencies(docs); err != nil {
 		return nil, err
 	}
@@ -297,9 +285,6 @@ func (docs topologyDocuments) assemble() (*Topology, error) {
 		var shard LeafShard
 		data := docs.data[name]
 		if err := decodeFile(name, data, &shard); err != nil {
-			return nil, fmt.Errorf("parse %s: %w", name, err)
-		}
-		if err := validateAnchorLineShape(name, data); err != nil {
 			return nil, fmt.Errorf("parse %s: %w", name, err)
 		}
 		if blank(shard.Parent) || skeleton[shard.Parent] == nil || shard.Nodes == nil {

@@ -150,8 +150,7 @@
         {
           "path": "internal/gate/check.go",
           "symbols": [
-            "anchorOwnerID",
-            "_"
+            "anchorOwnerID"
           ]
         }
       ]

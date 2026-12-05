@@ -23,7 +23,16 @@
             "SymbolBinding",
             "indexGlob",
             "indexField",
-            "indexedNode"
+            "indexedNode",
+            "Index.Stats",
+            "Index.Legend",
+            "Index.WebProjection",
+            "Index.webProjection",
+            "Index.ViewDiagnostics",
+            "Index.View",
+            "Index.ViewEdges",
+            "Index.viewNeighbors",
+            "Index.nodeShards"
           ]
         },
         {
@@ -36,20 +45,6 @@
             "indexProjectedEdge",
             "queryEdgeLayer",
             "queryEdgeDirection"
-          ]
-        },
-        {
-          "path": "internal/topology/index.go",
-          "symbols": [
-            "Index.Stats",
-            "Index.Legend",
-            "Index.WebProjection",
-            "Index.webProjection",
-            "Index.ViewDiagnostics",
-            "Index.View",
-            "Index.ViewEdges",
-            "Index.viewNeighbors",
-            "Index.nodeShards"
           ]
         }
       ]
@@ -94,14 +89,9 @@
             "IndexStats",
             "queryBudget",
             "queryBudget.take",
+            "queryStringSize",
             "queryList",
             "clipQueryText"
-          ],
-          "lines": [
-            [
-              12,
-              12
-            ]
           ]
         }
       ]

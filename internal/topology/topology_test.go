@@ -49,7 +49,7 @@ func TestNodeContextDynamicVerification(t *testing.T) {
 		},
 	}
 	for _, id := range []string{"group", "local"} {
-		_, prompt, err := tree.BuildNodeContext(id)
+		_, prompt, _, err := tree.BuildTaskContext([]string{id}, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -126,30 +126,6 @@ edges:
 	}
 }
 
-func TestNormalizeLegacyTopology(t *testing.T) {
-	tree := readDocument(t, JSONFile, `{"nodes":[
-	  {"id":"a","name":"A","type":"process","description":"Stored description","transform":{"summary":"Summary","constraints":["Keep"]},
-	   "inputs":[{"from":"external","schema":"Request","description":"Input"}],
-	   "outputs":[{"to":"b","schema":"Data","description":"Source"},{"to":"b","schema":"Status","description":"Output"}]},
-	  {"id":"b","name":"B","type":"store","inputs":[{"from":"a","schema":"Data","description":"Destination"},
-	   {"from":"a","schema":"Data","description":"Source"}]}]}`)
-	if err := tree.Validate(); err != nil {
-		t.Fatal(err)
-	}
-	a := tree.Nodes[0]
-	if a.Kind != "process" || a.Description != "Stored description" || a.Summary != "Summary" || len(a.Constraints) != 1 {
-		t.Fatalf("normalized node: %+v", a)
-	}
-	if len(tree.Edges) != 3 || tree.Edges[1].Label != "Data" || tree.Edges[1].Description != "Source\nDestination" ||
-		tree.Legend.NodeKinds["store"].Shape != "cylinder" {
-		t.Fatalf("normalized edges: %+v", tree.Edges)
-	}
-	level, err := tree.ProjectLevel("")
-	if err != nil || len(level.BoundaryNodes) != 1 || level.BoundaryNodes[0].ID != "external" {
-		t.Fatalf("legacy boundary: %+v, %v", level, err)
-	}
-}
-
 func TestInvalidTopology(t *testing.T) {
 	for _, tc := range []struct {
 		name, document, message string
@@ -216,33 +192,14 @@ func TestMultipleTopologyFilesAreAdvisory(t *testing.T) {
 		t.Fatal("invalid secondary topology was accepted")
 	}
 }
-func TestNormalizePartiallyMigratedYAML(t *testing.T) {
-	tree := readDocument(t, YAMLFile, `legend:
-  node_kinds:
-    cache: {label: Cache, shape: pill}
-auxiliary_paths: [README.md]
-nodes:
-  - id: store
-    name: Store
-    kind: cache
-    type: store
-    summary: New summary
-    constraints: [shared]
-    meta: {ttl: 10}
-    transform:
-      summary: Old summary
-      constraints: [shared, additional]
-    inputs:
-      - {from: external, schema: Event, description: Incoming event}
-`)
-	if err := tree.Validate(); err != nil {
-		t.Fatal(err)
-	}
-	n := tree.Nodes[0]
-	if n.Kind != "cache" || n.Summary != "New summary\nOld summary" || len(n.Constraints) != 2 ||
-		n.Meta["ttl"] != 10 || len(tree.Edges) != 1 || tree.Legend.NodeKinds["cache"].Shape != "pill" ||
-		len(tree.AuxiliaryPaths) != 1 {
-		t.Fatalf("partially migrated topology: %+v", tree)
+func TestSingleFileRejectsLegacyGraphFields(t *testing.T) {
+	for _, document := range []struct{ name, data string }{
+		{JSONFile, `{"nodes":[{"id":"a","name":"A","inputs":[{"from":"external"}]}]}`},
+		{YAMLFile, "nodes: [{id: a, name: A, outputs: [{to: b}]}]\n"},
+	} {
+		if _, err := readDocumentTopology(document.name, []byte(document.data)); err == nil {
+			t.Errorf("%s accepted legacy graph fields", document.name)
+		}
 	}
 }
 
@@ -256,7 +213,7 @@ func TestRepositoryTopologies(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if !tree.IsDirectoryLayout() || len(tree.SourceFiles()) < 2 {
+				if !tree.IsDirectoryLayout() || len(tree.sourceFiles) < 2 {
 					t.Fatal("expected repository shards")
 				}
 			} else {
@@ -269,11 +226,12 @@ func TestRepositoryTopologies(t *testing.T) {
 			if err := tree.Validate(); err != nil {
 				t.Fatal(err)
 			}
-			level, err := tree.ProjectLevel("")
+			index := NewIndex(tree)
+			level, err := index.WebProjection("")
 			if err != nil || len(level.Edges) == 0 || len(level.BoundaryNodes) != 0 || len(tree.EffectiveLegend().NodeKinds) == 0 {
 				t.Fatalf("root: %+v, %v", level, err)
 			}
-			drill, err := tree.ProjectLevel("gateway")
+			drill, err := index.WebProjection("gateway")
 			if err != nil || len(drill.BoundaryNodes) == 0 {
 				t.Fatalf("gateway level: %+v, %v", drill, err)
 			}
@@ -303,21 +261,12 @@ func TestTaskContractStripsInlineProbes(t *testing.T) {
 	if err != nil || trimmed || len(contract.Neighbors) != 1 {
 		t.Fatalf("contract: %+v, trimmed=%v, %v", contract, trimmed, err)
 	}
-	marshaled, err := json.Marshal(contract)
+	stored := Contract{Node: tree.Nodes[0], Nodes: tree.Nodes, Neighbors: tree.Nodes[1:]}
+	marshaled, err := json.Marshal(stored.WithoutProbes())
 	if err != nil {
 		t.Fatal(err)
 	}
-	legacy, err := json.Marshal(Contract{Node: tree.Nodes[0], Nodes: tree.Nodes, Neighbors: tree.Nodes[1:]})
-	if err != nil {
-		t.Fatal(err)
-	}
-	const input, footer = "User instructions.\n\n", "\n\nDynamic verification and delivery:\nKeep this footer."
-	migrated := StripTaskPromptProbes(input + taskContextHeader + string(legacy) + footer)
-	older := StripTaskPromptProbes(input + legacyTaskContextHeader + string(legacy) + footer)
-	if !strings.HasPrefix(migrated, input) || !strings.HasSuffix(migrated, footer) {
-		t.Fatalf("legacy migration rewrote caller text: %s", migrated)
-	}
-	for _, out := range []string{string(marshaled), prompt, migrated, older} {
+	for _, out := range []string{string(marshaled), prompt} {
 		for _, marker := range []string{`"probe"`, probe.Note, `"legend"`, "presentation-label"} {
 			if strings.Contains(out, marker) {
 				t.Fatalf("agent data contains %q: %s", marker, out)
@@ -326,6 +275,51 @@ func TestTaskContractStripsInlineProbes(t *testing.T) {
 	}
 	if tree.Nodes[0].Children[0].Probe != probe {
 		t.Fatal("contract generation mutated the source topology")
+	}
+}
+
+func TestTaskContextFoldsAnchorDetailsBeforeDroppingScope(t *testing.T) {
+	root := t.TempDir()
+	layoutFile(t, root, DirJSONFile, `{"nodes":[{"id":"parent","name":"Parent"},{"id":"peer","name":"Peer"}]}`)
+	layoutFile(t, root, LeavesDir+"/parent.json", `{"parent":"parent","nodes":[{"id":"child","name":"Child"}],"edges":[{"from":"child","to":"neighbor"}]}`)
+	layoutFile(t, root, LeavesDir+"/parent-extra.json", `{"parent":"peer","nodes":[{"id":"neighbor","name":"Neighbor"}]}`)
+	layoutFile(t, root, DirDepsJSONFile, `{"dependencies":[{"id":"go","kind":"runtime","name":"go","note":"secondary"}]}`)
+	tree, err := Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := tree.index()["child"]
+	child.Description = "secondary description"
+	child.Anchors = []Anchor{{Path: "src/child.go", Lines: [][2]int{{1, 99}},
+		Symbols: []string{"Child"}, Note: strings.Repeat("detail ", 4096)}}
+
+	for _, ids := range [][]string{{"parent"}, {"parent", "child"}} {
+		const budget = 16 << 10
+		contract, prompt, trimmed, err := tree.BuildTaskContext(ids, budget)
+		if err != nil || !trimmed || len(prompt) > budget || !strings.HasPrefix(prompt, taskContextHeader) {
+			t.Fatalf("context for %v: %d bytes, trimmed=%v, err=%v", ids, len(prompt), trimmed, err)
+		}
+		var view Contract
+		if err := json.NewDecoder(strings.NewReader(strings.TrimPrefix(prompt, taskContextHeader))).Decode(&view); err != nil {
+			t.Fatal(err)
+		}
+		if len(view.Edges) != 1 || len(view.Neighbors) != 1 || view.Neighbors[0].ID != "neighbor" ||
+			!slices.Equal(view.AllowedPaths, contract.AllowedPaths) || !slices.Contains(view.AllowedPaths, "src/child.go") ||
+			!slices.Equal(view.TopologyPaths, contract.TopologyPaths) || len(view.TopologyPaths) == 0 ||
+			!slices.Equal(view.OtherShards, []string{LeavesDir + "/parent-extra.json"}) ||
+			len(view.Dependencies) != 1 || view.Dependencies[0].ID != "go" || view.Dependencies[0].Note != "" {
+			t.Fatalf("middle tier lost contract context: %+v", view)
+		}
+		bound := view.Node
+		if len(ids) > 1 {
+			bound = view.Nodes[0]
+		}
+		anchor := bound.Children[0].Anchors[0]
+		if anchor.Path != "src/child.go" || anchor.Note != "" || len(anchor.Lines) != 0 || len(anchor.Symbols) != 0 ||
+			contract.Node.Children[0].Anchors[0].Note != child.Anchors[0].Note ||
+			!slices.Equal(child.Anchors[0].Symbols, []string{"Child"}) {
+			t.Fatal("anchor folding should apply only to the prompt")
+		}
 	}
 }
 

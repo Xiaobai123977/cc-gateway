@@ -11,6 +11,7 @@
           "symbols": [
             "TopologyQueryResult",
             "Manager.QueryTopology",
+            "resolveWorkdir",
             "Manager.QueryWorkerTopology",
             "Manager.queryTopology",
             "Manager.topologyOccupancy"
@@ -56,7 +57,7 @@
       "to": "topology-engine-topo-index-query",
       "layer": "data",
       "direction": "roundtrip",
-      "label": "执行浅层、节点与归属反查查询"
+      "label": "执行结构、依赖与归属查询"
     },
     {
       "id": "topology-query->drift-gate@data",
@@ -81,14 +82,6 @@
       "direction": "oneway",
       "label": "加载带内容摘要的索引缓存",
       "id": "topology-query-topo-query-entry->topology-engine-topo-index-cache@control"
-    },
-    {
-      "from": "topology-query-topo-query-entry",
-      "to": "topology-engine-topo-index-query",
-      "layer": "data",
-      "direction": "oneway",
-      "label": "执行结构查询或反查",
-      "id": "topology-query-topo-query-entry->topology-engine-topo-index-query@data"
     },
     {
       "from": "topology-query-topo-source-cache",

@@ -220,7 +220,7 @@ func (idx *Index) Query(opts QueryOptions, occupied func(string) bool, load func
 		return QueryResult{}, fmt.Errorf("unknown node %q", clipQueryText(opts.NodeID, 256, nil))
 	}
 	if opts.Mode == "deps" {
-		idx.queryDependencies(&result, opts, parent)
+		idx.queryDependencies(&result, opts)
 		return result, nil
 	}
 	budget := queryBudget(queryPayloadSize)
@@ -239,8 +239,14 @@ func (idx *Index) Query(opts QueryOptions, occupied func(string) bool, load func
 		budget.take(result.Edges)
 	} else {
 		result.Node = idx.queryNode(parent, opts.Limit, occupied)
+		if !budget.take(result.Node) {
+			// Source paths and escaped summary text can exceed the space
+			// reserved around the independently bounded detail sections.
+			result.Node.Shards, result.Node.SourceFile, result.Node.Summary = nil, "", ""
+			result.Node.Truncated = true
+			budget.take(result.Node)
+		}
 		result.Truncated = result.Node.Truncated
-		budget.take(result.Node)
 	}
 	levels := idx.visibleLevels(parent, opts.Depth)
 	for _, level := range levels {
@@ -270,11 +276,8 @@ page:
 	return result, nil
 }
 
-func (idx *Index) queryDependencies(result *QueryResult, opts QueryOptions, parent int) {
-	candidates := idx.tree.allDependencies()
-	if parent >= 0 {
-		candidates = idx.SubtreeDeps(opts.NodeID)
-	}
+func (idx *Index) queryDependencies(result *QueryResult, opts QueryOptions) {
+	candidates := idx.SubtreeDeps(opts.NodeID)
 	keyword := strings.ToLower(opts.Query)
 	counts := make(map[string]int)
 	filtered := make([]Dependency, 0, len(candidates))
@@ -559,12 +562,47 @@ func (idx *Index) compactProjectedEdge(projected indexProjectedEdge, parentID st
 type queryBudget int
 
 func (budget *queryBudget) take(value any) bool {
-	data, err := json.Marshal(value)
-	if err != nil || len(data)+1 > int(*budget) {
+	var size int
+	switch item := value.(type) {
+	case string:
+		size = queryStringSize(item)
+	case [2]int:
+		size = 2*20 + 3 // Two signed 64-bit integers, brackets and comma.
+	default:
+		data, err := json.Marshal(value)
+		if err != nil {
+			return false
+		}
+		size = len(data)
+	}
+	if size+1 > int(*budget) {
 		return false
 	}
-	*budget -= queryBudget(len(data) + 1)
+	*budget -= queryBudget(size + 1)
 	return true
+}
+
+func queryStringSize(text string) int {
+	size := len(text) + 2
+	for offset, char := range text {
+		switch char {
+		case '"', '\\', '\b', '\f', '\n', '\r', '\t':
+			size++
+		case '<', '>', '&':
+			size += 5
+		case '\u2028', '\u2029':
+			size += 3
+		case utf8.RuneError:
+			if _, width := utf8.DecodeRuneInString(text[offset:]); width == 1 {
+				size += 5
+			}
+		default:
+			if char < ' ' {
+				size += 5
+			}
+		}
+	}
+	return size
 }
 
 func queryList[Input, Output any](items []Input, limit, size int, truncated *bool, pack func(Input, *bool) Output) []Output {

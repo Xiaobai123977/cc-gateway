@@ -3,7 +3,7 @@
   "nodes": [
     {
       "id": "topology-engine-topo-model",
-      "name": "model.go / legacy.go",
+      "name": "model.go / topology.go 图模型",
       "kind": "symbol",
       "code_anchors": [
         {
@@ -15,6 +15,10 @@
             "Node",
             "Edge",
             "Anchor",
+            "anchorLines",
+            "anchorLines.UnmarshalJSON",
+            "anchorLines.UnmarshalYAML",
+            "anchorLines.decode",
             "Contract",
             "ViewNode",
             "Legend",
@@ -39,12 +43,6 @@
             "Dependency",
             "Topology.DepsFile",
             "Topology.DependenciesDeclared"
-          ],
-          "lines": [
-            [
-              3,
-              3
-            ]
           ]
         },
         {
@@ -57,22 +55,11 @@
           ]
         },
         {
-          "path": "internal/topology/legacy.go",
-          "symbols": [
-            "readLegacy",
-            "legacyTopology",
-            "legacyNode",
-            "legacyInput",
-            "legacyOutput"
-          ]
-        },
-        {
           "path": "internal/topology/layout.go",
           "symbols": [
             "Topology.Layout",
             "Topology.IsDirectoryLayout",
             "Topology.RootFile",
-            "Topology.SourceFiles",
             "Topology.SourceFile",
             "Topology.SubtreeShards",
             "Topology.ShardParent"
@@ -91,9 +78,6 @@
             "Read",
             "readDocumentTopology",
             "decodeFile",
-            "decode",
-            "validateAnchorLineShape",
-            "hasAnchorLines",
             "Topology.Validate",
             "Topology.validateStructure",
             "Edge.withDefaults",
@@ -126,19 +110,13 @@
             "Topology.recordSources",
             "Topology.loadDependencies",
             "Topology.dependencyPath"
-          ],
-          "lines": [
-            [
-              13,
-              13
-            ]
           ]
         }
       ]
     },
     {
       "id": "topology-engine-topo-view-projection",
-      "name": "rollup.go / topology.go View",
+      "name": "rollup.go projectLevel",
       "kind": "symbol",
       "code_anchors": [
         {
@@ -146,7 +124,6 @@
           "symbols": [
             "Projection",
             "ProjectedEdge",
-            "Topology.ProjectLevel",
             "projectLevel",
             "Topology.EffectiveLegend",
             "externalRef",
@@ -156,10 +133,7 @@
         {
           "path": "internal/topology/topology.go",
           "symbols": [
-            "Topology.View",
-            "Topology.RelatedEdges",
-            "Topology.adjacency",
-            "adjacency"
+            "Topology.RelatedEdges"
           ]
         }
       ]
@@ -190,16 +164,6 @@
           ]
         }
       ]
-    },
-    {
-      "id": "topology-engine-topo-deps-schema",
-      "name": "dependencies.schema.json 依赖清单 Schema",
-      "kind": "file",
-      "code_anchors": [
-        {
-          "path": "schemas/dependencies.schema.json"
-        }
-      ]
     }
   ],
   "edges": [
@@ -226,14 +190,6 @@
       "direction": "oneway",
       "label": "注入绑定节点继承与全局依赖",
       "id": "topology-engine-topo-contract->topology-engine-topo-dependencies@data"
-    },
-    {
-      "from": "topology-engine-topo-deps-schema",
-      "to": "topology-engine-topo-dependencies",
-      "layer": "data",
-      "direction": "oneway",
-      "label": "约束依赖清单字段与枚举",
-      "id": "topology-engine-topo-deps-schema->topology-engine-topo-dependencies@data"
     }
   ]
 }

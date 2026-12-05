@@ -9,7 +9,7 @@ import (
 
 func TestVerifyInheritance(t *testing.T) {
 	files := map[string]string{
-		JSONFile: `{"verify":{"steps":[{"name":"global","argv":["go","build"]},{"name":"test","command":"root"}]},"nodes":[{"id":"parent","name":"Parent","type":"process","description":"Parent","transform":{"summary":"Parent"},"verify":{"steps":[{"name":"parent","command":"parent"}]},"children":[{"id":"leaf","name":"Leaf","type":"process","description":"Leaf","transform":{"summary":"Leaf"},"verify":{"steps":[{"name":"test","command":"local"},{"name":"lint","argv":["go","vet"],"workdir_rel":"pkg","required":false}]}}]}]}`,
+		JSONFile: `{"verify":{"steps":[{"name":"global","argv":["go","build"]},{"name":"test","command":"root"}]},"nodes":[{"id":"parent","name":"Parent","kind":"process","summary":"Parent","verify":{"steps":[{"name":"parent","command":"parent"}]},"children":[{"id":"leaf","name":"Leaf","kind":"process","summary":"Leaf","verify":{"steps":[{"name":"test","command":"local"},{"name":"lint","argv":["go","vet"],"workdir_rel":"pkg","required":false}]}}]}]}`,
 	}
 	tree, err := Read(func(name string) ([]byte, error) {
 		if data, ok := files[name]; ok {

@@ -155,8 +155,7 @@
           "symbols": [
             "stream",
             "mergeFileLimit",
-            "Git.mergeCheckout",
-            "_"
+            "Git.mergeCheckout"
           ]
         }
       ]

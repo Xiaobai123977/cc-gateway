@@ -6,6 +6,42 @@ import (
 	"testing"
 )
 
+func TestGoDeclarationHeadersAndBlankAssertions(t *testing.T) {
+	const input = `package fixture
+
+const (
+	limit = 1
+)
+var (
+	_, _ io.Writer = (
+		(*writer)(nil)), (*writer)(nil)
+	_, active io.Writer = (*writer)(nil), (*writer)(nil)
+	_ = register()
+)
+type (
+	writer struct{}
+)
+var _ io.Writer = (*writer)(nil)
+const (inline = 2)
+`
+	source := ParseSource("fixture.go", []byte(input))
+	var substantive []int
+	for i, marked := range source.Substantive {
+		if marked {
+			substantive = append(substantive, i+1)
+		}
+	}
+	if want := []int{4, 9, 10, 13, 16}; !slices.Equal(substantive, want) {
+		t.Errorf("substantive lines: got %v, want %v", substantive, want)
+	}
+	if source.SymbolSpans("_") != nil || GoDeclarations("fixture.go", []byte(input), true)["_"] {
+		t.Error("the blank identifier appeared in the declaration index")
+	}
+	if source.SymbolAt(9) != "active" || source.SymbolAt(16) != "inline" {
+		t.Error("expected non-blank declarations to retain their symbol spans")
+	}
+}
+
 func TestTextSourceSpansIgnoreCommentAndQuotedDelimiters(t *testing.T) {
 	for _, example := range []struct {
 		path, source, symbol string
@@ -36,6 +72,7 @@ func TestGranularityAndAnchorLineDocuments(t *testing.T) {
 	for _, document := range []struct{ name, data string }{
 		{JSONFile, `{"granularity":"leaf","nodes":[{"id":"leaf","code_anchors":[{"path":"source.go","lines":[[1,2],[9,4]]}]}]}`},
 		{YAMLFile, "granularity: leaf\nnodes:\n- id: leaf\n  code_anchors:\n  - path: source.go\n    lines: [[1, 2], [9, 4]]\n"},
+		{DirYAMLFile, "granularity: leaf\nnodes:\n- id: leaf\n  meta: {saved_span: &span [1, 2]}\n  code_anchors:\n  - path: source.go\n    lines: [*span, [9, 4]]\n"},
 	} {
 		t.Run(document.name, func(t *testing.T) {
 			tree, err := readDocumentTopology(document.name, []byte(document.data))
@@ -56,30 +93,10 @@ func TestGranularityAndAnchorLineDocuments(t *testing.T) {
 			t.Errorf("accepted malformed interval %s", interval)
 		}
 	}
-	for _, interval := range []string{`[]`, `[1]`, `[1,2,3]`, `[1,null]`} {
+	for _, interval := range []string{`[]`, `[1]`, `[1,2,3]`, `[1,null]`, `null`} {
 		document := "nodes:\n- id: leaf\n  code_anchors:\n  - path: foo.go\n    lines: [" + interval + "]\n"
 		if _, err := readDocumentTopology(YAMLFile, []byte(document)); err == nil {
 			t.Errorf("accepted malformed YAML interval %s", interval)
-		}
-	}
-}
-
-func TestAnchorFieldsDoNotBypassLegacyDecoder(t *testing.T) {
-	document := `{"nodes":[{"id":"old","name":"Old","type":"process","inputs":[{"from":"external"}],"code_anchors":[{"path":"old.go"%s}]}]}`
-	for _, test := range []struct {
-		extra  string
-		legacy bool
-	}{
-		{legacy: true},
-		{extra: `,"lines":[[1,2]]`, legacy: true},
-		{extra: `,"custom-field":"permissive-fallback"`},
-	} {
-		tree, err := readDocumentTopology(JSONFile, []byte(strings.Replace(document, "%s", test.extra, 1)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if legacy := tree.Nodes[0].Kind == "process" && len(tree.Edges) == 1; legacy != test.legacy {
-			t.Errorf("anchor fields %q: legacy=%v, want %v", test.extra, legacy, test.legacy)
 		}
 	}
 }

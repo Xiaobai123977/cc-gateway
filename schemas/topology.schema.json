@@ -150,7 +150,7 @@
           "type": "object"
         },
         "probe": {
-          "description": "可选的旧版内联实测记录。新记录请放在仓库根目录的 .cc-probe.json。",
+          "description": "可选的旧版内联实测记录。目录式拓扑的新记录请写入 .cc-topology/probe.json。",
           "$ref": "#/$defs/probe"
         },
         "code_anchors": {

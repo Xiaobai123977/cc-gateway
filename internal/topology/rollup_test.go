@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestProjectLevel(t *testing.T) {
+func TestWebProjection(t *testing.T) {
 	tree := &Topology{
 		Nodes: []Node{
 			{ID: "a", Name: "A", Children: []Node{
@@ -28,7 +28,8 @@ func TestProjectLevel(t *testing.T) {
 	if err := tree.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	root, err := tree.ProjectLevel("")
+	index := NewIndex(tree)
+	root, err := index.WebProjection("")
 	if err != nil || len(root.Edges) != 5 || len(root.BoundaryNodes) != 0 {
 		t.Fatalf("root projection: %+v, %v", root, err)
 	}
@@ -42,11 +43,11 @@ func TestProjectLevel(t *testing.T) {
 	if direct := root.Edges[4]; direct.RolledUp || direct.Count != 1 || direct.Label != "Direct" {
 		t.Fatalf("direct: %+v", direct)
 	}
-	again, _ := tree.ProjectLevel("")
+	again, _ := NewIndex(tree).WebProjection("")
 	if !reflect.DeepEqual(root, again) {
 		t.Fatal("projection is nondeterministic")
 	}
-	drilled, err := tree.ProjectLevel("a")
+	drilled, err := index.WebProjection("a")
 	if err != nil || len(drilled.Edges) != 6 || !reflect.DeepEqual(drilled.BoundaryNodes, []NodeRef{
 		{ID: "b1", Name: "B1", Kind: "database"},
 		{ID: "caller", Name: "Caller", Kind: "person"},
@@ -57,18 +58,18 @@ func TestProjectLevel(t *testing.T) {
 		drilled.Edges[5].RolledUp || drilled.Edges[5].From != "caller" {
 		t.Fatalf("drilled edges: %+v", drilled.Edges)
 	}
-	leaf, err := tree.ProjectLevel("a1")
+	leaf, err := index.WebProjection("a1")
 	if err != nil || len(leaf.Edges) != 4 || len(leaf.BoundaryNodes) != 2 || leaf.Edges[0].RolledUp {
 		t.Fatalf("grandchildren: %+v, %v", leaf, err)
 	}
-	contract, _, err := tree.BuildNodeContext("a")
+	contract, _, _, err := tree.BuildTaskContext([]string{"a"}, 0)
 	if err != nil || len(contract.Edges) != 6 || len(contract.Neighbors) != 2 || contract.Edges[0].To != "b1" ||
 		contract.Edges[4].From != "deep" || len(contract.Node.Children) != 2 {
 		t.Fatalf("subtree context: %+v, %v", contract, err)
 	}
-	view, err := tree.View("a", 2, func(id string) bool { return id == "a1" })
-	if err != nil || len(view) != 1 || !view[0].Children[0].Occupied || !view[0].Children[0].HasChildren ||
-		len(view[0].Children[0].Children) != 0 {
-		t.Fatalf("view depth and occupancy: %+v, %v", view, err)
+	children, self, ancestors, err := index.View("a", 1, func(id string) bool { return id == "a1" })
+	if err != nil || self == nil || self.Node.ID != "a" || len(ancestors) != 0 ||
+		len(children) != 2 || !children[0].Occupied || !children[0].HasChildren || len(children[0].Children) != 0 {
+		t.Fatalf("view depth and occupancy: %+v %+v, %v", self, children, err)
 	}
 }

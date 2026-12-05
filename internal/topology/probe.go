@@ -117,19 +117,6 @@ func activeProbePath(dir *os.Root) (string, error) {
 	return ProbeJSONFile, nil
 }
 
-func SaveProbeDocument(root string, doc ProbeDocument) error {
-	dir, err := os.OpenRoot(root)
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	name, err := activeProbePath(dir)
-	if err != nil {
-		return err
-	}
-	return saveProbe(dir, name, doc)
-}
-
 func SaveProbeDocumentAt(root, name string, doc ProbeDocument) error {
 	if name != ProbeJSONFile && name != DirProbeJSONFile {
 		return fmt.Errorf("invalid probe path %q", name)

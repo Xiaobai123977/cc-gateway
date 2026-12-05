@@ -91,6 +91,9 @@ func readIndexFile(dir *os.Root, name string) ([]byte, error) {
 	if !before.Mode().IsRegular() {
 		return nil, fmt.Errorf("%s must be a regular file", name)
 	}
+	if before.Size() > SizeLimit {
+		return nil, fmt.Errorf("%s exceeds the %d MiB topology size limit", name, SizeLimit>>20)
+	}
 	file, err := openIndexFile(dir, name)
 	if err != nil {
 		return nil, err
@@ -102,9 +105,6 @@ func readIndexFile(dir *os.Root, name string) ([]byte, error) {
 	}
 	if !info.Mode().IsRegular() || !os.SameFile(before, info) {
 		return nil, fmt.Errorf("%s changed before it could be read as a regular file", name)
-	}
-	if info.Size() > SizeLimit {
-		return nil, fmt.Errorf("%s exceeds the %d MiB topology size limit", name, SizeLimit>>20)
 	}
 	data, err := io.ReadAll(io.LimitReader(file, SizeLimit+1))
 	if err != nil {

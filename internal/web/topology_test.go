@@ -169,7 +169,7 @@ func TestTopologyHTTPProbeOverlayAndDefaultLegend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	contract, prompt, err := tree.BuildNodeContext("parent")
+	contract, prompt, _, err := tree.BuildTaskContext([]string{"parent"}, 0)
 	if err != nil || contract.Node.Probe != nil || contract.Node.Children[0].Probe != nil ||
 		strings.Contains(prompt, "sidecar parent note") || strings.Contains(prompt, inline.Note) {
 		t.Fatalf("probe leaked into agent data: %+v, %s, %v", contract, prompt, err)

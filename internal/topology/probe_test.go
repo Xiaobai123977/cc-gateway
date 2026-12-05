@@ -18,7 +18,7 @@ func TestProbeDocumentRoundTripAndMalformedWarning(t *testing.T) {
 			Action: "ignore", Reason: "The upstream name is still pending", Actor: "main_agent",
 			Fingerprint: "sha256:" + strings.Repeat("a", 64), HandledAt: handledAt}},
 	}
-	if err := SaveProbeDocument(root, doc); err != nil {
+	if err := SaveProbeDocumentAt(root, ProbeJSONFile, doc); err != nil {
 		t.Fatal(err)
 	}
 	loaded := LoadProbeDocument(root)
@@ -36,7 +36,7 @@ func TestProbeDocumentRoundTripAndMalformedWarning(t *testing.T) {
 	if len(loaded.Warnings) != 0 || loaded.Nodes["worker"].Note != "legacy evidence" {
 		t.Fatalf("malformed entry lost notes: %+v", loaded)
 	}
-	if err := SaveProbeDocument(root, ProbeDocument{}); err != nil {
+	if err := SaveProbeDocumentAt(root, ProbeJSONFile, ProbeDocument{}); err != nil {
 		t.Fatal(err)
 	}
 	if loaded = LoadProbeDocument(root); loaded.Nodes == nil || len(loaded.Warnings) != 0 {

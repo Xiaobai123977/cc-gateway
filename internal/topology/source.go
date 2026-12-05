@@ -7,6 +7,7 @@ import (
 	"go/token"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -94,6 +95,9 @@ func goSymbolSpans(positions *token.FileSet, file *ast.File, includeMethods bool
 	}
 	var declarations []sourceDeclaration
 	add := func(name, alias string, start, end token.Pos, doc *ast.CommentGroup) {
+		if name == "_" || alias == "_" {
+			return
+		}
 		if doc != nil {
 			start = doc.Pos()
 		}
@@ -171,8 +175,32 @@ func (s *Source) classifyGo(name string, data []byte, positions *token.FileSet, 
 			header = append(header, offsets(file.Package, file.Name.End()))
 		}
 		for _, item := range file.Decls {
-			if declaration, ok := item.(*ast.GenDecl); ok && declaration.Tok == token.IMPORT {
+			declaration, ok := item.(*ast.GenDecl)
+			if !ok {
+				continue
+			}
+			if declaration.Tok == token.IMPORT {
 				header = append(header, offsets(declaration.Pos(), declaration.End()))
+				continue
+			}
+			if declaration.Lparen.IsValid() {
+				header = append(header, offsets(declaration.Pos(), declaration.Lparen+1))
+			}
+			if declaration.Tok != token.VAR {
+				continue
+			}
+			for _, spec := range declaration.Specs {
+				value, ok := spec.(*ast.ValueSpec)
+				if !ok || value.Type == nil || len(value.Values) == 0 || slices.ContainsFunc(value.Names, func(name *ast.Ident) bool {
+					return name.Name != "_"
+				}) {
+					continue
+				}
+				start := value.Pos()
+				if !declaration.Lparen.IsValid() {
+					start = declaration.Pos()
+				}
+				header = append(header, offsets(start, value.End()))
 			}
 		}
 	}

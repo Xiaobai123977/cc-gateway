@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -45,15 +44,9 @@ func TestDirectoryTopologyIndexAndScope(t *testing.T) {
 	if loadIndexForTest(t, &cache, root) != idx {
 		t.Fatal("unchanged directory should hit cache")
 	}
-	for _, id := range []string{"", "a", "first"} {
-		want, err := tree.ProjectLevel(id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		got, err := idx.WebProjection(id)
-		if err != nil || !reflect.DeepEqual(got, want) {
-			t.Fatalf("projection of %q: got %+v, want %+v, err=%v", id, got, want, err)
-		}
+	projection, err := idx.WebProjection("a")
+	if err != nil || len(projection.Edges) != 1 || projection.Edges[0].From != "first" || projection.Edges[0].To != "second" {
+		t.Fatalf("projection across shards: %+v, %v", projection, err)
 	}
 	scope, err := tree.TaskScope([]string{"a"})
 	if err != nil {

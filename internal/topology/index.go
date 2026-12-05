@@ -1,6 +1,7 @@
 package topology
 
 import (
+	"cmp"
 	"fmt"
 	"io/fs"
 	"os"
@@ -54,6 +55,7 @@ type Index struct {
 	tree              *Topology
 	positions         map[string]int
 	nodes             []indexedNode
+	globalDeps        []int
 	levels            [][]int
 	globs             map[string][]*indexGlob
 	stats             IndexStats
@@ -148,6 +150,9 @@ func (idx *Index) indexDependencies() {
 		if dep.ID != "" && idx.ByDepID[dep.ID] == nil {
 			idx.ByDepID[dep.ID] = dep
 		}
+		if dep.Kind == "runtime" && len(dep.Consumers) == 0 {
+			idx.globalDeps = append(idx.globalDeps, index)
+		}
 		seen := make(map[string]bool, len(dep.Consumers))
 		for _, consumer := range dep.Consumers {
 			if seen[consumer] {
@@ -167,10 +172,41 @@ func (idx *Index) SubtreeDeps(nodeID string) []Dependency {
 	if nodeID == "" {
 		return idx.tree.allDependencies()
 	}
-	if idx.position(nodeID) < 0 {
+	start := idx.position(nodeID)
+	if start < 0 || len(idx.tree.Dependencies) == 0 {
 		return nil
 	}
-	return idx.tree.dependenciesFor([]string{nodeID})
+	numbers := slices.Clone(idx.globalDeps)
+	seen := make(map[int]bool)
+	add := func(pos int) {
+		for _, number := range idx.DepsByNode[idx.nodes[pos].node.ID] {
+			if !seen[number] {
+				seen[number] = true
+				numbers = append(numbers, number)
+			}
+		}
+	}
+	for pos := start; pos < idx.nodes[start].end; pos++ {
+		add(pos)
+	}
+	for parent := idx.nodes[start].parent; parent >= 0; parent = idx.nodes[parent].parent {
+		add(parent)
+	}
+	if len(numbers) == 0 {
+		return nil
+	}
+	deps := idx.tree.Dependencies
+	slices.SortFunc(numbers, func(a, b int) int {
+		if order := compareDependencies(deps[a], deps[b]); order != 0 {
+			return order
+		}
+		return cmp.Compare(a, b)
+	})
+	out := make([]Dependency, 0, len(numbers))
+	for _, number := range numbers {
+		out = append(out, deps[number])
+	}
+	return out
 }
 
 func (idx *Index) Legend() Legend { return idx.legend }

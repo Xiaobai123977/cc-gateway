@@ -53,7 +53,6 @@ func (m *Manager) loadHistory(path string) error {
 		if t.contract != nil {
 			contract := t.contract.WithoutProbes()
 			t.contract = &contract
-			t.systemPrompt = topology.StripTaskPromptProbes(t.systemPrompt)
 			t.scope = t.contract.Scope()
 		}
 		if t.Status.Active() {

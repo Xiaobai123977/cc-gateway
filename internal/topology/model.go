@@ -1,5 +1,10 @@
 package topology
 
+import (
+	"encoding/json"
+	"errors"
+)
+
 const (
 	JSONFile         = ".cc-topology.json"
 	YAMLFile         = ".cc-topology.yaml"
@@ -130,10 +135,37 @@ type EdgeLayer struct {
 }
 
 type Anchor struct {
-	Path    string   `json:"path" yaml:"path"`
-	Symbols []string `json:"symbols,omitempty" yaml:"symbols"`
-	Lines   [][2]int `json:"lines,omitempty" yaml:"lines,omitempty"`
-	Note    string   `json:"note,omitempty" yaml:"note"`
+	Path    string      `json:"path" yaml:"path"`
+	Symbols []string    `json:"symbols,omitempty" yaml:"symbols"`
+	Lines   anchorLines `json:"lines,omitempty" yaml:"lines,omitempty"`
+	Note    string      `json:"note,omitempty" yaml:"note"`
+}
+
+type anchorLines [][2]int
+
+func (lines *anchorLines) UnmarshalJSON(data []byte) error {
+	return lines.decode(func(value any) error { return json.Unmarshal(data, value) })
+}
+
+// Use the decoder callback so alias expansion is counted across the document.
+func (lines *anchorLines) UnmarshalYAML(unmarshal func(any) error) error {
+	return lines.decode(unmarshal)
+}
+
+func (lines *anchorLines) decode(unmarshal func(any) error) error {
+	var spans [][]*int
+	if err := unmarshal(&spans); err != nil {
+		return err
+	}
+	out := make(anchorLines, 0, len(spans))
+	for _, span := range spans {
+		if len(span) != 2 || span[0] == nil || span[1] == nil {
+			return errors.New("an anchor line interval requires exactly two integer endpoints")
+		}
+		out = append(out, [2]int{*span[0], *span[1]})
+	}
+	*lines = out
+	return nil
 }
 
 type NodeRef struct {

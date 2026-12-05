@@ -10,16 +10,13 @@
           "path": "internal/topology/topology.go",
           "symbols": [
             "Topology.BuildTaskContext",
-            "Topology.BuildNodeContext",
             "Contract.WithoutProbes",
-            "StripTaskPromptProbes",
             "trimContextNodes",
             "trimContextNode",
             "trimContextDependencies",
             "subtreeIDs",
             "externalBoundaryName",
-            "taskContextHeader",
-            "legacyTaskContextHeader"
+            "taskContextHeader"
           ]
         }
       ]
@@ -68,7 +65,10 @@
             "BoundNodes",
             "DownstreamNodes",
             "IsTestPath",
-            "NormalizeNodeIDs"
+            "NormalizeNodeIDs",
+            "Scope.allowTopology",
+            "Topology.taskTopologyPaths",
+            "Topology.otherShards"
           ]
         },
         {
@@ -76,14 +76,6 @@
           "symbols": [
             "Anchors",
             "ValidateRelative"
-          ]
-        },
-        {
-          "path": "internal/topology/scope.go",
-          "symbols": [
-            "Scope.allowTopology",
-            "Topology.taskTopologyPaths",
-            "Topology.otherShards"
           ]
         }
       ]
@@ -140,7 +132,7 @@
     },
     {
       "id": "topology-engine-topo-probe-ledger",
-      "name": "probe.go LoadProbeDocument,SaveProbeDocument",
+      "name": "probe.go LoadProbeDocument,SaveProbeDocumentAt",
       "kind": "symbol",
       "code_anchors": [
         {
@@ -151,12 +143,6 @@
             "DecodeProbeDocument",
             "ProbeWarning.valid",
             "LoadProbeDocument",
-            "SaveProbeDocument"
-          ]
-        },
-        {
-          "path": "internal/topology/probe.go",
-          "symbols": [
             "ProbePathForLayout",
             "ActiveProbePath",
             "activeProbePath",
@@ -165,6 +151,24 @@
           ]
         }
       ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "topology-engine-topo-contract->topology-engine-topo-scope@data",
+      "from": "topology-engine-topo-contract",
+      "to": "topology-engine-topo-scope",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "解析绑定节点的分片和允许路径"
+    },
+    {
+      "id": "topology-engine-topo-verify-plan->topology-engine-topo-scope@control",
+      "from": "topology-engine-topo-verify-plan",
+      "to": "topology-engine-topo-scope",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "校验验收步骤的仓库相对工作目录"
     }
   ]
 }

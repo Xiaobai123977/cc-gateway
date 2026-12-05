@@ -248,18 +248,9 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (Snapshot, error)
 	if err := validatePrompt(req.Prompt); err != nil {
 		return Snapshot{}, err
 	}
-	if strings.TrimSpace(req.Workdir) == "" || len(req.Workdir) > 4096 {
-		return Snapshot{}, errors.New("workdir must name an existing directory")
-	}
-	path, err := filepath.Abs(req.Workdir)
-	if err == nil {
-		path, err = filepath.EvalSymlinks(path)
-	}
+	path, err := resolveWorkdir(req.Workdir)
 	if err != nil {
-		return Snapshot{}, fmt.Errorf("resolve workdir: %w", err)
-	}
-	if info, err := os.Stat(path); err != nil || !info.IsDir() {
-		return Snapshot{}, errors.New("workdir must name an existing directory")
+		return Snapshot{}, err
 	}
 	mode := req.PermissionMode
 	if mode == "default" {

@@ -60,6 +60,16 @@
           "path": "schemas/topology-shard.schema.json"
         }
       ]
+    },
+    {
+      "id": "topology-engine-topo-deps-schema",
+      "name": "dependencies.schema.json",
+      "kind": "file",
+      "code_anchors": [
+        {
+          "path": "schemas/dependencies.schema.json"
+        }
+      ]
     }
   ],
   "edges": [
@@ -69,6 +79,14 @@
       "to": "topology-engine-topo-loader",
       "layer": "data",
       "label": "JSON 或 YAML 拓扑与探测台账"
+    },
+    {
+      "from": "topology-engine-topo-deps-schema",
+      "to": "topology-engine-topo-dependencies",
+      "layer": "data",
+      "direction": "oneway",
+      "label": "约束依赖清单字段与枚举",
+      "id": "topology-engine-topo-deps-schema->topology-engine-topo-dependencies@data"
     }
   ]
 }

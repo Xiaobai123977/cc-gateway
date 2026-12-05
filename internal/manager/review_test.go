@@ -456,9 +456,8 @@ func TestCommittedTopologyDependencies(t *testing.T) {
 		return tree
 	}
 	tree := read(first)
-	if tree.DepsFile() != topology.DirDepsJSONFile || len(tree.Dependencies) != 1 || tree.Dependencies[0].ID != "go" ||
-		!slices.Contains(tree.SourceFiles(), topology.DirDepsJSONFile) {
-		t.Fatalf("committed dependencies: %q %+v %v", tree.DepsFile(), tree.Dependencies, tree.SourceFiles())
+	if tree.DepsFile() != topology.DirDepsJSONFile || len(tree.Dependencies) != 1 || tree.Dependencies[0].ID != "go" {
+		t.Fatalf("committed dependencies: %q %+v", tree.DepsFile(), tree.Dependencies)
 	}
 	// Uncommitted working-tree edits must not leak into a historical read.
 	put(t, dir, topology.DirDepsJSONFile, `{"dependencies":[{"id":"go","kind":"runtime","name":"go","version":"1.25.0"},{"id":"git","kind":"cli","name":"git"}]}`)

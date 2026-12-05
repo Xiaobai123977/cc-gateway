@@ -49,23 +49,31 @@ func (m *Manager) QueryTopology(ctx context.Context, options topology.QueryOptio
 		}
 		return m.queryTopology(ctx, m.reviewTree(ctx, task), options)
 	}
-	if len(options.Workdir) > 4096 || strings.TrimSpace(options.Workdir) == "" || strings.ContainsRune(options.Workdir, 0) {
-		return TopologyQueryResult{}, errors.New("workdir must name an existing directory")
-	}
-	dir, err := filepath.Abs(options.Workdir)
-	if err == nil {
-		dir, err = filepath.EvalSymlinks(dir)
-	}
+	dir, err := resolveWorkdir(options.Workdir)
 	if err != nil {
-		return TopologyQueryResult{}, fmt.Errorf("resolve workdir: %w", err)
-	}
-	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
-		return TopologyQueryResult{}, errors.New("workdir must name an existing directory")
+		return TopologyQueryResult{}, err
 	}
 	if root, err := m.git.CheckoutRoot(ctx, dir); err == nil {
 		return m.queryTopology(ctx, taskTree{root: root, git: true}, options)
 	}
 	return m.queryTopology(ctx, taskTree{root: dir}, options)
+}
+
+func resolveWorkdir(workdir string) (string, error) {
+	if len(workdir) > 4096 || strings.TrimSpace(workdir) == "" || strings.ContainsRune(workdir, 0) {
+		return "", errors.New("workdir must name an existing directory")
+	}
+	dir, err := filepath.Abs(workdir)
+	if err == nil {
+		dir, err = filepath.EvalSymlinks(dir)
+	}
+	if err != nil {
+		return "", fmt.Errorf("resolve workdir: %w", err)
+	}
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return "", errors.New("workdir must name an existing directory")
+	}
+	return dir, nil
 }
 
 func (m *Manager) QueryWorkerTopology(ctx context.Context, id, token string, options topology.QueryOptions) (TopologyQueryResult, error) {

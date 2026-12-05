@@ -23,40 +23,6 @@ func externalRef(id string) NodeRef {
 	return NodeRef{ID: id, Name: "外部", Kind: "external"}
 }
 
-// ProjectLevel maps each endpoint to its visible ancestor, retaining the
-// original endpoint as a boundary when it is outside the visible subtree.
-func (t *Topology) ProjectLevel(parentID string) (Projection, error) {
-	nodes := t.index()
-	visible := t.Nodes
-	if parentID != "" {
-		parent := nodes[parentID]
-		if parent == nil {
-			return Projection{}, fmt.Errorf("unknown node %q", parentID)
-		}
-		visible = parent.Children
-	}
-	ancestor := make(map[string]string)
-	var assign func([]Node, string)
-	assign = func(list []Node, root string) {
-		for _, n := range list {
-			ancestor[n.ID] = root
-			assign(n.Children, root)
-		}
-	}
-	for _, n := range visible {
-		ancestor[n.ID] = n.ID
-		assign(n.Children, n.ID)
-	}
-	return projectLevel(parentID, nodes, func(id string) (string, bool) {
-		projected, found := ancestor[id]
-		return projected, found
-	}, func(visit func(int, Edge)) {
-		for i, edge := range t.Edges {
-			visit(i, edge)
-		}
-	}), nil
-}
-
 func projectLevel(parentID string, nodes map[string]*Node, endpoint func(string) (string, bool), edges func(func(int, Edge))) Projection {
 	out := Projection{Edges: []ProjectedEdge{}}
 	boundaries := make(map[string]bool)

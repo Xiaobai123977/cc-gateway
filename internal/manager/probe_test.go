@@ -259,7 +259,7 @@ func TestProbeWarningCannotBeApprovedByEditingCandidateLedger(t *testing.T) {
 		t.Fatalf("verify: %+v, %v", verified, err)
 	}
 	warning := verified.Warnings[0]
-	if err := topology.SaveProbeDocument(snapshot.WorktreePath, topology.ProbeDocument{Warnings: map[string]topology.ProbeWarning{
+	if err := topology.SaveProbeDocumentAt(snapshot.WorktreePath, topology.ProbeJSONFile, topology.ProbeDocument{Warnings: map[string]topology.ProbeWarning{
 		warning.ID: {Code: warning.Code, Target: warning.Target, Action: "ignore", Reason: probeReason,
 			Actor: "main_agent", Fingerprint: warning.Fingerprint, HandledAt: time.Now().UTC()},
 	}}); err != nil {

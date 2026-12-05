@@ -41,7 +41,7 @@ func TestDirectoryDependenciesLoadAndQuery(test *testing.T) {
 	index := loadIndexForTest(test, &cache, root)
 	tree := index.Tree()
 	if tree.DepsFile() != DirDepsJSONFile || !tree.DependenciesDeclared() || len(tree.Dependencies) != 5 ||
-		!slices.Contains(tree.SourceFiles(), DirDepsJSONFile) {
+		!slices.Contains(tree.sourceFiles, DirDepsJSONFile) {
 		test.Fatalf("dependency document was not assembled: file=%q declared=%v deps=%+v", tree.DepsFile(), tree.DependenciesDeclared(), tree.Dependencies)
 	}
 	stats := index.Stats()
@@ -281,7 +281,7 @@ func TestDependencySourceAdapterAndCache(test *testing.T) {
 	}
 	tree, err := ReadSource(source)
 	if err != nil || tree.DepsFile() != DirDepsJSONFile || len(tree.Dependencies) != 1 ||
-		len(tree.SourceFiles()) != 3 || !slices.Contains(tree.SourceFiles(), DirDepsJSONFile) {
+		len(tree.sourceFiles) != 3 || !slices.Contains(tree.sourceFiles, DirDepsJSONFile) {
 		test.Fatalf("file source deps: %+v, %v", tree, err)
 	}
 

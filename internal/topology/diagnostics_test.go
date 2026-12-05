@@ -142,7 +142,6 @@ func TestProbeDecoding(t *testing.T) {
 	for _, tt := range []struct{ file, document string }{
 		{JSONFile, `{"nodes":[{"id":"cli","name":"CLI","probe":{"status":"probed","note":"help exited 0"}}]}`},
 		{YAMLFile, "nodes:\n  - id: cli\n    name: CLI\n    probe: {status: probed, note: help exited 0}\n"},
-		{YAMLFile, "nodes:\n  - id: cli\n    type: process\n    name: CLI\n    probe: {status: probed, note: help exited 0}\n"},
 	} {
 		tree := readDocument(t, tt.file, tt.document)
 		if got := tree.Nodes[0].Probe; !got.Valid() || got.Note != "help exited 0" {

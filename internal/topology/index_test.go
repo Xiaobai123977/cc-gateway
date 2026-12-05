@@ -60,7 +60,7 @@ func TestTopologyIndexShallowDrilldownAndLookup(test *testing.T) {
 		}
 	}
 	for _, parent := range []string{"", "gateway", "groups"} {
-		want, err := tree.ProjectLevel(parent)
+		want, err := idx.WebProjection(parent)
 		if err != nil {
 			test.Fatal(err)
 		}
@@ -320,6 +320,20 @@ func TestTopologyIndexQueryBounds(test *testing.T) {
 	line := runIndexQuery(test, idx, QueryOptions{Mode: "lookup", Path: anchor.Path, Line: 30, Limit: 1}, nil, nil)
 	if len(line.Matches) != 1 || line.Matches[0].MatchedLines != [2]int{30, 30} || !slices.Contains(line.Matches[0].Anchor.Lines, [2]int{30, 30}) {
 		test.Fatal("line lookup lost the winning interval in a long anchor")
+	}
+}
+
+func TestNodeQueryBoundsLongShardPaths(t *testing.T) {
+	tree := &Topology{rootFile: DirJSONFile, Nodes: []Node{{ID: "root"}}}
+	paths := make([]string, 16)
+	for i := range paths {
+		paths[i] = LeavesDir + "/" + strings.Repeat("<", 400) + fmt.Sprintf("%d.json", i)
+	}
+	tree.subtreeShards = map[string][]string{"root": paths}
+	idx := NewIndex(tree)
+	result := runIndexQuery(t, idx, QueryOptions{Mode: "node", NodeID: "root"}, nil, nil)
+	if size := len(marshalIndexQuery(t, result)); size > MaxQueryBytes || !result.Truncated || result.Node.ID != "root" {
+		t.Fatalf("node with long shard paths: size=%d, truncated=%v", size, result.Truncated)
 	}
 }
 
