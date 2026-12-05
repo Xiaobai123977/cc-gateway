@@ -49,7 +49,7 @@
    Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/Xiaobai123977/cc-gateway/main/skills/cc-orchestrator/SKILL.md' -OutFile (Join-Path $skillDir 'SKILL.md')
    ```
 
-重启 Codex 后，可先发一句「请用 cc-gateway 的 `task_list` 查看当前任务」。注册其他客户端见 [MCP 接入](#mcp-接入)。
+重启 Codex 后，可检查是否发现了 `worker`、`wait`、`verify` 和 `merge`。注册其他客户端见 [MCP 接入](#mcp-接入)。
 
 ### 让 Codex 主动参考 Skill
 
@@ -57,7 +57,7 @@
 
 > 处理软件开发任务，或在用户明确要求生成、更新或审查项目拓扑、开展多智能体协作或使用子代理时，先参考 `$cc-orchestrator` Skill，再按任务范围和授权决定是否委派。
 
-单次任务可以在提示里点名 Skill，比如「`$cc-orchestrator` 根据源码生成项目完整拓扑，输出仓库根目录的 `.cc-topology.json`，并用 `topology_view` 校验」。
+单次任务可以在提示里点名 Skill，比如「`$cc-orchestrator` 根据源码生成项目拓扑，输出仓库根目录的 `.cc-topology/`，并检查拓扑诊断」。
 
 ## 编译与启动
 
@@ -195,41 +195,41 @@ Windows 客户端把 `command` 换成 `cc-gateway.exe` 的绝对路径，比如 
 
 | 工具 | 参数 | 行为 |
 | --- | --- | --- |
-| `task_start` | `workdir`, `prompt`。可选 `title`, `permission_mode`, `max_turns`, `system_prompt` | 异步启动，立刻返回任务 ID。默认走 Claude Code 的 `auto` 权限模式，由 Claude Code 自己审批。`max_turns` 省略或传 `0` 就不限轮数。 |
-| `task_continue` | `task_id`, `prompt`。可选 `max_turns` | 给 `idle`、`aborted` 或 `failed` 任务再开一轮，沿用原来的权限模式。`max_turns` 规则和 `task_start` 相同。 |
-| `task_list` | 可选 `status_filter` | 列出任务摘要，`status_filter` 可以取 `all`、`active`、`idle`。 |
-| `task_wait` | `task_id` 或 `task_ids`。可选 `timeout_sec` | 等单任务或最多 32 个任务中最早就绪的结果。批量等待同时返回 `other_tasks`。默认 25 秒，上限 55 秒。 |
-| `task_inspect` | `task_id`。可选 `tail` | 查最近的结构化事件，默认 20 条，最多 200 条。 |
-| `task_interrupt` | `task_id`。可选 `redirect_prompt` | 先等旧进程退出；有会话 ID 时可以带纠偏提示恢复。 |
+| `topology` | `workdir` 和 `task_id` 任选其一；可选 `mode`、`node_id`、`depth`、`path`、`line`、`symbol`、`query`、`limit`、`offset`。 | 默认返回深度为 1 的浅层骨架（最大 3）。用 `node` 下钻、`lookup` 查归属、`coverage` 分页查缺口。`limit` 默认 20，最大 50。 |
+| `worker` | 新建传 `workdir`、`prompt`，可选 `node_ids`、`isolate`、`base_branch`、`symlink_paths`、`title`、`permission_mode`、`max_turns`、`system_prompt`。 | 省略 `task_id` 或传 `new` 可异步启动。已有任务传 `task_id` 和 `prompt` 续跑，或传 `interrupt: true` 中断。可用 `redirect_prompt` 在中断后续跑。 |
+| `wait` | `task_id` 或最多 32 个 `task_ids`。即时巡检用 `peek: true`。 | 最长等待 600 秒，每 18 秒发送协议心跳。最早结束的轮次返回提交摘要，并按需附带最多 1 KiB 的 `diff_stat`。 |
+| `verify` | `task_id`，可选 `force_rerun`、`extra_commands`、`verify_steps`、`dispositions`、`approve_worker_reasons`。 | 检查当前工作树，返回待处理告警和步骤结果，也可在不合入的情况下记录批准理由。 |
+| `merge` | `task_id`，可选 `approve_worker_reasons`、`dispositions`、`commit_message`、`cleanup`、`skip_verify`、`abandon`、`force`。 | 终审后合入并默认清理工作树。`abandon: true` 可放弃非活跃任务，丢弃未合入改动还需 `force: true`。 |
 
-同一实际工作目录下有活跃任务时，两边都会带上 `concurrent_workdir_warning`，任务照常执行。MCP 响应里有结构化 JSON，也附带一份 JSON 文本给旧客户端。最终结果是上限 4096 字节的摘要，工具记录和事件片段也有长度上限。`task_wait` 等的是调用时绑定的那一轮；纠偏后，旧的等待会收到 `aborted`。
+同一实际工作目录下有活跃任务时，两边都会带上 `concurrent_workdir_warning`，任务照常执行。`wait` 等的是调用时绑定的轮次，纠偏会让旧的等待收到 `aborted`。任务事件和拓扑视图可在仪表盘查看。
+
+常规 `wait` 默认连续等待 220 秒后返回 `keepalive`，客户端直接用返回的 `task_ids` 再次调用 `wait`，让模型有机会刷新缓存。守护进程可用 `--cache-keepalive-sec` 调整阈值，设为 `0` 可关闭提前返回。收到就绪结果后用 `diff_stat` 定位需要复核的文件，未跟踪文件会单独列出。
+
+主 Agent 先用 `topology` 看浅层骨架，再用 `node` 或 `lookup` 定位派发范围，不必读取整份拓扑。收到 `submitted: true` 后，审阅子任务的理由，按需用 `git -C <worktree_path> diff` 和 `git status` 查看实际改动。接受全部理由时，调用 `merge` 并传 `approve_worker_reasons: true`。
 
 主 Agent 可以直接加载 [cc-orchestrator Skill](skills/cc-orchestrator/SKILL.md)。单元测试用模拟 JSON 流和子进程，不需要 Claude 凭据。
 
 ## Git 隔离与拓扑
 
-隔离任务需要本机装有 Git。缺少提交身份时，网关会为该次 Git 命令补上默认身份。给 `task_start` 传 `isolate: true`，网关会从当前主工作区的分支或显式指定的 `base_branch` 出发，在系统临时目录建一个 `cc-task/<task_id>`。`symlink_paths` 可以映射 `node_modules` 等未跟踪的依赖。链接指向共享内容，应按只读依赖使用。Windows 上建链接需要相应的系统权限。
+隔离任务需要本机装有 Git。缺少提交身份时，网关会为该次 Git 命令补上默认身份。给 `worker` 传 `isolate: true` 或绑定任意节点，网关会从当前主工作区的分支或显式指定的 `base_branch` 出发，在系统临时目录建一个 `cc-task/<task_id>`。`symlink_paths` 可以映射 `node_modules` 等未跟踪的依赖。链接指向共享内容，应按只读依赖使用。Windows 上建链接需要相应的系统权限。
 
-把拓扑文件以 `.cc-topology.json` 或 `.cc-topology.yaml` 的名字提交到基准分支根目录。可以从[拓扑示例](examples/topology.example.json)起步，编辑器可以加载 [JSON Schema](schemas/topology.schema.json)。锚点路径相对仓库根目录，用斜杠分隔；`*` 和 `?` 匹配一个路径段，`**` 跨目录，目录路径可以以 `/` 结尾。
+把架构骨架提交到 `.cc-topology/topology.json`，模块分片放进 `.cc-topology/leaves/`，用 `parent` 指向骨架节点。旧仓库仍可使用根目录的 `.cc-topology.json` 或 `.cc-topology.yaml`。锚点以仓库为根，用斜杠分隔。`*` 和 `?` 匹配一个路径段，`**` 可跨目录。 [骨架 Schema](schemas/topology.schema.json) · [分片 Schema](schemas/topology-shard.schema.json) · [单文件示例](examples/topology.example.json)
 
 在仪表盘点「拓扑」并输入仓库目录。加载成功的合法拓扑会记进 `recent_repos.json`。点快捷仓库标签会重新读硬盘上的文件，点 × 从历史里移除。对应接口是 `GET /api/topology/repos` 和 `DELETE /api/topology/repos?workdir=...`，删除也支持 JSON 请求体 `{"workdir":"..."}`。
 
-拓扑以 `nodes` 声明卡片，以顶层 `edges` 记录实际连线。用 `legend` 定义卡片样式、连线图层和默认显隐，用 `auxiliary_paths` 登记仓库外围文件。网关读取旧版文件时会在内存中转换节点类型与连线。
+拓扑以 `nodes` 声明卡片，以顶层 `edges` 记录核心运行时连线。仪表盘提供默认图例，旧仓库可通过已有的 `legend` 覆盖样式。用 `auxiliary_paths` 登记仓库外围文件。网关读取旧版文件时会在内存中转换节点类型与连线。
 
-拓扑视图和任务审查报告的 `diagnostics` 提示链路断头、悬空引用和未覆盖的配套文件等问题。可选的 `probe` 用来记录真实观察或无法探测的原因。仪表盘在绑定任务的详情中显示告警状态和处置理由。
+设置 `"granularity": "leaf"` 可检查仓库文件及实质代码块的归属。浅层架构节点保留可读中文名称、摘要和真实业务连线；模块下的代码叶子用文件名、符号名或行段命名，可省略文案，不需要为消除诊断补虚构连线。优先使用 `symbols`（Go 支持 `Type.Method`），长函数或脚本分段用从 1 起算的闭区间 `lines: [[start, end]]`。路径叶子可整文件认领不超过 80 行实质代码的源码。省略 `granularity` 则维持标准诊断。
+
+拓扑诊断提示链路断头、悬空引用和未覆盖的配套文件等问题。实测记录写入 `.cc-topology/probe.json`，单文件布局使用 `.cc-probe.json`。在 `nodes` 下按节点 ID 保存状态和备注，仪表盘会叠加展示。 [台账 Schema](./schemas/probe.schema.json)
 
 画布一次展示一层并自动聚合跨子树连线。用「下钻」和面包屑切换层级，点击汇总边查看底层连线。节点血缘高亮沿开启的图层追踪。拖动节点后的坐标和批注分别按仓库保存在当前浏览器，可在批注篮中定位、删除和复制。把导出的语义坐标交给加载了 [cc-orchestrator Skill](skills/cc-orchestrator/SKILL.md) 的主 Agent，即可按拓扑契约定位代码。
 
-| 工具 | 参数 | 行为 |
-| --- | --- | --- |
-| `topology_view` | `workdir`。可选 `node_id`、`depth`、`validate` | 浏览节点树、动态图例、当前层投影及节点占用。默认校验并返回两层节点。 |
-| `task_diff` | `task_id`。可选 `include_patch`、`max_bytes` | 看当前改动、最近一次验收回执和 `gate_stale`。补丁默认不返回，要的话默认上限 16,000 字节。 |
-| `task_verify` | `task_id`。可选 `force_rerun`、`extra_commands`、`verify_steps`、`include_patch`、`max_bytes` | 扫描告警并执行待命或已中断任务的验收计划。 |
-| `task_handle_warnings` | `task_id`、`dispositions` | 为当前快照上的告警记录 `ignore` 处置和非空理由。 |
-| `task_merge` | `task_id`。可选 `dispositions`、`commit_message`、`cleanup`、`force_rerun`、`skip_verify` | 告警闭环后合入本地分支，默认清理合完的工作区。 |
-| `task_cleanup` | `task_id`，可选 `force` | 删掉非活跃任务的工作区和分支。要丢未合入的提交或本地文件，得传 `force: true`。 |
+`node_ids` 可联合绑定多个节点，兼容原有的 `node_id`。同目录测试和声明的辅助路径计入任务范围。目录布局中的拓扑改动按骨架和所属分片检查写范围。超过 16 KiB 预算时，网关裁剪上下文并在派发结果中提示。
 
-`task_start(node_id=...)` 会启用隔离，并把目标、相关连线和原定范围附加到 Claude 的系统提示。同节点的任务各有独立工作树，新启动任务通过 `concurrent_node_warning` 和 `concurrent_node_task_ids` 获知活跃任务。
+隔离子任务通过 `CC_GATEWAY_BIN` 调用本地 CLI，跨界编辑时可用 `worker explain --file PATH --reason REASON` 登记原因后重试。两种任务都可用 `worker explain --warning ID --reason REASON` 解释告警，并在结束前运行 `worker submit`。非隔离任务也有轮次工作证，执行相同的拓扑和锚点检查，但不安装文件范围 Hook，也不在仓库中写入配置。首次建图可直接用 `verify` 复核并批准，无须合入。
+
+子任务用 `"$CC_GATEWAY_BIN" worker topology --mode lookup --path internal/topology/index.go --line 59` 反查归属，或用 `worker topology --mode coverage` 配合 `--limit`、`--offset` 分页找缺口。查询固定在当前轮次的工作树。`verify`、`merge` 与 `worker submit` 展示待处理告警总数和有界预览；全部告警仍可在仪表盘查看。
 
 合入要求目标分支工作区干净。Git 预检会高亮代码和拓扑里的冲突，实际合并遇到冲突时会回滚目标工作区。使用 `--history` 可在进程重启后恢复任务和处置记录。
 
@@ -249,11 +249,13 @@ Windows 客户端把 `command` 换成 `cc-gateway.exe` 的绝对路径，比如 
 
 验收会从目标节点一路往祖先和文档顶层收集步骤，同名的只留离目标最近的那一项。`inherit_root: false` 让继承停在这里。`workdir_rel` 指定工作区内的子目录，超时默认 60 秒、最长 300 秒。`required: false` 的步骤失败只显示警告。没声明任何步骤就跳过动态验收。
 
-隔离任务用基准提交里的验收计划，普通 Git 任务用当前 `HEAD`。`task_verify` 支持用 `verify_steps` 临时替换计划，或用 `extra_commands` 追加步骤。业务告警出现时验收照常运行，失败步骤产生 `verify_failed`。合入会重查静态告警，代码树和计划一致时可以复用通过的验收。测试依赖 Git 忽略的文件或共享链接时，可传 `force_rerun: true`。显式跳过已声明计划会产生一条 `verify_skipped` 告警。
+隔离任务用基准提交里的计划，非隔离 Git 任务用已提交的 `HEAD`，不自动执行新建拓扑里的命令。多节点计划中，工作目录相同的重复命令只执行一次。`verify` 支持用 `verify_steps` 临时替换计划，或用 `extra_commands` 追加步骤。合入会重查静态告警，并按代码树和计划复用子任务提交时的验收回执。测试依赖 Git 忽略的文件或共享链接时，可给 `verify` 传 `force_rerun: true`。显式跳过已声明计划会产生 `verify_skipped` 告警。
 
 追加验收失败也会保留在当前代码树的告警中。可重跑同一步骤消除失败，或附理由处置。
 
-用 `task_diff` 和 `task_verify` 查看 `hard_errors`、`warnings` 和 `open_warning_count`。同次合并应包含代码与对应拓扑。警告可通过修复消除，也可提交 `{warning_id, action: "ignore", reason}` 记录处置。处置绑定 `tree_hash`，工作树变更后重新审查。仍有待处理项时，合入返回 `warnings_open` 和具体明细。成功合入会返回已处置告警，并把理由写入 Git 合并提交和任务历史。任务详情能展开原始验收日志，文件位于数据目录的 `verify-logs`。
+用 `verify` 查看 `hard_errors`、`warnings` 和 `open_warning_count`。主 Agent 可在 `verify` 或 `merge` 传 `dispositions`，用 `{warning_id, action: "ignore", reason}` 批准单条告警；也可用 `approve_worker_reasons: true` 接受子任务提交的理由。合入会将批准理由写入 Git 合并提交和任务历史。完整验收日志位于 `verify-logs`。
+
+每条拓扑问题都有独立告警 ID。批准的 `topology_quality` 告警带局部指纹写入当前台账的 `warnings`，保留 `nodes` 实测备注。非隔离任务在 `verify` 批准时落盘，隔离任务在 `merge` 时落盘。基准前进时，网关会在实际合并候选树上重新核对。后续任务从基准提交或派发前的台账复用批准。相关源码、目录文件清单或拓扑发生变化时重新告警，问题修复后在下次同步时清除记录。其他告警的批准只对当前代码树有效。子任务不能通过编辑台账自行批准告警。
 
 ## Architecture Whitepaper & Citation
 

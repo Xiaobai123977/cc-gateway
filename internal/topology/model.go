@@ -1,18 +1,40 @@
 package topology
 
 const (
-	JSONFile = ".cc-topology.json"
-	YAMLFile = ".cc-topology.yaml"
+	JSONFile         = ".cc-topology.json"
+	YAMLFile         = ".cc-topology.yaml"
+	ProbeJSONFile    = ".cc-probe.json"
+	ProbeYAMLFile    = ".cc-probe.yaml"
+	Dir              = ".cc-topology"
+	DirJSONFile      = Dir + "/topology.json"
+	DirYAMLFile      = Dir + "/topology.yaml"
+	LeavesDir        = Dir + "/leaves"
+	DirProbeJSONFile = Dir + "/probe.json"
+	DirProbeYAMLFile = Dir + "/probe.yaml"
 )
 
 type Topology struct {
+	Granularity       string      `json:"granularity,omitempty" yaml:"granularity,omitempty"`
 	Legend            Legend      `json:"legend,omitzero" yaml:"legend,omitempty"`
 	Nodes             []Node      `json:"nodes" yaml:"nodes"`
 	Edges             []Edge      `json:"edges,omitempty" yaml:"edges,omitempty"`
 	Verify            *VerifySpec `json:"verify,omitempty" yaml:"verify,omitempty"`
 	AuxiliaryPaths    []string    `json:"auxiliary_paths,omitempty" yaml:"auxiliary_paths,omitempty"`
 	sourceDiagnostics []Diagnostic
+	rootFile          string
+	sourceFiles       []string
+	nodeSources       map[string]string
+	subtreeShards     map[string][]string
+	shardParents      map[string]string
 }
+
+type LeafShard struct {
+	Parent string `json:"parent" yaml:"parent"`
+	Nodes  []Node `json:"nodes" yaml:"nodes"`
+	Edges  []Edge `json:"edges,omitempty" yaml:"edges,omitempty"`
+}
+
+func (t *Topology) IsLeafGranularity() bool { return t != nil && t.Granularity == "leaf" }
 
 type Node struct {
 	ID          string         `json:"id" yaml:"id"`
@@ -31,6 +53,10 @@ type Node struct {
 type ProbeSpec struct {
 	Status string `json:"status" yaml:"status"`
 	Note   string `json:"note" yaml:"note"`
+}
+
+func (p *ProbeSpec) Valid() bool {
+	return p != nil && (p.Status == "probed" || p.Status == "unprobeable") && !blank(p.Note)
 }
 
 type Edge struct {
@@ -66,6 +92,7 @@ type EdgeLayer struct {
 type Anchor struct {
 	Path    string   `json:"path" yaml:"path"`
 	Symbols []string `json:"symbols,omitempty" yaml:"symbols"`
+	Lines   [][2]int `json:"lines,omitempty" yaml:"lines,omitempty"`
 	Note    string   `json:"note,omitempty" yaml:"note"`
 }
 
@@ -82,11 +109,21 @@ type ViewNode struct {
 	Children    []ViewNode `json:"children,omitempty"`
 	HasChildren bool       `json:"has_children,omitempty"`
 	Occupied    bool       `json:"occupied"`
+	ChildCount  int        `json:"child_count"`
+	LeafCount   int        `json:"leaf_count"`
+	SourceFile  string     `json:"source_file,omitempty"`
+	Shards      []string   `json:"shards,omitempty"`
+	Isolated    bool       `json:"isolated"`
 }
 
 type Contract struct {
-	Node         Node     `json:"node"`
-	Neighbors    []Node   `json:"neighbors,omitempty"`
-	Edges        []Edge   `json:"edges,omitempty"`
-	AllowedPaths []string `json:"allowed_paths"`
+	Node           Node     `json:"node"`
+	Nodes          []Node   `json:"nodes,omitempty"`
+	Neighbors      []Node   `json:"neighbors,omitempty"`
+	Edges          []Edge   `json:"edges,omitempty"`
+	AllowedPaths   []string `json:"allowed_paths"`
+	TopologyShards []string `json:"topology_shards,omitempty"`
+	TopologyLayout string   `json:"topology_layout,omitempty"`
+	TopologyPaths  []string `json:"topology_paths,omitempty"`
+	OtherShards    []string `json:"other_shards,omitempty"`
 }

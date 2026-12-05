@@ -1,0 +1,50 @@
+{
+  "parent": "portable-data",
+  "nodes": [
+    {
+      "id": "portable-data-data-directory",
+      "name": "data.go",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "cmd/cc-gateway/data.go",
+          "symbols": [
+            "dataDirectory",
+            "resolveDataDirectory",
+            "writableDirectory"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "portable-data-rotating-log",
+      "name": "data.go",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "cmd/cc-gateway/data.go",
+          "symbols": [
+            "rotatingLog",
+            "openLog",
+            "rotatingLog.open",
+            "rotatingLog.Write",
+            "rotatingLog.Close"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "portable-data-data-go",
+      "name": "_",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "cmd/cc-gateway/data.go",
+          "symbols": [
+            "_"
+          ]
+        }
+      ]
+    }
+  ]
+}

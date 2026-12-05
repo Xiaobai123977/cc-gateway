@@ -1,0 +1,158 @@
+{
+  "parent": "topology-engine",
+  "nodes": [
+    {
+      "id": "topology-engine-topo-model",
+      "name": "model.go / legacy.go",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/topology/model.go",
+          "symbols": [
+            "Topology",
+            "Topology.IsLeafGranularity",
+            "ProbeSpec.Valid",
+            "Node",
+            "Edge",
+            "Anchor",
+            "Contract",
+            "ViewNode",
+            "Legend",
+            "ProbeSpec",
+            "NodeRef",
+            "NodeKind",
+            "EdgeLayer",
+            "JSONFile",
+            "YAMLFile",
+            "ProbeJSONFile",
+            "ProbeYAMLFile",
+            "Dir",
+            "DirJSONFile",
+            "DirYAMLFile",
+            "LeavesDir",
+            "DirProbeJSONFile",
+            "DirProbeYAMLFile",
+            "LeafShard"
+          ],
+          "lines": [
+            [
+              3,
+              3
+            ]
+          ]
+        },
+        {
+          "path": "internal/topology/topology.go",
+          "symbols": [
+            "Topology.index",
+            "Topology.Node",
+            "blank",
+            "brief"
+          ]
+        },
+        {
+          "path": "internal/topology/legacy.go",
+          "symbols": [
+            "readLegacy",
+            "legacyTopology",
+            "legacyNode",
+            "legacyInput",
+            "legacyOutput"
+          ]
+        },
+        {
+          "path": "internal/topology/layout.go",
+          "symbols": [
+            "Topology.Layout",
+            "Topology.IsDirectoryLayout",
+            "Topology.RootFile",
+            "Topology.SourceFiles",
+            "Topology.SourceFile",
+            "Topology.SubtreeShards",
+            "Topology.ShardParent"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "topology-engine-topo-loader",
+      "name": "layout.go / topology.go 加载、拼装与校验",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/topology/topology.go",
+          "symbols": [
+            "Read",
+            "readDocumentTopology",
+            "decodeFile",
+            "decode",
+            "validateAnchorLineShape",
+            "hasAnchorLines",
+            "Topology.Validate",
+            "Edge.withDefaults",
+            "CompilePath",
+            "SizeLimit",
+            "MaxDepth",
+            "MaxNodes",
+            "ErrMissing"
+          ]
+        },
+        {
+          "path": "internal/topology/layout.go",
+          "symbols": [
+            "Load",
+            "IsFile",
+            "IsProbeFile",
+            "TotalSizeLimit",
+            "MaxShards",
+            "IsShardFile",
+            "IsTopologyPath",
+            "FileSource",
+            "diskSource",
+            "diskSource.ReadFile",
+            "diskSource.ListDir",
+            "topologyDocuments",
+            "snapshotTopology",
+            "ReadSource",
+            "topologyDocuments.assemble",
+            "Topology.recordSources"
+          ],
+          "lines": [
+            [
+              13,
+              13
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "topology-engine-topo-view-projection",
+      "name": "rollup.go / topology.go View",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/topology/rollup.go",
+          "symbols": [
+            "Projection",
+            "ProjectedEdge",
+            "Topology.ProjectLevel",
+            "projectLevel",
+            "Topology.EffectiveLegend",
+            "externalRef",
+            "defaultColor"
+          ]
+        },
+        {
+          "path": "internal/topology/topology.go",
+          "symbols": [
+            "Topology.View",
+            "Topology.RelatedEdges",
+            "Topology.adjacency",
+            "adjacency"
+          ]
+        }
+      ]
+    }
+  ]
+}

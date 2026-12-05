@@ -1,0 +1,170 @@
+{
+  "parent": "task-manager",
+  "nodes": [
+    {
+      "id": "task-manager-manager-model",
+      "name": "manager.go",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/manager/manager.go",
+          "symbols": [
+            "Status",
+            "Status.Active",
+            "Snapshot",
+            "Event",
+            "WaitResult",
+            "WaitTask",
+            "Inspection",
+            "StartRequest",
+            "Executor",
+            "ring.add",
+            "ring.tail"
+          ],
+          "lines": [
+            [
+              27,
+              27
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "task-manager-manager-lifecycle",
+      "name": "manager.go",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/manager/manager.go",
+          "symbols": [
+            "Manager",
+            "New",
+            "NewWithData",
+            "Manager.Start",
+            "Manager.StartContext",
+            "Manager.Continue",
+            "Manager.begin",
+            "Manager.execute",
+            "Manager.Close"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "task-manager-manager-wait",
+      "name": "manager.go",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/manager/manager.go",
+          "symbols": [
+            "Manager.Wait",
+            "Manager.WaitAny",
+            "Manager.WaitDiffStat",
+            "Manager.Interrupt",
+            "task.snapshot",
+            "task.waitResult"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "task-manager-manager-events",
+      "name": "manager.go",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/manager/manager.go",
+          "symbols": [
+            "Manager.onEvent",
+            "Manager.transition",
+            "Manager.record",
+            "Manager.broadcast",
+            "Manager.Changes",
+            "Manager.List",
+            "Manager.Inspect"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "task-manager-manager-go-queued",
+      "name": "Queued",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/manager/manager.go",
+          "symbols": [
+            "Queued",
+            "Running",
+            "Idle",
+            "Aborted",
+            "Failed",
+            "EventLimit"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "task-manager-manager-go-ring",
+      "name": "ring",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/manager/manager.go",
+          "symbols": [
+            "ring",
+            "action",
+            "round",
+            "task",
+            "workdirKey",
+            "turns"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "task-manager-manager-go-validateprompt",
+      "name": "validatePrompt",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/manager/manager.go",
+          "symbols": [
+            "validatePrompt",
+            "Manager.find",
+            "WaitTaskLimit",
+            "InterruptResult"
+          ]
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "task-manager->claude-runner@data#29",
+      "from": "task-manager-manager-lifecycle",
+      "to": "claude-runner-runner-cli",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "执行任务轮次，传递回环凭据和 Hook 设置"
+    },
+    {
+      "id": "task-manager->task-history@data#38",
+      "from": "task-manager-manager-events",
+      "to": "task-history-history-persist",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "持久化或恢复任务"
+    },
+    {
+      "id": "task-manager->pr-manager@control#39",
+      "from": "task-manager-manager-lifecycle",
+      "to": "pr-manager-pr-workspace",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "准备隔离任务"
+    }
+  ]
+}

@@ -1,0 +1,188 @@
+{
+  "parent": "topology-engine",
+  "nodes": [
+    {
+      "id": "topology-engine-topo-index-build",
+      "name": "index.go / index_projection.go",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/topology/index.go",
+          "symbols": [
+            "Index",
+            "NewIndex",
+            "Index.Tree",
+            "Index.position",
+            "Index.indexAnchors",
+            "Index.visitPath",
+            "Index.Ancestors",
+            "Index.visibleLevels",
+            "PathBinding",
+            "SymbolBinding",
+            "indexGlob",
+            "indexField",
+            "indexedNode"
+          ]
+        },
+        {
+          "path": "internal/topology/index_projection.go",
+          "symbols": [
+            "Index.indexEdges",
+            "Index.visitEdges",
+            "Index.projectEdges",
+            "indexedEdge",
+            "indexProjectedEdge",
+            "queryEdgeLayer",
+            "queryEdgeDirection"
+          ]
+        },
+        {
+          "path": "internal/topology/index.go",
+          "symbols": [
+            "Index.Stats",
+            "Index.Legend",
+            "Index.WebProjection",
+            "Index.webProjection",
+            "Index.ViewDiagnostics",
+            "Index.View",
+            "Index.ViewEdges",
+            "Index.viewNeighbors",
+            "Index.nodeShards"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "topology-engine-topo-index-query",
+      "name": "index_query.go Index.Query",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/topology/index_query.go",
+          "symbols": [
+            "QueryOptions",
+            "QueryOptions.Normalized",
+            "MaxQueryBytes",
+            "maxQueryLimit",
+            "queryPayloadSize",
+            "queryEdgeBytes",
+            "queryAnchorBytes",
+            "Index.Query",
+            "QueryResult.finishPage",
+            "cloneQueryPointer",
+            "Index.queryMatches",
+            "Index.queryNode",
+            "Index.summary",
+            "Index.compactAncestors",
+            "Index.compactProjectedEdge",
+            "compactQueryAnchor",
+            "compactQueryVerify",
+            "compactQueryEdge",
+            "QueryResult",
+            "QueryNode",
+            "NodeSummary",
+            "QueryEdge",
+            "LookupMatch",
+            "QueryPage",
+            "IndexStats",
+            "queryBudget",
+            "queryBudget.take",
+            "queryList",
+            "clipQueryText"
+          ],
+          "lines": [
+            [
+              12,
+              12
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "topology-engine-topo-index-lookup",
+      "name": "index_lookup.go Index.lookup",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/topology/index_lookup.go",
+          "symbols": [
+            "indexHit",
+            "smallSourceLineLimit",
+            "Index.leaf",
+            "Index.lookup",
+            "keepIndexHit",
+            "Index.search",
+            "Index.lookupPath",
+            "indexSpan"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "topology-engine-topo-index-cache",
+      "name": "index_cache.go IndexCache.Load",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/topology/index_cache.go",
+          "symbols": [
+            "IndexCache",
+            "IndexCache.Load",
+            "IndexCache.promote",
+            "readIndexFile",
+            "indexCacheEntry",
+            "indexFileDigest",
+            "indexCacheCapacity"
+          ]
+        },
+        {
+          "path": "internal/topology/index_file_unix.go",
+          "symbols": [
+            "openIndexFile"
+          ]
+        },
+        {
+          "path": "internal/topology/index_file_other.go",
+          "symbols": [
+            "openIndexFile"
+          ]
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "topology-engine-topo-index-cache",
+      "to": "topology-engine-topo-loader",
+      "layer": "data",
+      "direction": "oneway",
+      "label": "缓存未命中时读取拓扑文档",
+      "id": "topology-engine-topo-index-cache->topology-engine-topo-loader@data"
+    },
+    {
+      "from": "topology-engine-topo-index-query",
+      "to": "topology-engine-topo-index-build",
+      "layer": "data",
+      "direction": "oneway",
+      "label": "按父节点与深度折叠边",
+      "id": "topology-engine-topo-index-query->topology-engine-topo-index-build@data"
+    },
+    {
+      "from": "topology-engine-topo-index-query",
+      "to": "topology-engine-topo-index-lookup",
+      "layer": "data",
+      "direction": "oneway",
+      "label": "按路径、行号、符号或关键词反查",
+      "id": "topology-engine-topo-index-query->topology-engine-topo-index-lookup@data"
+    },
+    {
+      "from": "topology-engine-topo-index-lookup",
+      "to": "topology-engine-topo-source",
+      "layer": "data",
+      "direction": "oneway",
+      "label": "行号命中符号时回填声明区间",
+      "id": "topology-engine-topo-index-lookup->topology-engine-topo-source@data"
+    }
+  ]
+}

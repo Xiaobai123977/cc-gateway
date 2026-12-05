@@ -13,9 +13,6 @@ fi
 
 mkdir -p dist
 version=${CC_GATEWAY_VERSION:-}
-if [ -z "$version" ] && command -v git >/dev/null 2>&1; then
-    version=$(git describe --tags --abbrev=0 2>/dev/null || true)
-fi
 version=${version#v}
 ldflags="-H=windowsgui -s -w"
 if [ -n "$version" ]; then

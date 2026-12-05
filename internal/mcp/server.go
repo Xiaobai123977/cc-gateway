@@ -1,10 +1,12 @@
 package mcp
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 
 	"cc-gateway/internal/manager"
@@ -12,180 +14,249 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// Version is the fallback when the build does not inject one. Release builds
-// set it with -ldflags "-X cc-gateway/internal/mcp.Version=<tag>".
-var Version = "0.8.2"
+var Version = "0.9.0"
 
-type startArgs struct {
-	Workdir        string   `json:"workdir" jsonschema:"Existing local directory for the Claude process"`
-	Prompt         string   `json:"prompt" jsonschema:"Task and expected deliverables"`
+const (
+	DefaultCacheKeepalive = 220 * time.Second
+	maxWaitSeconds        = 600
+	protocolHeartbeat     = 18 * time.Second
+)
+
+type WorkerArgs struct {
+	ID             string   `json:"task_id,omitempty"`
+	Workdir        string   `json:"workdir,omitempty"`
+	Prompt         string   `json:"prompt,omitempty"`
 	Title          string   `json:"title,omitempty"`
-	PermissionMode string   `json:"permission_mode,omitempty" jsonschema:"Claude Code permission mode (default auto)"`
-	MaxTurns       *int     `json:"max_turns,omitempty" jsonschema:"Optional turn limit for this round (omit or pass 0 for no gateway limit)"`
-	SystemPrompt   string   `json:"system_prompt,omitempty" jsonschema:"Additional system instructions for this task"`
-	Isolate        bool     `json:"isolate,omitempty" jsonschema:"Create a Git worktree"`
-	BaseBranch     string   `json:"base_branch,omitempty" jsonschema:"Existing local base branch"`
-	SymlinkPaths   []string `json:"symlink_paths,omitempty" jsonschema:"Untracked paths to share from the main worktree"`
-	NodeID         string   `json:"node_id,omitempty" jsonschema:"Bind a topology node and force Git isolation"`
+	PermissionMode string   `json:"permission_mode,omitempty" jsonschema:"Omit to use auto. Interactive default is unsupported in headless workers."`
+	MaxTurns       *int     `json:"max_turns,omitempty"`
+	SystemPrompt   string   `json:"system_prompt,omitempty"`
+	Isolate        bool     `json:"isolate,omitempty"`
+	BaseBranch     string   `json:"base_branch,omitempty"`
+	SymlinkPaths   []string `json:"symlink_paths,omitempty"`
+	NodeID         string   `json:"node_id,omitempty"`
+	NodeIDs        []string `json:"node_ids,omitempty"`
+	Interrupt      bool     `json:"interrupt,omitempty"`
+	RedirectPrompt string   `json:"redirect_prompt,omitempty"`
 }
 
-type continueArgs struct {
-	ID       string `json:"task_id"`
-	Prompt   string `json:"prompt"`
-	MaxTurns *int   `json:"max_turns,omitempty" jsonschema:"Optional turn limit for this round (omit or pass 0 for no gateway limit)"`
-}
-
-type waitArgs struct {
-	ID      string   `json:"task_id,omitempty"`
-	IDs     []string `json:"task_ids,omitempty" jsonschema:"Wait for the first finished round among up to 32 task IDs; use task_id for a single task"`
-	Timeout *int     `json:"timeout_sec,omitempty" jsonschema:"Wait from 0 to 55 seconds (default 25)"`
-}
-
-type inspectArgs struct {
-	ID   string `json:"task_id"`
-	Tail *int   `json:"tail,omitempty" jsonschema:"Recent events from 1 to 200 (default 20)"`
-}
-
-type interruptArgs struct {
-	ID             string `json:"task_id"`
-	RedirectPrompt string `json:"redirect_prompt,omitempty" jsonschema:"New instructions to resume with after interruption"`
-}
-
-type listArgs struct {
-	Filter string `json:"status_filter,omitempty" jsonschema:"all, active (queued or running), or idle"`
-}
-
-type started struct {
+type workerResult struct {
 	ID                  string         `json:"task_id"`
 	Status              manager.Status `json:"status"`
 	Workdir             string         `json:"workdir"`
-	Concurrent          bool           `json:"concurrent_workdir_warning"`
-	Isolated            bool           `json:"isolated,omitempty"`
 	WorktreePath        string         `json:"worktree_path,omitempty"`
 	Branch              string         `json:"branch,omitempty"`
-	NodeID              string         `json:"node_id,omitempty"`
+	NodeIDs             []string       `json:"node_ids,omitempty"`
+	Concurrent          bool           `json:"concurrent_workdir_warning"`
 	ConcurrentNode      bool           `json:"concurrent_node_warning,omitempty"`
 	ConcurrentNodeTasks []string       `json:"concurrent_node_task_ids,omitempty"`
+	ContextWarning      string         `json:"context_warning,omitempty"`
 }
 
-type continued struct {
-	ID         string         `json:"task_id"`
-	SessionID  string         `json:"session_id"`
-	Status     manager.Status `json:"status"`
-	Concurrent bool           `json:"concurrent_workdir_warning"`
+func worker(ctx context.Context, tasks *manager.Manager, args WorkerArgs) (workerResult, error) {
+	var task manager.Snapshot
+	var err error
+	switch {
+	case args.ID == "" || args.ID == "new":
+		if args.Interrupt || args.RedirectPrompt != "" {
+			return workerResult{}, errors.New("interrupt and redirect_prompt require an existing task_id")
+		}
+		task, err = tasks.StartContext(ctx, manager.StartRequest{Workdir: args.Workdir, Prompt: args.Prompt, Title: args.Title,
+			PermissionMode: args.PermissionMode, MaxTurns: args.MaxTurns, SystemPrompt: args.SystemPrompt,
+			Isolate: args.Isolate, BaseBranch: args.BaseBranch, SymlinkPaths: args.SymlinkPaths, NodeID: args.NodeID, NodeIDs: args.NodeIDs})
+	case args.Interrupt:
+		if args.Prompt != "" {
+			return workerResult{}, errors.New("use redirect_prompt with interrupt: true")
+		}
+		var interrupted manager.InterruptResult
+		interrupted, err = tasks.Interrupt(ctx, args.ID, args.RedirectPrompt)
+		if err == nil {
+			var detail manager.Inspection
+			detail, err = tasks.Inspect(args.ID, 0)
+			task = detail.Task
+			task.Status = interrupted.Status
+		}
+	default:
+		if args.RedirectPrompt != "" {
+			return workerResult{}, errors.New("redirect_prompt requires interrupt: true")
+		}
+		task, err = tasks.Continue(args.ID, args.Prompt, args.MaxTurns)
+	}
+	out := workerResult{ID: task.ID, Status: task.Status, Workdir: task.Workdir, WorktreePath: task.WorktreePath,
+		Branch: task.Branch, NodeIDs: task.NodeIDs, Concurrent: task.Concurrent, ConcurrentNode: task.ConcurrentNode,
+		ConcurrentNodeTasks: task.ConcurrentNodeTasks}
+	if task.ContextTrimmed {
+		out.ContextWarning = "Topology context was trimmed. Use topology with this task_id to inspect the contract."
+	}
+	return out, err
 }
 
-type listItem struct {
-	ID          string         `json:"task_id"`
-	Title       string         `json:"title"`
-	Workdir     string         `json:"workdir"`
-	Status      manager.Status `json:"status"`
-	Phase       string         `json:"phase"`
-	CurrentTool string         `json:"current_tool"`
-	ElapsedSec  int64          `json:"elapsed_sec"`
-	Turns       int            `json:"turns"`
-	Isolated    bool           `json:"isolated,omitempty"`
-	NodeID      string         `json:"node_id,omitempty"`
-	Branch      string         `json:"branch,omitempty"`
-	PRStatus    string         `json:"pr_status,omitempty"`
+type waitArgs struct {
+	ID   string   `json:"task_id,omitempty"`
+	IDs  []string `json:"task_ids,omitempty" jsonschema:"Up to 32 task IDs"`
+	Peek bool     `json:"peek,omitempty" jsonschema:"Return current task status immediately without waiting. Omit for normal waiting."`
 }
 
-type listed struct {
-	Tasks []listItem `json:"tasks"`
+type waitResult struct {
+	ID            string                 `json:"task_id"`
+	Status        manager.Status         `json:"status"`
+	TimedOut      bool                   `json:"timed_out"`
+	Phase         string                 `json:"phase,omitempty"`
+	CurrentTool   string                 `json:"current_tool,omitempty"`
+	RecentActions []string               `json:"recent_actions,omitempty"`
+	OtherTasks    []manager.WaitTask     `json:"other_tasks,omitempty"`
+	WorktreePath  string                 `json:"worktree_path,omitempty"`
+	DiffStat      string                 `json:"diff_stat,omitempty"`
+	Submitted     *bool                  `json:"submitted,omitempty"`
+	VerifyStatus  string                 `json:"verify_status,omitempty"`
+	Unresolved    *bool                  `json:"has_unresolved_warnings,omitempty"`
+	WorkerReasons []manager.WorkerReason `json:"worker_reasons,omitempty"`
+	Summary       string                 `json:"summary,omitempty"`
 }
 
-func Register(mux *http.ServeMux, tasks *manager.Manager) {
-	server := newServer(tasks)
+const cacheKeepaliveNext = "Cache keep-alive only. Do not analyze or run any other tool; immediately call wait again with these task_ids."
+
+type keepaliveResult struct {
+	Status       string   `json:"status"`
+	RunningCount int      `json:"running_count"`
+	TaskIDs      []string `json:"task_ids"`
+	Next         string   `json:"next"`
+}
+
+func wait(ctx context.Context, tasks *manager.Manager, req *sdk.CallToolRequest, args waitArgs, heartbeat, cacheKeepalive time.Duration) (any, error) {
+	if (args.ID == "") == (len(args.IDs) == 0) {
+		return nil, errors.New("provide exactly one of task_id or task_ids")
+	}
+	ids := args.IDs
+	if args.ID != "" {
+		ids = []string{args.ID}
+	}
+	timeout := maxWaitSeconds * time.Second
+	if args.Peek {
+		timeout = 0
+	}
+	keepaliveFirst := cacheKeepalive > 0 && cacheKeepalive <= timeout
+	if keepaliveFirst {
+		timeout = cacheKeepalive
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if !args.Peek && req != nil {
+		go func() {
+			start := time.Now()
+			ticker := time.NewTicker(heartbeat)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					if token := req.Params.GetProgressToken(); token != nil {
+						_ = req.Session.NotifyProgress(ctx, &sdk.ProgressNotificationParams{ProgressToken: token,
+							Progress: time.Since(start).Seconds(), Message: "Waiting for worker completion"})
+					} else {
+						ping, stop := context.WithTimeout(ctx, 3*time.Second)
+						_ = req.Session.Ping(ping, nil)
+						stop()
+					}
+				}
+			}
+		}()
+	}
+	result, err := tasks.WaitAny(ctx, ids, timeout)
+	if err != nil {
+		return nil, err
+	}
+	// WaitAny checks for completed rounds before delivering a timeout.
+	if result.TimedOut && keepaliveFirst {
+		return keepaliveResult{"keepalive", len(ids), ids, cacheKeepaliveNext}, nil
+	}
+	out := waitResult{ID: result.ID, Status: result.Status, TimedOut: result.TimedOut, OtherTasks: result.OtherTasks}
+	for i := range out.OtherTasks {
+		out.OtherTasks[i].CurrentTool = runner.Clip(out.OtherTasks[i].CurrentTool, 120)
+	}
+	if result.TimedOut || args.Peek {
+		out.Phase, out.CurrentTool = result.Phase, runner.Clip(result.CurrentTool, 120)
+		for _, action := range result.RecentActions {
+			out.RecentActions = append(out.RecentActions, runner.Clip(action, 120))
+		}
+	}
+	if result.TimedOut {
+		return out, nil
+	}
+	out.WorktreePath = result.WorktreePath
+	if result.Error != "" {
+		out.Summary = runner.Clip(result.Error, 500)
+	}
+	if result.WorktreePath != "" && !args.Peek {
+		out.DiffStat = tasks.WaitDiffStat(ctx, result)
+	}
+	if result.WorktreePath != "" || result.Submission != nil {
+		submitted, unresolved := false, true
+		out.Submitted, out.Unresolved = &submitted, &unresolved
+		if s := result.Submission; s != nil {
+			out.Submitted, out.Unresolved, out.VerifyStatus = &s.Submitted, &s.Unresolved, s.VerifyStatus
+			out.WorkerReasons = append([]manager.WorkerReason(nil), s.Reasons...)
+			for i := range out.WorkerReasons {
+				out.WorkerReasons[i].Reason = runner.Clip(out.WorkerReasons[i].Reason, 500)
+			}
+		}
+	}
+	if out.Summary == "" && (out.Submitted == nil || !*out.Submitted || result.Status == manager.Failed) {
+		out.Summary = runner.Clip(result.FinalResult, 800)
+	}
+	return out, nil
+}
+
+func Register(mux *http.ServeMux, tasks *manager.Manager, cacheKeepalive time.Duration) {
+	registerTransports(mux, newServer(tasks, protocolHeartbeat, cacheKeepalive))
+}
+
+func registerTransports(mux *http.ServeMux, server *sdk.Server) {
 	get := func(*http.Request) *sdk.Server { return server }
-	mux.Handle("/mcp", sdk.NewStreamableHTTPHandler(get, &sdk.StreamableHTTPOptions{
-		SessionTimeout:      time.Hour,
-		MaxRequestBodyBytes: 2 << 20,
-	}))
+	mux.Handle("/mcp", sdk.NewStreamableHTTPHandler(get, &sdk.StreamableHTTPOptions{SessionTimeout: time.Hour, MaxRequestBodyBytes: 2 << 20}))
 	mux.Handle("/sse", sdk.NewSSEHandler(get, &sdk.SSEOptions{MaxRequestBodyBytes: 2 << 20}))
 }
 
-func newServer(tasks *manager.Manager) *sdk.Server {
+// NewToolServer orders the gateway tools after the SDK's name-sorted lookup.
+// Both daemon and stdio serve these five tools on one page.
+func NewToolServer() *sdk.Server {
 	s := sdk.NewServer(&sdk.Implementation{Name: "cc-gateway", Version: Version}, nil)
-	add(s, "task_start", "Start a Claude Code task asynchronously. Node tasks use independent worktrees and report same-node peers for review.", func(ctx context.Context, args startArgs) (started, error) {
-		t, err := tasks.StartContext(ctx, manager.StartRequest{
-			Workdir: args.Workdir, Prompt: args.Prompt, Title: args.Title,
-			PermissionMode: args.PermissionMode, MaxTurns: args.MaxTurns, SystemPrompt: args.SystemPrompt,
-			Isolate: args.Isolate, BaseBranch: args.BaseBranch, SymlinkPaths: args.SymlinkPaths, NodeID: args.NodeID,
-		})
-		return started{t.ID, t.Status, t.Workdir, t.Concurrent, t.Isolated, t.WorktreePath, t.Branch, t.NodeID, t.ConcurrentNode, t.ConcurrentNodeTasks}, err
-	})
-	add(s, "task_continue", "Resume a finished task with a captured session ID.", func(_ context.Context, args continueArgs) (continued, error) {
-		t, err := tasks.Continue(args.ID, args.Prompt, args.MaxTurns)
-		return continued{t.ID, t.SessionID, t.Status, t.Concurrent}, err
-	})
-	add(s, "task_list", "List tasks with an optional status filter.", func(_ context.Context, args listArgs) (listed, error) {
-		switch args.Filter {
-		case "", "all", "active", "idle":
-		default:
-			return listed{}, errors.New("status_filter must be all, active or idle")
-		}
-		snapshots := tasks.List(args.Filter)
-		out := listed{Tasks: make([]listItem, 0, len(snapshots))}
-		for _, t := range snapshots {
-			out.Tasks = append(out.Tasks, listItem{
-				t.ID, t.Title, t.Workdir, t.Status, t.Phase, t.CurrentTool, t.ElapsedSec, t.Turns, t.Isolated, t.NodeID, t.Branch, t.PRStatus,
-			})
-		}
-		return out, nil
-	})
-	add(s, "task_wait", "Wait for one task or the first finished round in task_ids. Batch waits also return the other tasks' progress.", func(ctx context.Context, args waitArgs) (manager.WaitResult, error) {
-		if (args.ID == "") == (len(args.IDs) == 0) {
-			return manager.WaitResult{}, errors.New("specify exactly one of task_id or task_ids")
-		}
-		seconds := 25
-		if args.Timeout != nil {
-			if *args.Timeout < 0 {
-				return manager.WaitResult{}, errors.New("timeout_sec must be non-negative")
+	order := []string{"topology", "worker", "wait", "verify", "merge"}
+	s.AddReceivingMiddleware(func(next sdk.MethodHandler) sdk.MethodHandler {
+		return func(ctx context.Context, method string, req sdk.Request) (sdk.Result, error) {
+			result, err := next(ctx, method, req)
+			if list, ok := result.(*sdk.ListToolsResult); method == "tools/list" && ok && list != nil {
+				out := *list
+				out.Tools = slices.Clone(list.Tools)
+				slices.SortStableFunc(out.Tools, func(a, b *sdk.Tool) int {
+					return cmp.Compare(slices.Index(order, a.Name), slices.Index(order, b.Name))
+				})
+				return &out, err
 			}
-			seconds = min(*args.Timeout, 55)
+			return result, err
 		}
-		ids := args.IDs
-		if args.ID != "" {
-			ids = []string{args.ID}
-		}
-		out, err := tasks.WaitAny(ctx, ids, time.Duration(seconds)*time.Second)
-		if out.TimedOut {
-			out.FinalResult = ""
-		}
-		return out, err
 	})
-	add(s, "task_inspect", "Read the latest structured events and task state.", func(_ context.Context, args inspectArgs) (manager.Inspection, error) {
-		tail := 20
-		if args.Tail != nil {
-			if *args.Tail <= 0 {
-				return manager.Inspection{}, errors.New("tail must be positive")
-			}
-			tail = min(*args.Tail, manager.EventLimit)
-		}
-		out, err := tasks.Inspect(args.ID, tail)
-		limit := 720
-		if len(out.Events) > 0 {
-			limit = min(limit, 7200/len(out.Events))
-		}
-		for i := range out.Events {
-			out.Events[i].Summary = runner.Clip(out.Events[i].Summary, limit)
-			out.Events[i].Tool = runner.Clip(out.Events[i].Tool, limit)
-		}
-		return out, err
+	return s
+}
+
+func newServer(tasks *manager.Manager, heartbeat, cacheKeepalive time.Duration) *sdk.Server {
+	s := NewToolServer()
+	registerTopology(s, tasks)
+	add(s, "worker", "cc-gateway: Start or resume a task. An active round requires interrupt: true to stop or redirect.", func(ctx context.Context, _ *sdk.CallToolRequest, in WorkerArgs) (workerResult, error) {
+		return worker(ctx, tasks, in)
 	})
-	add(s, "task_interrupt", "Stop an active round. If supplied, resume its session with redirect_prompt after the process exits.", func(ctx context.Context, args interruptArgs) (manager.InterruptResult, error) {
-		return tasks.Interrupt(ctx, args.ID, args.RedirectPrompt)
+	add(s, "wait", "cc-gateway: Wait for a finished task and its submission for up to 600s, with automatic keepalive after 220s by default. On keepalive, immediately call wait again with the returned task_ids. Use peek: true only to inspect current status immediately.", func(ctx context.Context, req *sdk.CallToolRequest, in waitArgs) (any, error) {
+		return wait(ctx, tasks, req, in, heartbeat, cacheKeepalive)
 	})
 	registerReview(s, tasks)
 	return s
 }
 
-func add[In, Out any](s *sdk.Server, name, description string, invoke func(context.Context, In) (Out, error)) {
-	sdk.AddTool(s, &sdk.Tool{Name: name, Description: description}, func(ctx context.Context, _ *sdk.CallToolRequest, in In) (*sdk.CallToolResult, any, error) {
-		out, err := invoke(ctx, in)
+func add[In, Out any](s *sdk.Server, name, description string, invoke func(context.Context, *sdk.CallToolRequest, In) (Out, error)) {
+	sdk.AddTool(s, &sdk.Tool{Name: name, Description: description}, func(ctx context.Context, req *sdk.CallToolRequest, in In) (*sdk.CallToolResult, any, error) {
+		out, err := invoke(ctx, req, in)
 		if err != nil {
-			message := runner.Clip(err.Error(), 512)
-			data, _ := json.Marshal(map[string]string{"error": message})
+			data, _ := json.Marshal(map[string]string{"error": runner.Clip(err.Error(), 512)})
 			return &sdk.CallToolResult{IsError: true, StructuredContent: json.RawMessage(data),
 				Content: []sdk.Content{&sdk.TextContent{Text: string(data)}}}, nil, nil
 		}

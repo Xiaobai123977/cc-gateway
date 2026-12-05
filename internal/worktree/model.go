@@ -15,6 +15,7 @@ type Workspace struct {
 	BaseCommit  string   `json:"base_commit"`
 	RunDir      string   `json:"run_dir"`
 	LinkedPaths []string `json:"symlink_paths,omitempty"`
+	WorkerHook  bool     `json:"worker_hook,omitempty"`
 }
 
 type Change struct {
@@ -38,10 +39,29 @@ type Diff struct {
 }
 
 type MergeResult struct {
-	Status           string   `json:"status"`
-	Commit           string   `json:"merge_commit,omitempty"`
-	ConflictingFiles []string `json:"conflicting_files,omitempty"`
-	ConflictSummary  string   `json:"conflict_summary,omitempty"`
+	Status           string       `json:"status"`
+	Commit           string       `json:"merge_commit,omitempty"`
+	ConflictingFiles []string     `json:"conflicting_files,omitempty"`
+	ConflictSummary  string       `json:"conflict_summary,omitempty"`
+	Files            []MergedFile `json:"-"`
+	FilesTotal       int          `json:"-"`
+}
+
+type MergedFile struct {
+	Path    string `json:"path"`
+	Status  string `json:"status"`
+	Added   int    `json:"added"`
+	Deleted int    `json:"deleted"`
+}
+
+type MergedTree struct {
+	Dir, Hash string
+}
+
+type MergeChecks struct {
+	VerifyTask      func() error
+	PrepareProbe    func(context.Context, MergedTree) (string, error)
+	VerifyCandidate func(context.Context, MergedTree) error
 }
 
 type Engine interface {
@@ -49,6 +69,6 @@ type Engine interface {
 	Create(context.Context, Repo, string, []string) (Workspace, error)
 	Diff(context.Context, Workspace, int, func(string)) (Diff, error)
 	AutoCommit(context.Context, Workspace, string) error
-	Merge(context.Context, Workspace, string, func() error, func(context.Context, string) error) (MergeResult, error)
+	Merge(context.Context, Workspace, string, MergeChecks) (MergeResult, error)
 	Cleanup(context.Context, Workspace, bool) error
 }

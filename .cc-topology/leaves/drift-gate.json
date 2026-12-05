@@ -1,0 +1,230 @@
+{
+  "parent": "drift-gate",
+  "nodes": [
+    {
+      "id": "drift-gate-gate-model",
+      "name": "gate/model.go 告警与报告模型",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/gate/model.go",
+          "symbols": [
+            "Report",
+            "WarningSummary",
+            "WarningDisposition",
+            "Warning",
+            "Report.Warn",
+            "Report.ApplyDispositions",
+            "Report.TrustProbeWarnings",
+            "Warning.Persistable",
+            "Warning.WaiverExpired",
+            "Checker"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "drift-gate-gate-review",
+      "name": "gate/check.go 变更审查与锚点校验",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/gate/check.go",
+          "symbols": [
+            "Gate",
+            "Gate.Review",
+            "Gate.ReviewNodes",
+            "check",
+            "Report.AddConflict",
+            "ReadTopology",
+            "checkAnchors",
+            "signatures",
+            "goDeclarations"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "drift-gate-gate-verify",
+      "name": "gate/verify.go 验收计划执行",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/gate/verify.go",
+          "symbols": [
+            "RunVerification",
+            "executeStep",
+            "failureDigest",
+            "PlanHash",
+            "ExecutionKey",
+            "VerificationEnvironment",
+            "Report.SetStaticChecks",
+            "Report.UpdateVerificationWarnings",
+            "Report.CopyVerificationWarnings",
+            "LogPath"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "drift-gate-subprocess-tree",
+      "name": "subprocess/tree*.go 进程树托管",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/subprocess/tree.go",
+          "symbols": [
+            "RunTree"
+          ]
+        },
+        {
+          "path": "internal/subprocess/tree_unix.go",
+          "symbols": [
+            "Shell",
+            "startTree"
+          ]
+        },
+        {
+          "path": "internal/subprocess/tree_windows.go",
+          "symbols": [
+            "Shell",
+            "startTree",
+            "attachAndResume"
+          ]
+        },
+        {
+          "path": "internal/subprocess/window_windows.go",
+          "symbols": [
+            "HideWindow"
+          ]
+        },
+        {
+          "path": "internal/subprocess/window_other.go",
+          "symbols": [
+            "HideWindow"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "drift-gate-check-go-signature",
+      "name": "signature",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/gate/check.go",
+          "symbols": [
+            "signature",
+            "signatureKey",
+            "signatures.line",
+            "signatures.lines",
+            "reviewTarget",
+            "openRegular"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "drift-gate-check-go-openrootregular",
+      "name": "openRootRegular",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/gate/check.go",
+          "symbols": [
+            "openRootRegular",
+            "anchorCheck",
+            "anchorFile",
+            "anchorKey",
+            "anchorFailure",
+            "anchorFailure.target"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "drift-gate-check-go-anchorownerid",
+      "name": "anchorOwnerID",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/gate/check.go",
+          "symbols": [
+            "anchorOwnerID",
+            "_"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "drift-gate-model-go-warningid",
+      "name": "warningID",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/gate/model.go",
+          "symbols": [
+            "warningID",
+            "Report.warn",
+            "expiredWaiver",
+            "Check",
+            "StepResult"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "drift-gate-verify-go-report-matches",
+      "name": "Report.Matches",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/gate/verify.go",
+          "symbols": [
+            "Report.Matches",
+            "stepDirectory"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "drift-gate-tree-windows-go-resumethread",
+      "name": "resumeThread",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/subprocess/tree_windows.go",
+          "symbols": [
+            "resumeThread"
+          ]
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "drift-gate->git-worktree@control#43",
+      "from": "drift-gate-gate-review",
+      "to": "git-worktree-worktree-diff",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "获取完整变更集"
+    },
+    {
+      "id": "drift-gate->topology-engine@data#44",
+      "from": "drift-gate-gate-review",
+      "to": "topology-engine-topo-diagnostics",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "校验候选拓扑和锚点，匹配台账豁免"
+    },
+    {
+      "id": "drift-gate-gate-verify->drift-gate-subprocess-tree@control",
+      "from": "drift-gate-gate-verify",
+      "to": "drift-gate-subprocess-tree",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "执行验收步骤并管理子进程树"
+    }
+  ]
+}

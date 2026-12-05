@@ -35,6 +35,13 @@
 .crumb-divider { color: var(--muted); user-select: none; }
 .current-crumb { color: var(--text); font-weight: 600; }
 .topology-tools { display: flex; align-items: center; gap: 5px; flex: none; }
+.topology-search { position: relative; inline-size: clamp(105px, 20vw, 220px); }
+.topology-search input { inline-size: 100%; min-inline-size: 0; }
+.topology-search-results { position: absolute; z-index: 5; inset-inline-end: 0; inset-block-start: calc(100% + 4px); inline-size: min(330px, 85vw); max-block-size: 300px; overflow: auto; background: Canvas; color: CanvasText; border: 1px solid GrayText; border-radius: 6px; }
+.topology-search-results p { padding: 8px; margin: 0; }
+.topology-search-hit { display: block; width: 100%; padding: 7px 9px; text-align: start; overflow-wrap: anywhere; border: 0; background: transparent; color: inherit; }
+.topology-search-hit:hover, .topology-search-hit:focus-visible { background: Highlight; color: HighlightText; }
+.topology-search-hit small { display: block; }
 .topo-action { display: inline-flex; gap: 6px; align-items: center; justify-content: center; white-space: nowrap; }
 .topo-action .icon, .topology-tools .icon { width: 14px; height: 14px; }
 .topology-workspace {

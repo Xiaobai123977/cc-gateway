@@ -58,6 +58,43 @@ func TestFlowDeadEnd(t *testing.T) {
 	}
 }
 
+func TestLeafGranularityArchitectureAndCodeDiagnostics(t *testing.T) {
+	for _, granularity := range []string{"leaf", "standard", ""} {
+		t.Run(granularity, func(t *testing.T) {
+			tree := &Topology{
+				Granularity: granularity,
+				Nodes: []Node{
+					{ID: "root-code", Name: "Root", Kind: "code"},
+					{ID: "root-flow", Name: "Receiver.Listen", Anchors: []Anchor{{Path: "receiver.go", Symbols: []string{"Receiver.Listen"}}}},
+					{ID: "container", Name: "网关模块", Kind: "file", Children: []Node{
+						{ID: "method", Name: "Receiver.Listen", Anchors: []Anchor{{Path: "receiver.go", Symbols: []string{"Receiver.Listen"}}}},
+						{ID: "block", Name: "script.sh:2-7", Anchors: []Anchor{{Path: "script.sh", Lines: [][2]int{{2, 7}}}}},
+						{ID: "small-file", Name: "helper.go", Kind: "file", Anchors: []Anchor{{Path: "helper.go"}}},
+						{ID: "business", Name: "登录", Kind: "service", Anchors: []Anchor{{Path: "login.go"}}},
+					}},
+				},
+				Edges: []Edge{{From: "external", To: "root-flow"}, {From: "external", To: "method"}},
+			}
+			want := []string{
+				"business:isolated_node", "business:vague_summary", "container:vague_summary",
+				"root-code:isolated_node", "root-code:vague_summary", "root-flow:flow_dead_end", "root-flow:vague_summary",
+			}
+			if granularity != "leaf" {
+				want = append(want, "block:isolated_node", "block:vague_summary", "method:flow_dead_end", "method:vague_summary", "small-file:isolated_node", "small-file:vague_summary")
+			}
+			var got []string
+			for _, diagnostic := range Diagnose(tree, "") {
+				got = append(got, diagnostic.NodeID+":"+diagnostic.Code)
+			}
+			slices.Sort(want)
+			slices.Sort(got)
+			if !slices.Equal(got, want) {
+				t.Fatalf("diagnostics = %v; want %v", got, want)
+			}
+		})
+	}
+}
+
 func TestOptionalDynamicProbe(t *testing.T) {
 	probed := &ProbeSpec{Status: "probed", Note: "curl returned HTTP 200"}
 	unprobeable := &ProbeSpec{Status: "unprobeable", Note: "requires an interactive desktop"}
@@ -65,7 +102,6 @@ func TestOptionalDynamicProbe(t *testing.T) {
 		name string
 		node Node
 		edge Edge
-		warn bool
 	}{
 		{name: "incoming", edge: Edge{From: "outside", To: "target", Layer: "wiring"}},
 		{name: "outgoing", edge: Edge{From: "target", To: "outside"}},
@@ -73,8 +109,8 @@ func TestOptionalDynamicProbe(t *testing.T) {
 		{name: "legacy boundary", edge: Edge{From: "target", To: "external"}},
 		{name: "explicit dynamic", node: Node{Meta: map[string]any{"dynamic": true}}},
 		{name: "boolean required", node: Node{Meta: map[string]any{"dynamic": "true"}}},
-		{name: "empty note", node: Node{Probe: &ProbeSpec{Status: "unprobeable", Note: " \t \n"}}, edge: Edge{From: "target", To: "outside"}, warn: true},
-		{name: "invalid status", node: Node{Probe: &ProbeSpec{Status: "pending", Note: "result"}}, edge: Edge{From: "target", To: "outside"}, warn: true},
+		{name: "empty note", node: Node{Probe: &ProbeSpec{Status: "unprobeable", Note: " \t \n"}}, edge: Edge{From: "target", To: "outside"}},
+		{name: "invalid status", node: Node{Probe: &ProbeSpec{Status: "pending", Note: "result"}}, edge: Edge{From: "target", To: "outside"}},
 		{name: "probed", node: Node{Probe: probed}, edge: Edge{From: "target", To: "outside"}},
 		{name: "unprobeable", node: Node{Probe: unprobeable}, edge: Edge{From: "target", To: "outside"}},
 		{name: "internal peer", edge: Edge{From: "target", To: "internal"}},
@@ -95,14 +131,8 @@ func TestOptionalDynamicProbe(t *testing.T) {
 				t.Fatal(err)
 			}
 			matches := slices.DeleteFunc(Diagnose(tree, ""), func(d Diagnostic) bool { return d.Code != "invalid_probe" })
-			if !tt.warn {
-				if len(matches) != 0 {
-					t.Fatalf("unexpected diagnostics: %+v", matches)
-				}
-				return
-			}
-			if len(matches) != 1 || matches[0].NodeID != "target" {
-				t.Fatalf("invalid probe diagnostics: %+v", matches)
+			if len(matches) != 0 {
+				t.Fatalf("presentation data produced diagnostics: %+v", matches)
 			}
 		})
 	}
@@ -115,13 +145,13 @@ func TestProbeDecoding(t *testing.T) {
 		{YAMLFile, "nodes:\n  - id: cli\n    type: process\n    name: CLI\n    probe: {status: probed, note: help exited 0}\n"},
 	} {
 		tree := readDocument(t, tt.file, tt.document)
-		if got := tree.Nodes[0].Probe; !got.valid() || got.Note != "help exited 0" {
+		if got := tree.Nodes[0].Probe; !got.Valid() || got.Note != "help exited 0" {
 			t.Fatalf("decoded probe: %+v", got)
 		}
 	}
 }
 
-func TestRepositoryProbeDeclarations(t *testing.T) {
+func TestSelfTopologyDiagnostics(t *testing.T) {
 	tree, err := Load("../..")
 	if err != nil {
 		t.Fatal(err)
@@ -129,10 +159,8 @@ func TestRepositoryProbeDeclarations(t *testing.T) {
 	if err := tree.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	for _, d := range Diagnose(tree, "../..") {
-		if d.Code == "invalid_probe" {
-			t.Errorf("%s: %s", d.NodeID, d.Message)
-		}
+	if diagnostics := Diagnose(tree, "../.."); len(diagnostics) != 0 {
+		t.Fatalf("self topology produced diagnostics: %+v", diagnostics)
 	}
 }
 
@@ -171,7 +199,7 @@ func TestUnclaimedSiblingFile(t *testing.T) {
 			t.Fatalf("got %+v, want %v", got, want)
 		}
 	}
-	check(root, "src/pkg/foo.spec.js", "src/pkg/foo_linux.go", "src/pkg/foo_test.go")
+	check(root, "src/pkg/foo_linux.go")
 	check("")
 	check(filepath.Join(root, "missing"))
 

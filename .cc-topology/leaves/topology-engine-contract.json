@@ -1,0 +1,169 @@
+{
+  "parent": "topology-engine",
+  "nodes": [
+    {
+      "id": "topology-engine-topo-contract",
+      "name": "topology.go BuildTaskContext",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/topology/topology.go",
+          "symbols": [
+            "Topology.BuildTaskContext",
+            "Topology.BuildNodeContext",
+            "Contract.WithoutProbes",
+            "StripTaskPromptProbes",
+            "trimContextNodes",
+            "trimContextNode",
+            "subtreeIDs",
+            "externalBoundaryName",
+            "taskContextHeader",
+            "legacyTaskContextHeader"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "topology-engine-topo-verify-plan",
+      "name": "verify.go ResolveTaskVerifyPlan",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/topology/verify.go",
+          "symbols": [
+            "VerifySpec",
+            "VerifyStep",
+            "VerifyStep.CommandKey",
+            "VerifyStep.Timeout",
+            "VerifyStep.IsRequired",
+            "VerifySpec.validate",
+            "ValidateVerifySteps",
+            "MaxVerifySteps",
+            "Topology.ResolveTaskVerifyPlan",
+            "Topology.ResolveVerifyPlan",
+            "Topology.RootVerifyPlan",
+            "CombineVerifyPlans"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "topology-engine-topo-scope",
+      "name": "scope.go TaskScope,PathOwners",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/topology/scope.go",
+          "symbols": [
+            "Scope",
+            "AnchoredScope",
+            "Topology.TaskScope",
+            "Contract.Scope",
+            "Scope.allow",
+            "Scope.Contains",
+            "Scope.matches",
+            "Scope.ContainsPackageTest",
+            "PathOwners",
+            "BoundNodes",
+            "DownstreamNodes",
+            "IsTestPath",
+            "NormalizeNodeIDs"
+          ]
+        },
+        {
+          "path": "internal/topology/topology.go",
+          "symbols": [
+            "Anchors",
+            "ValidateRelative"
+          ]
+        },
+        {
+          "path": "internal/topology/scope.go",
+          "symbols": [
+            "Scope.allowTopology",
+            "Topology.taskTopologyPaths",
+            "Topology.otherShards"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "topology-engine-topo-diagnostics",
+      "name": "diagnostics.go Diagnose",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/topology/diagnostics.go",
+          "symbols": [
+            "Diagnostic",
+            "Diagnose",
+            "deepCodeLeaves",
+            "qualityDiagnostics",
+            "siblingDiagnostics",
+            "terminal"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "topology-engine-topo-source",
+      "name": "source.go ParseSource,GoDeclarations",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/topology/source.go",
+          "symbols": [
+            "Source",
+            "sourceDeclaration",
+            "ParseSource",
+            "Source.SymbolSpans",
+            "Source.SymbolAt",
+            "GoDeclarations",
+            "parseGo",
+            "goSymbolSpans",
+            "specDoc",
+            "receiverName",
+            "Source.classifyGo",
+            "textDeclarations",
+            "shellFunction",
+            "typedFunction",
+            "Source.classifyText",
+            "sourceMask",
+            "sourceMask.clean",
+            "braceEnd",
+            "indentationEnd",
+            "IsSourcePath"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "topology-engine-topo-probe-ledger",
+      "name": "probe.go LoadProbeDocument,SaveProbeDocument",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/topology/probe.go",
+          "symbols": [
+            "ProbeDocument",
+            "ProbeWarning",
+            "DecodeProbeDocument",
+            "ProbeWarning.valid",
+            "LoadProbeDocument",
+            "SaveProbeDocument"
+          ]
+        },
+        {
+          "path": "internal/topology/probe.go",
+          "symbols": [
+            "ProbePathForLayout",
+            "ActiveProbePath",
+            "activeProbePath",
+            "SaveProbeDocumentAt",
+            "saveProbe"
+          ]
+        }
+      ]
+    }
+  ]
+}

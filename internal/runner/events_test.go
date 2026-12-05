@@ -49,6 +49,24 @@ not-json
 	}
 }
 
+func TestParseClaudeStringMessages(t *testing.T) {
+	source := `
+{"type":"system","subtype":"permission_denied","message":"Edit requires approval"}
+{"type":"system","subtype":"status","message":"Routine notice"}
+{"type":"assistant","message":{"id":"msg1","content":[{"type":"text","text":"I am blocked"}]}}
+{"type":"result","subtype":"success","result":"Permission blocked the edit"}
+`
+	var events []Event
+	if err := Parse(strings.NewReader(source), func(event Event) { events = append(events, event) }); err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 4 || events[0].Kind != Error || events[0].Summary != "permission_denied: Edit requires approval" ||
+		events[1].Kind != Turn || events[2].Kind != Text || events[2].Summary != "I am blocked" ||
+		events[3].Kind != Result || events[3].Summary != "Permission blocked the edit" {
+		t.Fatalf("unexpected events: %+v", events)
+	}
+}
+
 func TestParsePublishesPartialTextWhileStreamIsOpen(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		reader, writer := io.Pipe()

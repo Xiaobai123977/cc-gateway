@@ -18,7 +18,7 @@ const topologyPage = (() => {
   const edgeKey = (edge) => (edge.rolled_up ? "rollup:" : "edge:") + edge.id;
   const legacyEdgeKey = (edge) => JSON.stringify([edge.from, edge.to, edge.label || ""]);
   const edgeLabel = (edge) => edge.label || graph.legend.edge_layers[edge.layer]?.label || edge.layer;
-  const peerName = (key) => graph.nodes.get(key)?.name || (key === "external" ? "外部" : key);
+  const peerName = (key) => graph.nodes.get(key)?.name || graph.peers.get(key)?.name || (key === "external" ? "外部" : key);
   const noteKey = ({ kind, key }) => kind + ":" + key;
   const storageKey = (type, ...parts) => "cc-gateway.topology." + type + "." + JSON.stringify(parts);
   const path = id("path");
@@ -35,6 +35,11 @@ const topologyPage = (() => {
     vague_summary: "职责说明不完整",
     isolated_node: "孤立节点",
     unmatched_anchor: "锚点无匹配文件",
+    unowned_file: "未归属文件",
+    unowned_lines: "未归属代码段",
+    coarse_leaf_file: "叶子粒度过粗",
+    multiple_topology_files: "存在多份拓扑文件",
+    legacy_probe_file: "存在旧版台账文件",
   };
   let graph;
   let navigation = 0;
@@ -49,51 +54,60 @@ const topologyPage = (() => {
   let currentRequest;
   let reposRequest = 0;
   let feedbackTimer;
+  let inspectorRequest;
+  let searchRequest;
+  let searchTimer;
   const canvas = new TopologyCanvas(id("canvas"), id("zoom"), { select, drill, save: savePositions });
 
   function buildGraph(data) {
-    const nodes = new Map();
-    const edges = new Map();
-    const legacy = new Map();
-    const incident = new Map();
+    const model = { nodes: new Map(), peers: new Map(), edges: new Map(), legacy: new Map(),
+      diagnostics: new Map(), details: new Map(), levels: new Map(), legend: data.legend };
+    rememberLevel(model, "", data);
+    return model;
+  }
+
+  function rememberLevel(model, key, data) {
+    model.levels.set(key, data);
+    let parent = "";
+    for (const ancestor of data.ancestors || []) {
+      if (!model.nodes.has(ancestor.id)) model.nodes.set(ancestor.id, { ...ancestor, parent });
+      parent = ancestor.id;
+    }
+    if (data.node) {
+      model.nodes.set(data.node.id, { ...data.node, parent });
+      model.details.set(data.node.id, data);
+    }
+    for (const node of data.nodes || []) model.nodes.set(node.id, { ...node, parent: key });
+    for (const [id, peer] of Object.entries(data.peer_names || {})) model.peers.set(id, peer);
     const diagnostics = new Map();
     for (const warning of data.diagnostics || []) {
       const key = warning.node_id || warning.target;
       if (!diagnostics.has(key)) diagnostics.set(key, []);
       diagnostics.get(key).push(warning);
     }
-    const index = (items, parent) => {
-      const indexed = [];
-      for (const node of items) {
-        if (!node.id?.trim() || nodes.has(node.id)) continue;
-        const item = { ...node, parent, children: [] };
-        nodes.set(node.id, item);
-        item.children = index(node.children || [], node.id);
-        indexed.push(item);
-      }
-      return indexed;
-    };
-    const roots = index(data.nodes, "");
-    for (const edge of data.related_edges || []) {
-      edges.set(edgeKey(edge), edge);
+    for (const [id, warnings] of diagnostics) model.diagnostics.set(id, warnings);
+    const related = [...(data.related_edges || []), ...(data.edges || []).flatMap(edge => edge.underlying_edges || [edge])];
+    for (const edge of related) {
+      model.edges.set(edgeKey(edge), edge);
       const oldKey = legacyEdgeKey(edge);
-      if (!legacy.has(oldKey)) legacy.set(oldKey, edge);
-      for (const endpoint of [edge.from, edge.to]) {
-        if (!incident.has(endpoint)) incident.set(endpoint, []);
-        incident.get(endpoint).push(edge);
-      }
+      if (!model.legacy.has(oldKey)) model.legacy.set(oldKey, edge);
     }
-    return { roots, nodes, edges, legacy, incident, diagnostics, legend: data.legend, levels: new Map([["", data]]) };
   }
 
+  async function requestLevel(nodeID, signal) {
+    const query = new URLSearchParams({workdir, node_id: nodeID, depth: "1"});
+    const response = await fetch("/api/topology?" + query, {signal});
+    const data = await response.json();
+    if (!response.ok || !data.valid) throw new Error(data.error || data.validation_errors?.join(" · ") || "无法读取当前层级");
+    return data;
+  }
   function graphAtLevel() {
     const projection = graph.levels.get(level);
-    const layer = level ? graph.nodes.get(level).children : graph.roots;
+    const layer = projection.nodes || [];
     const local = new Set(layer.map((node) => node.id));
-    const isolated = (node) => !graph.incident.has(node.id) && node.children.every(isolated);
     const nodes = layer.map((node) => ({
       key: "node:" + node.id, id: node.id, name: node.name, style: graph.legend.node_kinds?.[node.kind],
-      count: node.children.length, warning: isolated(node) ? "孤立节点：无任何连线" : "",
+      count: node.child_count, warning: node.isolated ? "孤立节点：无任何连线" : "",
       width: 210, height: 64,
     }));
     const boundaries = new Map((projection.boundary_nodes || []).map((node) => [node.id, node]));
@@ -106,7 +120,7 @@ const topologyPage = (() => {
         stubs.set(key, stubKey);
         nodes.push({
           key: stubKey, id: key, name: boundary?.name || peerName(key), side,
-          style: graph.legend.node_kinds?.[boundary?.kind], selectable: graph.nodes.has(key),
+          style: graph.legend.node_kinds?.[boundary?.kind], selectable: key !== "external",
           width: 145, height: 36,
         });
       }
@@ -189,12 +203,17 @@ const topologyPage = (() => {
   async function load(dir, fromChip = false) {
     if (!dir.trim()) return;
     currentRequest?.abort();
+    searchRequest?.abort();
+    inspectorRequest?.abort();
+    clearTimeout(searchTimer);
+    id("search").value = "";
+    id("search-results").hidden = true;
     const request = new AbortController();
     currentRequest = request;
     path.value = dir;
     status("正在读取拓扑…");
     try {
-      const query = new URLSearchParams({ workdir: dir, full: "1" });
+      const query = new URLSearchParams({ workdir: dir, depth: "1" });
       const response = await fetch("/api/topology?" + query, { signal: request.signal });
       const data = await response.json();
       if (request !== currentRequest) return;
@@ -215,7 +234,7 @@ const topologyPage = (() => {
       await renderLevel("");
       if (request !== currentRequest) return;
       status(response.headers.get("X-CC-Recent-Repos") ? "已加载拓扑，最近仓库保存失败" : "");
-      if (sameRepo && graph.nodes.get(priorLevel)?.children.length) await renderLevel(priorLevel);
+      if (sameRepo && priorLevel) await renderLevel(priorLevel);
       await refreshRepos();
     } catch (error) {
       if (request !== currentRequest) return;
@@ -260,12 +279,9 @@ const topologyPage = (() => {
     const model = graph;
     if (!model.levels.has(next)) {
       try {
-        const query = new URLSearchParams({ workdir, node_id: next, depth: "1" });
-        const response = await fetch("/api/topology?" + query);
-        const data = await response.json();
+        const data = await requestLevel(next);
         if (graph !== model || request !== navigation) return false;
-        if (!response.ok || !data.valid) throw new Error(data.error || data.validation_errors?.join(" · ") || "无法读取当前层级");
-        model.levels.set(next, data);
+        rememberLevel(model, next, data);
       } catch (error) {
         if (graph === model && request === navigation) status(error.message, true);
         return false;
@@ -284,9 +300,9 @@ const topologyPage = (() => {
       }
       selection = representative ? { kind: "edge", key: edgeKey(representative) } : null;
     }
-    const crumbs = [];
-    for (let node = graph.nodes.get(level); node; node = graph.nodes.get(node.parent)) crumbs.unshift([node.id, node.name]);
-    crumbs.unshift(["", workdir]);
+    const data = model.levels.get(level);
+    const crumbs = [["", workdir], ...(data.ancestors || []).map(node => [node.id,node.name])];
+    if (data.node) crumbs.push([data.node.id,data.node.name]);
     id("crumbs").replaceChildren(...crumbs.flatMap(([key, name], i) => {
       const item = i === crumbs.length - 1 ? element("span", name, "current-crumb") : button(name, "crumb-button");
       item.title = name;
@@ -302,14 +318,27 @@ const topologyPage = (() => {
   }
 
   function drill(key) {
-    if (graph.nodes.get(key)?.children.length) renderLevel(key);
+    const node = graph.nodes.get(key);
+    if (node?.has_children || node?.child_count > 0) renderLevel(key);
   }
 
   function select(kind, key) {
+    inspectorRequest?.abort();
     selected = kind ? { kind, key } : null;
     showBasket(false);
     id("annotation").value = "";
-    renderInspector();
+    if (kind === "node" && !graph.details.has(key)) {
+      const request = new AbortController();
+      const model = graph;
+      inspectorRequest = request;
+      id("inspector-empty").hidden = false;
+      id("inspector-detail").hidden = true;
+      requestLevel(key, request.signal).then(data => {
+        if (request.signal.aborted || graph !== model) return;
+        rememberLevel(model, key, data);
+        renderInspector();
+      }).catch(error => { if (!request.signal.aborted && graph === model) status(error.message,true); });
+    } else renderInspector();
     mark();
   }
 
@@ -329,9 +358,11 @@ const topologyPage = (() => {
     active = new Map();
     if (snapshot) {
       for (const task of snapshot) {
-        if (!task.node_id || !Object.hasOwn(labelForStatus, task.status) || repoKey(task.repo_root || "") !== repoKey(workdir)) continue;
-        if (!active.has(task.node_id)) active.set(task.node_id, []);
-        active.get(task.node_id).push(task);
+        if (!Object.hasOwn(labelForStatus, task.status) || repoKey(task.repo_root || "") !== repoKey(workdir)) continue;
+        for (const nodeId of (task.node_ids?.length ? task.node_ids : task.node_id ? [task.node_id] : [])) {
+          if (!active.has(nodeId)) active.set(nodeId, []);
+          active.get(nodeId).push(task);
+        }
       }
     } else {
       for (const node of graph.nodes.values()) if (node.occupied) active.set(node.id, []);
@@ -400,15 +431,14 @@ const topologyPage = (() => {
     tasks.dataset.nodeId = node.id;
     const reviews = element("div", undefined, "topology-task-reviews");
     reviews.dataset.nodeId = node.id;
-    const subtree = new Set();
-    const visit = (item) => { subtree.add(item.id); item.children.forEach(visit); };
-    visit(node);
-    const related = new Set([...subtree].flatMap((key) => graph.incident.get(key) || []));
+    const detail = graph.details.get(node.id);
+    const related = detail?.related_edges || [];
+    const inside = detail?.related_inside || {};
     const inbound = [], outbound = [], roundtrip = [], internal = [];
     for (const edge of related) {
       if (edge.direction === "roundtrip") roundtrip.push(edgeItem(edge));
-      else if (subtree.has(edge.from) && subtree.has(edge.to)) internal.push(edgeItem(edge));
-      else if (subtree.has(edge.to)) inbound.push(edgeItem(edge));
+      else if (Object.hasOwn(inside, edge.from) && Object.hasOwn(inside, edge.to)) internal.push(edgeItem(edge));
+      else if (Object.hasOwn(inside, edge.to)) inbound.push(edgeItem(edge));
       else outbound.push(edgeItem(edge));
     }
     const diagnostics = diagnosticItems([node.id]);
@@ -422,7 +452,10 @@ const topologyPage = (() => {
       contractSection("往返连线", roundtrip),
       contractSection("内部连线", internal),
       contractSection("诊断", diagnostics),
-      contractSection("代码锚点", anchors.map((anchor) => flowContract(anchor.path, [...(anchor.symbols || []), ...(anchor.note ? [anchor.note] : [])]))),
+      contractSection("所属文件", node.source_file ? [contractText(node.source_file)] : []),
+      contractSection("挂载分片", node.has_children ? (node.shards || []).map(contractText) : []),
+      contractSection("代码锚点", anchors.map((anchor) => flowContract(anchor.path, [...(anchor.symbols || []),
+        ...(anchor.lines || []).map(([start,end]) => start === end ? `L${start}` : `L${start}-${end}`), ...(anchor.note ? [anchor.note] : [])]))),
       contractSection("验收步骤", (verify?.steps || []).map((step) => flowContract(step.name, [
         step.command || JSON.stringify(step.argv),
         [step.workdir_rel || ".", (step.timeout_sec ?? 60) + " 秒", step.required === false ? "可选" : "必需"].join(" · "),
@@ -456,6 +489,7 @@ const topologyPage = (() => {
     if (!selected) return;
     const node = selected.kind === "node" ? graph.nodes.get(selected.key) : null;
     const edge = node ? null : findEdge(selected);
+    if (!node && !edge) return;
     const kind = id("selection-kind");
     const style = node ? graph.legend.node_kinds?.[node.kind] : graph.legend.edge_layers[edge.layer];
     kind.textContent = style?.label || (node ? "节点" : "连线");
@@ -569,20 +603,63 @@ const topologyPage = (() => {
   async function locate(note) {
     let next = note.level ?? "";
     if (note.kind === "node") {
+      if (!graph.details.has(note.key) && !graph.nodes.get(note.key)?.child_count && !graph.levels.get(next)?.nodes.some(node => node.id === note.key)) {
+        const model = graph;
+        const request = ++navigation;
+        try {
+          const data = await requestLevel(note.key);
+          if (graph !== model || request !== navigation) return;
+          rememberLevel(model, note.key, data);
+        } catch {
+          if (graph === model && request === navigation) notify("当前拓扑中找不到该节点");
+          return;
+        }
+      }
       const node = graph.nodes.get(note.key);
       if (!node) return notify("当前拓扑中找不到该节点");
       next = node.parent;
-    } else if (!note.key.startsWith("rollup:")) {
+    } else if (!note.key.startsWith("rollup:") && findEdge(note)) {
       const edge = findEdge(note);
       if (!edge) return notify("当前拓扑中找不到该连线");
       const levels = [graph.nodes.get(edge.from)?.parent, graph.nodes.get(edge.to)?.parent];
       if (!levels.includes(next)) next = levels.find((value) => value !== undefined) ?? "";
-    } else if (next && !graph.nodes.has(next)) {
-      return notify("当前拓扑中找不到该上卷连线");
     }
     if (await renderLevel(next, note, true)) {
       if (!selected) return notify("当前拓扑中找不到该连线");
       requestAnimationFrame(() => { if (selected) canvas.centerSelection(selected); });
+    }
+  }
+
+  async function searchTopology(query) {
+    const request = new AbortController();
+    searchRequest = request;
+    const results = id("search-results");
+    try {
+      const params = new URLSearchParams({workdir, q: query});
+      const response = await fetch("/api/topology/search?" + params, {signal:request.signal});
+      const data = await response.json();
+      if (request.signal.aborted) return;
+      if (!response.ok) throw new Error(data.error || "搜索失败");
+      results.replaceChildren(...(data.matches || []).map(match => {
+        const row = button(match.node.name, "topology-search-hit");
+        row.append(element("small", [match.node.kind, match.source_file, match.anchor?.path,
+          ...(match.anchor?.symbols || [])].filter(Boolean).join(" · ")));
+        row.addEventListener("click", async () => {
+          results.hidden = true;
+          const parent = match.ancestors?.at(-1)?.id || "";
+          if (await renderLevel(parent, {kind:"node",key:match.node.id}, true)) {
+            canvas.centerSelection({kind:"node",key:match.node.id});
+          }
+        });
+        return row;
+      }));
+      if (!results.childElementCount) results.append(element("p","无匹配结果"));
+      results.hidden = false;
+    } catch (error) {
+      if (!request.signal.aborted) {
+        results.replaceChildren(element("p",error.message));
+        results.hidden = false;
+      }
     }
   }
 
@@ -607,6 +684,20 @@ const topologyPage = (() => {
   id("form").addEventListener("submit", (event) => {
     event.preventDefault();
     load(path.value.trim());
+  });
+  id("search").addEventListener("input", (event) => {
+    clearTimeout(searchTimer);
+    searchRequest?.abort();
+    id("search-results").hidden = true;
+    const query = event.target.value.trim();
+    if (query && workdir) searchTimer = setTimeout(() => searchTopology(query), 180);
+  });
+  id("search").addEventListener("keydown", event => {
+    if (event.key === "Escape") {
+      clearTimeout(searchTimer);
+      searchRequest?.abort();
+      id("search-results").hidden = true;
+    }
   });
   id("fit").addEventListener("click", () => canvas.fit());
   id("reset").addEventListener("click", () => {

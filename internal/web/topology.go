@@ -33,13 +33,45 @@ func registerTopology(mux *http.ServeMux, tasks *manager.Manager, repos *RecentR
 			writeTopologyError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		if query.Get("node_id") == "" && view.Valid != nil && *view.Valid {
-			if err := repos.Remember(view.RepoRoot, view.RootName); err != nil {
-				log.Printf("remember topology repository: %v", err)
-				w.Header().Set("X-CC-Recent-Repos", "unavailable")
+		if view.Valid != nil && *view.Valid {
+			notes := readProbeNotes(view.RepoRoot)
+			overlayProbeNotes(view.Nodes, notes)
+			if view.Node != nil {
+				if probe := notes[view.Node.ID]; probe.Valid() {
+					view.Node.Probe = probe
+				}
+			}
+			if query.Get("node_id") == "" {
+				if err := repos.Remember(view.RepoRoot, view.RootName); err != nil {
+					log.Printf("remember topology repository: %v", err)
+					w.Header().Set("X-CC-Recent-Repos", "unavailable")
+				}
 			}
 		}
 		writeTopologyJSON(w, http.StatusOK, view)
+	})
+	mux.HandleFunc("GET /api/topology/search", func(w http.ResponseWriter, r *http.Request) {
+		query := r.URL.Query()
+		opts := topology.QueryOptions{Mode: "lookup", Workdir: query.Get("workdir"), Query: query.Get("q"), Path: query.Get("path"), Symbol: query.Get("symbol")}
+		for _, option := range []struct {
+			name   string
+			target *int
+		}{{"line", &opts.Line}, {"limit", &opts.Limit}, {"offset", &opts.Offset}} {
+			if value := query.Get(option.name); value != "" {
+				number, err := strconv.Atoi(value)
+				if err != nil {
+					writeTopologyError(w, http.StatusBadRequest, option.name+" must be an integer")
+					return
+				}
+				*option.target = number
+			}
+		}
+		result, err := tasks.QueryTopology(r.Context(), opts)
+		if err != nil {
+			writeTopologyError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeTopologyJSON(w, http.StatusOK, result)
 	})
 	mux.HandleFunc("GET /api/topology/repos", func(w http.ResponseWriter, r *http.Request) {
 		writeTopologyJSON(w, http.StatusOK, repos.List())
@@ -70,6 +102,20 @@ func registerTopology(mux *http.ServeMux, tasks *manager.Manager, repos *RecentR
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusNoContent)
 	})
+}
+
+func readProbeNotes(repo string) map[string]*topology.ProbeSpec {
+	return topology.LoadProbeDocument(repo).Nodes
+}
+
+func overlayProbeNotes(nodes []topology.ViewNode, notes map[string]*topology.ProbeSpec) {
+	for i := range nodes {
+		node := &nodes[i]
+		if probe := notes[node.ID]; probe.Valid() {
+			node.Probe = probe
+		}
+		overlayProbeNotes(node.Children, notes)
+	}
 }
 
 func writeTopologyJSON(w http.ResponseWriter, status int, value any) {

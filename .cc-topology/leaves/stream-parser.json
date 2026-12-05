@@ -1,0 +1,105 @@
+{
+  "parent": "stream-parser",
+  "nodes": [
+    {
+      "id": "stream-parser-stream-events",
+      "name": "events.go",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/runner/events.go",
+          "symbols": [
+            "Kind",
+            "Stats",
+            "Event",
+            "Clip",
+            "Parse"
+          ],
+          "lines": [
+            [
+              15,
+              15
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "stream-parser-stream-fragments",
+      "name": "events.go",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/runner/events.go",
+          "symbols": [
+            "block",
+            "message.UnmarshalJSON",
+            "envelope",
+            "fragmentBatch.add",
+            "fragmentBatch.flush",
+            "fragmentBatch.flushLocked",
+            "emitFragment",
+            "emitTool"
+          ],
+          "lines": [
+            [
+              113,
+              113
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "stream-parser-events-go-session",
+      "name": "Session",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/runner/events.go",
+          "symbols": [
+            "Session",
+            "Turn",
+            "Thinking",
+            "Text",
+            "ToolStart",
+            "ToolUpdate"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "stream-parser-events-go-toolend",
+      "name": "ToolEnd",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/runner/events.go",
+          "symbols": [
+            "ToolEnd",
+            "Result",
+            "Error",
+            "ResultLimit",
+            "message",
+            "partialTool"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "stream-parser-events-go-fragmentlimit",
+      "name": "fragmentLimit",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/runner/events.go",
+          "symbols": [
+            "fragmentLimit",
+            "fragmentDelay",
+            "fragmentBatch"
+          ]
+        }
+      ]
+    }
+  ]
+}

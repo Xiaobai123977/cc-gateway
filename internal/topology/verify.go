@@ -1,10 +1,62 @@
 package topology
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 )
+
+func (t *Topology) ResolveTaskVerifyPlan(ids []string) ([]VerifyStep, error) {
+	if len(ids) == 0 {
+		return t.ResolveVerifyPlan("")
+	}
+	var plans [][]VerifyStep
+	var findings error
+	for _, id := range ids {
+		steps, err := t.ResolveVerifyPlan(id)
+		findings = errors.Join(findings, err)
+		plans = append(plans, steps)
+	}
+	out, err := CombineVerifyPlans(plans...)
+	return out, errors.Join(findings, err)
+}
+
+func (t *Topology) RootVerifyPlan() []VerifyStep {
+	if t == nil || t.Verify == nil {
+		return nil
+	}
+	return t.Verify.Steps
+}
+
+func CombineVerifyPlans(plans ...[]VerifyStep) ([]VerifyStep, error) {
+	positions := make(map[string]int)
+	names := make(map[string]int)
+	var out []VerifyStep
+	for _, steps := range plans {
+		for _, step := range steps {
+			key := step.CommandKey()
+			if i, ok := positions[key]; ok {
+				if step.IsRequired() {
+					out[i].Required = nil
+				}
+				if step.Timeout() > out[i].Timeout() {
+					out[i].TimeoutSec = step.TimeoutSec
+				}
+				continue
+			}
+			positions[key] = len(out)
+			name := step.Name
+			for names[step.Name] > 0 && !blank(name) && len(name) < 140 {
+				step.Name = fmt.Sprintf("%s (%d)", name, names[name]+1)
+				names[name]++
+			}
+			names[step.Name]++
+			out = append(out, step)
+		}
+	}
+	return out, ValidateVerifySteps(out)
+}
 
 const MaxVerifySteps = 24
 
@@ -20,6 +72,16 @@ type VerifyStep struct {
 	WorkdirRel string   `json:"workdir_rel,omitempty" yaml:"workdir_rel"`
 	TimeoutSec *int     `json:"timeout_sec,omitempty" yaml:"timeout_sec"`
 	Required   *bool    `json:"required,omitempty" yaml:"required"`
+}
+
+// CommandKey identifies the exact invocation independent of its display name.
+func (s VerifyStep) CommandKey() string {
+	dir := s.WorkdirRel
+	if dir == "" {
+		dir = "."
+	}
+	data, _ := json.Marshal([]any{dir, s.Command, s.Argv})
+	return string(data)
 }
 
 func (s VerifyStep) Timeout() int {

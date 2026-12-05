@@ -52,17 +52,20 @@ type Snapshot struct {
 	Revision            uint64    `json:"revision"`
 	Round               int       `json:"round"`
 	runner.Stats
-	Error        string `json:"error_message,omitempty"`
-	FinalResult  string `json:"final_result"`
-	Isolated     bool   `json:"isolated,omitempty"`
-	RepoRoot     string `json:"repo_root,omitempty"`
-	WorktreePath string `json:"worktree_path,omitempty"`
-	Branch       string `json:"branch,omitempty"`
-	BaseBranch   string `json:"base_branch,omitempty"`
-	NodeID       string `json:"node_id,omitempty"`
-	PRStatus     string `json:"pr_status,omitempty"`
-	MergeCommit  string `json:"merge_commit,omitempty"`
-	Cleaned      bool   `json:"cleaned_up,omitempty"`
+	Error          string   `json:"error_message,omitempty"`
+	FinalResult    string   `json:"final_result"`
+	Isolated       bool     `json:"isolated,omitempty"`
+	RepoRoot       string   `json:"repo_root,omitempty"`
+	WorktreePath   string   `json:"worktree_path,omitempty"`
+	Branch         string   `json:"branch,omitempty"`
+	BaseBranch     string   `json:"base_branch,omitempty"`
+	NodeID         string   `json:"node_id,omitempty"`
+	NodeIDs        []string `json:"node_ids,omitempty"`
+	ContextTrimmed bool     `json:"context_truncated,omitempty"`
+	Submitted      bool     `json:"submitted,omitempty"`
+	PRStatus       string   `json:"pr_status,omitempty"`
+	MergeCommit    string   `json:"merge_commit,omitempty"`
+	Cleaned        bool     `json:"cleaned_up,omitempty"`
 }
 
 type Event struct {
@@ -77,10 +80,12 @@ type Event struct {
 
 type WaitResult struct {
 	Snapshot
-	RecentActions []string   `json:"recent_actions"`
-	TimedOut      bool       `json:"timed_out"`
-	Hint          string     `json:"hint,omitempty"`
-	OtherTasks    []WaitTask `json:"other_tasks,omitempty"`
+	RecentActions []string    `json:"recent_actions"`
+	TimedOut      bool        `json:"timed_out"`
+	Hint          string      `json:"hint,omitempty"`
+	OtherTasks    []WaitTask  `json:"other_tasks,omitempty"`
+	Submission    *Submission `json:"submission,omitempty"`
+	workspace     *worktree.Workspace
 }
 
 type WaitTask struct {
@@ -110,6 +115,7 @@ type StartRequest struct {
 	BaseBranch     string
 	SymlinkPaths   []string
 	NodeID         string
+	NodeIDs        []string
 }
 
 type Executor interface {
@@ -150,42 +156,56 @@ type round struct {
 	resultSeen   bool
 	resultFailed bool
 	finished     uint64
+	ctx          context.Context
+	workerToken  string
+	submitDone   chan struct{}
 }
 
 type task struct {
 	Snapshot
-	permissionMode string
-	systemPrompt   string
-	maxTurns       int
-	key            string
-	current        *round
-	events         ring
-	actions        []action
-	activeTools    []action
-	workspace      *worktree.Workspace
-	contract       *topology.Contract
-	report         *gate.Report
-	receipt        *gate.Report
-	verification   *gate.Report
-	reviewCancel   context.CancelFunc
-	conflict       *worktree.MergeResult
-	dispositions   map[string]gate.WarningDisposition
-	busy           bool
+	permissionMode    string
+	systemPrompt      string
+	maxTurns          int
+	key               string
+	current           *round
+	events            ring
+	actions           []action
+	activeTools       []action
+	workspace         *worktree.Workspace
+	contract          *topology.Contract
+	report            *gate.Report
+	receipt           *gate.Report
+	verification      *gate.Report
+	reviewCancel      context.CancelFunc
+	conflict          *worktree.MergeResult
+	dispositions      map[string]gate.WarningDisposition
+	approvedProbes    map[string]topology.ProbeWarning
+	explanations      map[string]string
+	submission        *Submission
+	submissionReceipt *gate.Report
+	verifiedSteps     map[string]map[string]bool
+	scope             topology.Scope
+	busy              bool
 }
 
 type Manager struct {
-	mu         sync.Mutex
-	executor   Executor
-	tasks      map[string]*task
-	workdirs   map[string]map[*task]struct{}
-	changed    chan struct{}
-	history    *os.File
-	historyErr error
-	closing    bool
-	workers    sync.WaitGroup
-	git        worktree.Git
-	verifyLogs string
-	completed  uint64
+	mu              sync.Mutex
+	executor        Executor
+	tasks           map[string]*task
+	workdirs        map[string]map[*task]struct{}
+	changed         chan struct{}
+	history         *os.File
+	historyErr      error
+	closing         bool
+	workers         sync.WaitGroup
+	git             worktree.Git
+	verifyLogs      string
+	completed       uint64
+	workerURL       string
+	workerBin       string
+	workerPaths     []workerPathMask
+	topologyIndex   topology.IndexCache
+	topologySources sourceCache
 }
 
 func New(executor Executor, historyPath string) (*Manager, error) {
@@ -250,11 +270,18 @@ func (m *Manager) StartContext(ctx context.Context, req StartRequest) (Snapshot,
 		return Snapshot{}, errors.New("workdir must name an existing directory")
 	}
 	mode := req.PermissionMode
+	if mode == "default" {
+		return Snapshot{}, errors.New(`headless workers cannot use interactive permission_mode "default"; omit permission_mode to use "auto"`)
+	}
 	if strings.TrimSpace(mode) != mode || len(mode) > 64 || strings.HasPrefix(mode, "-") || strings.ContainsRune(mode, 0) {
 		return Snapshot{}, errors.New("invalid permission_mode")
 	}
 	if len(req.SystemPrompt) > 16<<10 || strings.ContainsRune(req.SystemPrompt, 0) {
 		return Snapshot{}, errors.New("system_prompt must fit in 16 KiB and contain no NUL characters")
+	}
+	ids, err := topology.NormalizeNodeIDs(req.NodeID, req.NodeIDs)
+	if err != nil {
+		return Snapshot{}, err
 	}
 	maxTurns, err := turns(req.MaxTurns)
 	if err != nil {
@@ -270,17 +297,22 @@ func (m *Manager) StartContext(ctx context.Context, req StartRequest) (Snapshot,
 	}
 
 	t := &task{
-		Snapshot: Snapshot{ID: hex.EncodeToString(token[:]), Title: runner.Clip(title, 120), Workdir: path, CreatedAt: time.Now()},
+		Snapshot: Snapshot{ID: hex.EncodeToString(token[:]), Title: runner.Clip(title, 120), Workdir: path, CreatedAt: time.Now(), NodeIDs: ids},
 		key:      workdirKey(path), permissionMode: mode, maxTurns: maxTurns, systemPrompt: req.SystemPrompt,
 	}
-	if req.NodeID == "" && !req.Isolate && (req.BaseBranch != "" || len(req.SymlinkPaths) > 0) {
+	if len(ids) != 0 {
+		t.NodeID = ids[0]
+	}
+	if len(ids) == 0 && !req.Isolate && (req.BaseBranch != "" || len(req.SymlinkPaths) > 0) {
 		return Snapshot{}, errors.New("base_branch and symlink_paths require an isolated task")
 	}
-	if req.Isolate || req.NodeID != "" {
+	if req.Isolate || len(ids) != 0 {
 		if err := m.prepareWorkspace(ctx, t, req); err != nil {
 			return Snapshot{}, err
 		}
 		defer m.workers.Done()
+	} else {
+		t.approvedProbes = topology.LoadProbeDocument(m.reviewTree(ctx, t).root).Warnings
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -318,7 +350,10 @@ func (m *Manager) Continue(id, prompt string, maxTurns *int) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
-	if t.Status.Active() || t.SessionID == "" {
+	if t.Status.Active() {
+		return Snapshot{}, errors.New("task is still running; use interrupt: true to interrupt or redirect it")
+	}
+	if t.SessionID == "" {
 		return Snapshot{}, errors.New("task must be idle, aborted or failed and have a session_id")
 	}
 	if t.busy || t.Cleaned || t.PRStatus == "merged" {
@@ -337,11 +372,12 @@ func (m *Manager) Continue(id, prompt string, maxTurns *int) (Snapshot, error) {
 }
 
 func (m *Manager) begin(t *task, prompt string, status Status) {
-	if t.permissionMode == "" {
+	// Older tasks may have persisted the interactive permission mode.
+	if t.permissionMode == "" || t.permissionMode == "default" {
 		t.permissionMode = "auto"
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	r := &round{cancel: cancel, done: make(chan struct{})}
+	r := &round{ctx: ctx, cancel: cancel, done: make(chan struct{})}
 	t.current = r
 	t.Round++
 	t.Status, t.Phase = status, ""
@@ -349,10 +385,11 @@ func (m *Manager) begin(t *task, prompt string, status Status) {
 	t.CurrentTool, t.Error, t.FinalResult = "", "", ""
 	t.Stats = runner.Stats{}
 	t.actions, t.activeTools = nil, nil
+	t.Submitted, t.submission = false, nil
 	t.ConcurrentNodeTasks = nil
 	if t.NodeID != "" {
 		for _, other := range m.tasks {
-			if other != t && other.Status.Active() && other.NodeID == t.NodeID &&
+			if other != t && other.Status.Active() && slices.ContainsFunc(t.NodeIDs, func(id string) bool { return slices.Contains(other.NodeIDs, id) }) &&
 				workdirKey(other.RepoRoot) == workdirKey(t.RepoRoot) {
 				t.ConcurrentNodeTasks = append(t.ConcurrentNodeTasks, other.ID)
 			}
@@ -388,6 +425,18 @@ func (m *Manager) begin(t *task, prompt string, status Status) {
 	}
 	req := runner.Request{Workdir: dir, Prompt: prompt, SessionID: t.SessionID,
 		PermissionMode: t.permissionMode, MaxTurns: t.maxTurns, SystemPrompt: t.systemPrompt}
+	if m.workerURL != "" {
+		protocol := nonIsolatedWorkerProtocol()
+		if t.workspace != nil {
+			protocol = workerProtocol()
+			if t.workspace.WorkerHook {
+				req.SettingsPath = filepath.Join(t.workspace.Path, worktree.WorkerSettingsPath)
+			}
+		}
+		req.SystemPrompt = strings.TrimSpace(runner.Clip(req.SystemPrompt, (16<<10)-len(protocol)-2) + "\n\n" + protocol)
+		r.workerToken = rand.Text()
+		req.WorkerURL, req.WorkerID, req.WorkerBin, req.WorkerToken = m.workerURL, t.ID, m.workerBin, r.workerToken
+	}
 	m.workers.Go(func() { m.execute(ctx, t, r, req) })
 }
 
@@ -402,11 +451,44 @@ func (m *Manager) execute(ctx context.Context, t *task, r *round, req runner.Req
 
 	var err error
 	if ctx.Err() == nil {
-		err = m.executor.Run(ctx, req, func(e runner.Event) { m.onEvent(t, r, e) })
+		if req.WorkerToken != "" && req.SettingsPath == "" {
+			req.SettingsPath, err = nonIsolatedSettings()
+		}
+		if err == nil {
+			err = m.executor.Run(ctx, req, func(e runner.Event) { m.onEvent(t, r, e) })
+			if req.WorkerToken != "" && (t.workspace == nil || !t.workspace.WorkerHook) {
+				if cleanupErr := os.Remove(req.SettingsPath); cleanupErr != nil && !errors.Is(cleanupErr, os.ErrNotExist) {
+					slog.Warn("failed to remove temporary worker settings", "task_id", t.ID, "error", cleanupErr)
+				}
+			}
+		}
+	}
+	m.mu.Lock()
+	r.cancel()
+	r.workerToken = ""
+	submitDone := r.submitDone
+	m.mu.Unlock()
+	if submitDone != nil {
+		<-submitDone
+	}
+	m.mu.Lock()
+	var submittedTree string
+	if t.submission != nil && t.submission.Submitted {
+		submittedTree = t.submission.TreeHash
+	}
+	m.mu.Unlock()
+	var stale bool
+	if submittedTree != "" {
+		checkCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		stale = m.checkReviewTree(checkCtx, m.reviewTree(checkCtx, t), submittedTree) != nil
+		stop()
 	}
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if stale && t.submission != nil && t.submission.TreeHash == submittedTree {
+		t.invalidateSubmission()
+	}
 	t.Status, t.Phase, t.CurrentTool = Idle, "", ""
 	t.FinishedAt = time.Now()
 	switch {
@@ -537,7 +619,7 @@ func (m *Manager) WaitAny(ctx context.Context, ids []string, timeout time.Durati
 	defer timer.Stop()
 	timedOut := false
 	for {
-		var completed, failed, active WaitResult
+		var completed, active WaitResult
 		var first uint64
 		others := make([]WaitTask, 0, len(tasks))
 		for _, t := range tasks {
@@ -546,32 +628,27 @@ func (m *Manager) WaitAny(ctx context.Context, ids []string, timeout time.Durati
 			if r := rounds[t]; r != nil {
 				select {
 				case <-r.done:
-					view = r.final
+					if r != t.current {
+						view = r.final
+					}
 					finished = r.finished
 				default:
 				}
 			}
 			switch view.Status {
-			case Idle, Aborted:
+			case Idle, Failed, Aborted:
 				if completed.ID == "" || finished < first ||
 					finished == first && view.FinishedAt.Before(completed.FinishedAt) {
 					completed, first = view, finished
-				}
-			case Failed:
-				if failed.ID == "" {
-					failed = view
 				}
 			default:
 				if active.ID == "" {
 					active = t.waitResult(true)
 				}
 			}
-			others = append(others, WaitTask{t.ID, t.Status, t.Phase, t.CurrentTool})
+			others = append(others, WaitTask{ID: t.ID, Status: view.Status, Phase: view.Phase, CurrentTool: view.CurrentTool})
 		}
 		out := completed
-		if out.ID == "" && active.ID == "" {
-			out = failed
-		}
 		if out.ID == "" && timedOut {
 			out = active
 		}
@@ -606,14 +683,27 @@ func (t *task) snapshot() Snapshot {
 }
 
 func (t *task) waitResult(timedOut bool) WaitResult {
-	result := WaitResult{Snapshot: t.snapshot(), TimedOut: timedOut, RecentActions: make([]string, 0, len(t.actions))}
+	result := WaitResult{Snapshot: t.snapshot(), TimedOut: timedOut, RecentActions: make([]string, 0, len(t.actions)), Submission: t.submission}
 	for _, item := range t.actions {
 		result.RecentActions = append(result.RecentActions, item.label)
 	}
+	if !timedOut && !t.Cleaned {
+		result.workspace = t.workspace
+	}
 	if timedOut {
-		result.Hint = "Call task_wait again, or task_interrupt to stop or redirect the task."
+		result.Hint = "Call wait again, or use worker with interrupt: true to stop or redirect the task."
 	}
 	return result
+}
+
+func (m *Manager) WaitDiffStat(ctx context.Context, result WaitResult) string {
+	if result.workspace == nil || result.TimedOut || result.Status.Active() {
+		return ""
+	}
+	// The optional summary should not delay a completed round if Git is slow.
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	return m.git.DiffStat(ctx, *result.workspace)
 }
 
 func (m *Manager) Wait(ctx context.Context, id string, timeout time.Duration) (WaitResult, error) {

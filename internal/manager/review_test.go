@@ -350,7 +350,7 @@ func TestAntiDriftWorkflow(t *testing.T) {
 	}
 }
 
-func TestMergedTopologyAllowsAdvisoryQualityIssues(t *testing.T) {
+func TestMergedTopologyRejectsNewAdvisoryQualityIssues(t *testing.T) {
 	m, executor, ctx := fixture(t, "")
 	dir := repoFixture(t, true)
 	tree, err := topology.Load(dir)
@@ -379,17 +379,16 @@ func TestMergedTopologyAllowsAdvisoryQualityIssues(t *testing.T) {
 		t.Fatalf("first: %+v %v", first, err)
 	}
 	second, err := mergeAcknowledged(t, m, ctx, b.ID, true)
-	if err != nil || second.Status != "merged" || len(second.HardErrors) != 0 {
+	if err != nil || second.Status != "warnings_open" || second.Stage != "static" || len(second.HardErrors) != 0 ||
+		!slices.ContainsFunc(second.OpenWarnings, func(w gate.Warning) bool {
+			return w.Code == "topology_quality" && strings.HasPrefix(w.Target, "duplicate_node_id:") && w.Status == "open"
+		}) {
 		t.Fatalf("second: %+v %v", second, err)
-	}
-	merged, err := topology.Load(dir)
-	if err != nil || !slices.ContainsFunc(topology.Diagnose(merged, dir), func(d topology.Diagnostic) bool { return d.Code == "duplicate_node_id" }) {
-		t.Fatalf("missing merged topology diagnostic: %+v, %v", merged, err)
 	}
 	if status := gitTest(t, dir, "status", "--porcelain"); status != "" {
 		t.Fatalf("base dirty: %s", status)
 	}
-	if head := gitTest(t, dir, "rev-parse", "HEAD"); head != second.Commit {
+	if head := gitTest(t, dir, "rev-parse", "HEAD"); head != first.Commit {
 		t.Fatalf("base moved: %s", head)
 	}
 }

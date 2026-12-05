@@ -8,6 +8,30 @@ import (
 	"testing"
 )
 
+func TestMergePathOwnersAndDownstream(t *testing.T) {
+	hidden := false
+	tree := &Topology{
+		Nodes: []Node{
+			{ID: "parent", Children: []Node{{ID: "alpha", Anchors: []Anchor{{Path: "src/a.go"}}}}},
+			{ID: "downstream"}, {ID: "hidden"}, {ID: "later"}, {ID: "upstream"},
+		},
+		Edges: []Edge{
+			{From: "upstream", To: "alpha", Layer: "data", Direction: "roundtrip"},
+			{From: "alpha", To: "downstream", Layer: "control"},
+			{From: "alpha", To: "hidden", Layer: "data"},
+			{From: "downstream", To: "later", Layer: "control"},
+		},
+		Legend: Legend{EdgeLayers: map[string]EdgeLayer{"data": {DefaultVisible: &hidden}}},
+	}
+	owners, unowned := PathOwners([]string{"src/a_test.go", "docs.md", "src/a_test.go"}, tree)
+	if !unowned || !slices.Equal(owners, []string{"alpha"}) || !BoundNodes(tree, []string{"parent"})["alpha"] {
+		t.Fatalf("path ownership: %v, unowned=%v", owners, unowned)
+	}
+	if got := DownstreamNodes(owners, tree); !slices.Equal(got, []string{"alpha", "downstream", "hidden"}) {
+		t.Fatalf("downstream: %v", got)
+	}
+}
+
 func TestNodeContextDynamicVerification(t *testing.T) {
 	tree := &Topology{
 		Nodes: []Node{
@@ -223,18 +247,30 @@ nodes:
 }
 
 func TestRepositoryTopologies(t *testing.T) {
-	for _, path := range []string{"../../.cc-topology.json", "../../examples/topology.example.json"} {
+	for _, path := range []string{"../..", "../../examples/topology.example.json"} {
 		t.Run(path, func(t *testing.T) {
-			data, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatal(err)
+			var tree *Topology
+			if path == "../.." {
+				var err error
+				tree, err = Load(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !tree.IsDirectoryLayout() || len(tree.SourceFiles()) < 2 {
+					t.Fatal("expected repository shards")
+				}
+			} else {
+				data, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				tree = readDocument(t, JSONFile, string(data))
 			}
-			tree := readDocument(t, JSONFile, string(data))
 			if err := tree.Validate(); err != nil {
 				t.Fatal(err)
 			}
 			level, err := tree.ProjectLevel("")
-			if err != nil || len(level.Edges) == 0 || len(level.BoundaryNodes) != 0 || len(tree.Legend.NodeKinds) == 0 {
+			if err != nil || len(level.Edges) == 0 || len(level.BoundaryNodes) != 0 || len(tree.EffectiveLegend().NodeKinds) == 0 {
 				t.Fatalf("root: %+v, %v", level, err)
 			}
 			drill, err := tree.ProjectLevel("gateway")
@@ -248,5 +284,67 @@ func TestRepositoryTopologies(t *testing.T) {
 			}
 			t.Fatal("expected an aggregated parent edge")
 		})
+	}
+}
+
+func TestTaskContractStripsInlineProbes(t *testing.T) {
+	probe := &ProbeSpec{Status: "probed", Note: "private-presentation-note"}
+	tree := &Topology{
+		Nodes: []Node{
+			{ID: "parent", Name: "Parent", Summary: "Owns the child", Probe: probe,
+				Children: []Node{{ID: "child", Name: "Child", Summary: "Runs the task", Probe: probe}}},
+			{ID: "peer", Name: "Peer", Summary: "Supports child", Probe: probe},
+			{ID: "neighbor", Name: "Neighbor", Summary: "Receives output", Probe: probe},
+		},
+		Edges:  []Edge{{From: "child", To: "neighbor", Direction: "roundtrip"}},
+		Legend: Legend{NodeKinds: map[string]NodeKind{"service": {Label: "presentation-label"}}},
+	}
+	contract, prompt, trimmed, err := tree.BuildTaskContext([]string{"parent", "peer"}, 32<<10)
+	if err != nil || trimmed || len(contract.Neighbors) != 1 {
+		t.Fatalf("contract: %+v, trimmed=%v, %v", contract, trimmed, err)
+	}
+	marshaled, err := json.Marshal(contract)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := json.Marshal(Contract{Node: tree.Nodes[0], Nodes: tree.Nodes, Neighbors: tree.Nodes[1:]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const input, footer = "User instructions.\n\n", "\n\nDynamic verification and delivery:\nKeep this footer."
+	migrated := StripTaskPromptProbes(input + taskContextHeader + string(legacy) + footer)
+	older := StripTaskPromptProbes(input + legacyTaskContextHeader + string(legacy) + footer)
+	if !strings.HasPrefix(migrated, input) || !strings.HasSuffix(migrated, footer) {
+		t.Fatalf("legacy migration rewrote caller text: %s", migrated)
+	}
+	for _, out := range []string{string(marshaled), prompt, migrated, older} {
+		for _, marker := range []string{`"probe"`, probe.Note, `"legend"`, "presentation-label"} {
+			if strings.Contains(out, marker) {
+				t.Fatalf("agent data contains %q: %s", marker, out)
+			}
+		}
+	}
+	if tree.Nodes[0].Children[0].Probe != probe {
+		t.Fatal("contract generation mutated the source topology")
+	}
+}
+
+func TestLegacyPresentationOverrides(t *testing.T) {
+	tree := readDocument(t, JSONFile, `{
+		"legend":{"node_kinds":{"service":{"color":"red"}},"edge_layers":{"wiring":{"default_visible":true}}},
+		"nodes":[{"id":"srv","name":"Server","kind":"service","summary":"Serves requests",
+			"description":"Legacy description","probe":{"status":"probed","note":"Legacy note"}}]
+	}`)
+	if got := Diagnose(tree, ""); len(got) != 0 {
+		t.Fatalf("legacy presentation produced diagnostics: %+v", got)
+	}
+	legend := tree.EffectiveLegend()
+	node, layer := legend.NodeKinds["service"], legend.EdgeLayers["wiring"]
+	if node.Color != "red" || node.Shape != "rect" || node.Label != "运行模块" ||
+		layer.DefaultVisible == nil || !*layer.DefaultVisible || layer.Style != "dotted" {
+		t.Fatalf("legacy overrides did not combine with defaults: %+v, %+v", node, layer)
+	}
+	if tree.Nodes[0].Description != "Legacy description" || !tree.Nodes[0].Probe.Valid() {
+		t.Fatalf("legacy fields were not loaded: %+v", tree.Nodes[0])
 	}
 }

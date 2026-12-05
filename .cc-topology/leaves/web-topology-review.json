@@ -1,0 +1,144 @@
+{
+  "parent": "web-topology-review",
+  "nodes": [
+    {
+      "id": "web-topology-review-topology-graph",
+      "name": "topology.js 图模型与层级投影",
+      "kind": "block",
+      "code_anchors": [
+        {
+          "path": "internal/web/static/topology.js",
+          "lines": [
+            [
+              62,
+              164
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "web-topology-review-topology-nav",
+      "name": "topology.js 层级加载与导航",
+      "kind": "block",
+      "code_anchors": [
+        {
+          "path": "internal/web/static/topology.js",
+          "lines": [
+            [
+              203,
+              253
+            ],
+            [
+              277,
+              324
+            ],
+            [
+              633,
+              665
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "web-topology-review-topology-repos",
+      "name": "topology.js 最近仓库界面",
+      "kind": "block",
+      "code_anchors": [
+        {
+          "path": "internal/web/static/topology.js",
+          "lines": [
+            [
+              165,
+              202
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "web-topology-review-topology-inspector",
+      "name": "topology.js 详情、契约与绑定任务",
+      "kind": "block",
+      "code_anchors": [
+        {
+          "path": "internal/web/static/topology.js",
+          "lines": [
+            [
+              325,
+              555
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "web-topology-review-topology-notes",
+      "name": "topology.js 坐标与批注篮",
+      "kind": "block",
+      "code_anchors": [
+        {
+          "path": "internal/web/static/topology.js",
+          "lines": [
+            [
+              556,
+              632
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "web-topology-review-topology-wiring",
+      "name": "topology.js 页面事件绑定",
+      "kind": "block",
+      "code_anchors": [
+        {
+          "path": "internal/web/static/topology.js",
+          "lines": [
+            [
+              1,
+              15
+            ],
+            [
+              24,
+              61
+            ],
+            [
+              666,
+              730
+            ]
+          ]
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "web-topology-review->web-topology-api@data#24",
+      "from": "web-topology-review-topology-nav",
+      "to": "web-topology-api-web-topology-http",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "查询拓扑层级与管理历史"
+    },
+    {
+      "id": "web-topology-review->web-topology-canvas@data#27",
+      "from": "web-topology-review-topology-graph",
+      "to": "web-topology-canvas-canvas-render",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "投影图与样式",
+      "response": "选中和下钻事件"
+    },
+    {
+      "id": "web-topology-review->web-review-storage@data#28",
+      "from": "web-topology-review-topology-notes",
+      "to": "web-review-storage-topology-storage",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "保存布局和批注"
+    }
+  ]
+}

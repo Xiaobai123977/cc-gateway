@@ -1,0 +1,95 @@
+{
+  "parent": "web-task-board",
+  "nodes": [
+    {
+      "id": "web-task-board-web-task-list",
+      "name": "app.js 任务列表与状态渲染",
+      "kind": "block",
+      "code_anchors": [
+        {
+          "path": "internal/web/static/app.js",
+          "lines": [
+            [
+              1,
+              155
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "web-task-board-web-task-detail",
+      "name": "app.js 任务详情与事件时间线",
+      "kind": "block",
+      "code_anchors": [
+        {
+          "path": "internal/web/static/app.js",
+          "lines": [
+            [
+              157,
+              229
+            ]
+          ]
+        },
+        {
+          "path": "internal/web/static/app.js",
+          "lines": [
+            [
+              384,
+              459
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "web-task-board-web-task-gate",
+      "name": "app.js 告警与验收渲染",
+      "kind": "block",
+      "code_anchors": [
+        {
+          "path": "internal/web/static/app.js",
+          "lines": [
+            [
+              231,
+              382
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "web-task-board-web-task-stream",
+      "name": "app.js SSE 订阅与页面联动",
+      "kind": "block",
+      "code_anchors": [
+        {
+          "path": "internal/web/static/app.js",
+          "lines": [
+            [
+              461,
+              524
+            ]
+          ]
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "web-task-board->web-server@data#20",
+      "from": "web-task-board-web-task-stream",
+      "to": "web-server-web-sse-stream",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "订阅快照与查询详情"
+    },
+    {
+      "id": "web-task-board->web-topology-review@data#23",
+      "from": "web-task-board-web-task-stream",
+      "to": "web-topology-review-topology-inspector",
+      "layer": "data",
+      "label": "同步活跃任务"
+    }
+  ]
+}

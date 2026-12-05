@@ -2,6 +2,7 @@ package manager
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -89,6 +90,36 @@ func startTask(t *testing.T, m *Manager, dir string) Snapshot {
 		t.Fatalf("bad start: %+v", task)
 	}
 	return task
+}
+
+func TestRejectInteractivePermissionMode(t *testing.T) {
+	m, _, _ := fixture(t, "")
+	task, err := m.Start(StartRequest{Workdir: t.TempDir(), Prompt: "Do work", PermissionMode: "default"})
+	const want = `headless workers cannot use interactive permission_mode "default"; omit permission_mode to use "auto"`
+	if err == nil || err.Error() != want || task.ID != "" || len(m.List("all")) != 0 {
+		t.Fatalf("start with interactive mode: %+v, %v", task, err)
+	}
+}
+
+func TestResumeLegacyInteractivePermissionMode(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "history.jsonl")
+	task := Snapshot{ID: "legacy", Workdir: dir, Status: Idle, SessionID: "saved"}
+	record := historyRecord{ID: task.ID, Task: &task, PermissionMode: "default"}
+	data, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(data, '\n'), 0600); err != nil {
+		t.Fatal(err)
+	}
+	m, executor, ctx := fixture(t, path)
+	if _, err := m.Continue(task.ID, "Resume", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := nextRun(t, ctx, executor).req.PermissionMode; got != "auto" {
+		t.Fatalf("legacy task resumed with permission mode %q", got)
+	}
 }
 
 func TestLifecycleAndWorkdirWarning(t *testing.T) {

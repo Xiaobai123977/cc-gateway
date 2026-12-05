@@ -1,0 +1,231 @@
+{
+  "parent": "pr-manager",
+  "nodes": [
+    {
+      "id": "pr-manager-pr-workspace",
+      "name": "manager/review.go 工作区准备",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/manager/review.go",
+          "symbols": [
+            "Manager.trackedTopology",
+            "Manager.prepareWorkspace"
+          ]
+        },
+        {
+          "path": "internal/manager/review.go",
+          "symbols": [
+            "committedTopologySource",
+            "committedTopologySource.ReadFile",
+            "committedTopologySource.ListDir"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pr-manager-pr-topology-view",
+      "name": "manager/review.go TopologyView",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/manager/review.go",
+          "symbols": [
+            "TopologyView",
+            "Manager.TopologyView"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pr-manager-pr-review",
+      "name": "manager/review.go 差异审查与告警处置",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/manager/review.go",
+          "symbols": [
+            "DiffResult",
+            "Manager.reviewTask",
+            "Manager.claimReview",
+            "Manager.finishReview",
+            "Manager.review",
+            "Manager.saveReview",
+            "Manager.Diff",
+            "Manager.HandleWarnings",
+            "Manager.diffWithDispositions",
+            "reviewStatus",
+            "Manager.applyDispositions",
+            "DispositionRequest"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pr-manager-pr-merge",
+      "name": "manager/review.go 最终合入与清理",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/manager/review.go",
+          "symbols": [
+            "ReviewMerge",
+            "errGate",
+            "Manager.Merge",
+            "Manager.MergeWithOptions",
+            "MergeOptions",
+            "Manager.rejectMerge",
+            "mergeReview",
+            "Manager.markCleaned",
+            "Manager.Cleanup"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pr-manager-pr-verify",
+      "name": "manager/verify.go 门禁与验收编排",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/manager/verify.go",
+          "symbols": [
+            "VerifyOptions",
+            "Manager.Verify",
+            "VerifyResult",
+            "Manager.VerifyWithPatch",
+            "Manager.verify",
+            "Manager.reviewContext",
+            "Manager.runGate",
+            "Manager.publishVerification",
+            "Manager.rememberVerification",
+            "Manager.checkTree",
+            "Manager.OpenVerifyLog",
+            "Manager.VerifyLogPath"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pr-manager-pr-incremental",
+      "name": "manager/incremental.go 增量验收",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/manager/incremental.go",
+          "symbols": [
+            "IncrementalVerification",
+            "ReusedVerification",
+            "mergePlan",
+            "Manager.loadMergePlan",
+            "Manager.mergeVerification",
+            "invalidMergePlan"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pr-manager-pr-tree",
+      "name": "manager/tasktree.go 审查目录抽象",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/manager/tasktree.go",
+          "symbols": [
+            "taskTree",
+            "Manager.reviewTree",
+            "Manager.checkReviewTree",
+            "directoryState",
+            "scanDirectory",
+            "nonIsolatedSettings"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pr-manager-pr-probe",
+      "name": "manager/probe.go 探测台账同步",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/manager/probe.go",
+          "symbols": [
+            "Manager.committedProbeWarnings",
+            "Manager.syncProbeWarnings",
+            "Manager.probeUpdateTree",
+            "approvedProbe",
+            "Manager.prepareMergedProbeWarnings"
+          ]
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "pr-manager-pr-topology-view->topology-engine-topo-index-cache@data",
+      "from": "pr-manager-pr-topology-view",
+      "to": "topology-engine-topo-index-cache",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "加载当前仓库的分片索引",
+      "response": "层级视图与连线投影所用索引"
+    },
+    {
+      "id": "pr-manager->worker-review@control#36",
+      "from": "pr-manager-pr-merge",
+      "to": "worker-review-worker-submit",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "核对当前树上的子任务说明并处理主 Agent 的批准"
+    },
+    {
+      "id": "pr-manager->git-worktree@control#40",
+      "from": "pr-manager-pr-merge",
+      "to": "git-worktree-worktree-merge",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "执行隔离 Git 操作"
+    },
+    {
+      "id": "pr-manager->drift-gate@control#41",
+      "from": "pr-manager-pr-verify",
+      "to": "drift-gate-gate-verify",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "审查任务树并执行验收",
+      "response": "验收与门禁结果"
+    },
+    {
+      "from": "pr-manager-pr-probe",
+      "to": "topology-engine-topo-probe-ledger",
+      "layer": "control",
+      "direction": "oneway",
+      "label": "仅写入已批准且仍有效的豁免",
+      "id": "pr-manager-pr-probe->topology-engine-topo-probe-ledger@control"
+    },
+    {
+      "from": "pr-manager-pr-probe",
+      "to": "topology-engine-topo-probe-ledger",
+      "layer": "data",
+      "direction": "oneway",
+      "label": "解析基准提交中的豁免台账",
+      "id": "pr-manager-pr-probe->topology-engine-topo-probe-ledger@data"
+    },
+    {
+      "from": "pr-manager-pr-probe",
+      "to": "git-worktree-worktree-create",
+      "layer": "control",
+      "direction": "oneway",
+      "label": "确认保存台账外的工作树未变化",
+      "id": "pr-manager-pr-probe->git-worktree-worktree-create@control"
+    },
+    {
+      "id": "pr-manager-pr-merge->pr-manager-pr-incremental@control",
+      "from": "pr-manager-pr-merge",
+      "to": "pr-manager-pr-incremental",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "查验步骤回执并补跑增量计划"
+    }
+  ]
+}

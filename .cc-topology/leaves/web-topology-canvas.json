@@ -1,0 +1,123 @@
+{
+  "parent": "web-topology-canvas",
+  "nodes": [
+    {
+      "id": "web-topology-canvas-canvas-layout",
+      "name": "topology_canvas.js 分层自动布局",
+      "kind": "block",
+      "code_anchors": [
+        {
+          "path": "internal/web/static/topology_canvas.js",
+          "lines": [
+            [
+              30,
+              104
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "web-topology-canvas-canvas-render",
+      "name": "topology_canvas.js 节点与连线绘制",
+      "kind": "block",
+      "code_anchors": [
+        {
+          "path": "internal/web/static/topology_canvas.js",
+          "lines": [
+            [
+              1,
+              28
+            ]
+          ]
+        },
+        {
+          "path": "internal/web/static/topology_canvas.js",
+          "lines": [
+            [
+              134,
+              291
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "web-topology-canvas-canvas-routing",
+      "name": "topology_canvas.js 连线布线与避让",
+      "kind": "block",
+      "code_anchors": [
+        {
+          "path": "internal/web/static/topology_canvas.js",
+          "lines": [
+            [
+              292,
+              339
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "web-topology-canvas-canvas-marking",
+      "name": "topology_canvas.js 血缘与标记",
+      "kind": "block",
+      "code_anchors": [
+        {
+          "path": "internal/web/static/topology_canvas.js",
+          "lines": [
+            [
+              106,
+              132
+            ]
+          ]
+        },
+        {
+          "path": "internal/web/static/topology_canvas.js",
+          "lines": [
+            [
+              341,
+              364
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "web-topology-canvas-canvas-interaction",
+      "name": "topology_canvas.js 拖拽、缩放与视图",
+      "kind": "block",
+      "code_anchors": [
+        {
+          "path": "internal/web/static/topology_canvas.js",
+          "lines": [
+            [
+              366,
+              461
+            ],
+            [
+              464,
+              465
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "web-topology-canvas-canvas-style",
+      "name": "topology.css 画布样式",
+      "kind": "block",
+      "code_anchors": [
+        {
+          "path": "internal/web/static/topology.css",
+          "lines": [
+            [
+              1,
+              197
+            ]
+          ]
+        }
+      ]
+    }
+  ]
+}

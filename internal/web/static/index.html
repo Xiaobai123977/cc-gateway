@@ -149,6 +149,10 @@
       <div class="topology-toolbar">
         <nav id="topology-crumbs" aria-label="当前拓扑层级"></nav>
         <div class="topology-tools">
+          <div class="topology-search">
+            <input type="search" id="topology-search" placeholder="搜索拓扑" aria-label="搜索拓扑" aria-controls="topology-search-results" maxlength="128" autocomplete="off">
+            <div id="topology-search-results" class="topology-search-results" aria-live="polite" hidden></div>
+          </div>
           <button type="button" id="topology-fit" class="icon-button" aria-label="自适应居中" title="自适应居中"><svg class="icon" aria-hidden="true"><use href="#maximize"/></svg></button>
           <button type="button" id="topology-reset" class="icon-button" aria-label="重置布局" title="重置布局"><svg class="icon" aria-hidden="true"><use href="#rotate"/></svg></button>
           <button type="button" id="topology-basket-toggle" class="control-button topo-action" aria-expanded="false" aria-controls="topology-basket"><svg class="icon" aria-hidden="true"><use href="#sticky-note"/></svg><span>批注篮 (0)</span></button>

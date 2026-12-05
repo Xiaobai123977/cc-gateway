@@ -1,0 +1,82 @@
+{
+  "parent": "entrypoint",
+  "nodes": [
+    {
+      "id": "entrypoint-cli-dispatch",
+      "name": "main.go",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "cmd/cc-gateway/main.go",
+          "symbols": [
+            "main",
+            "run"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "entrypoint-loopback-guard",
+      "name": "localRequests",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "cmd/cc-gateway/main.go",
+          "symbols": [
+            "localRequests"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "entrypoint-shutdown-signals",
+      "name": "signals_*.go",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "cmd/cc-gateway/signals_unix.go",
+          "symbols": [
+            "shutdownSignals"
+          ]
+        },
+        {
+          "path": "cmd/cc-gateway/signals_windows.go",
+          "symbols": [
+            "shutdownSignals"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "entrypoint-main-go-defaultaddr",
+      "name": "defaultAddr",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "cmd/cc-gateway/main.go",
+          "symbols": [
+            "defaultAddr"
+          ]
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "entrypoint-cli-dispatch->worker-cli-worker-command@control",
+      "from": "entrypoint-cli-dispatch",
+      "to": "worker-cli-worker-command",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "执行本地 worker 子命令"
+    },
+    {
+      "id": "entrypoint-cli-dispatch->stdio-stdio-bridge@control",
+      "from": "entrypoint-cli-dispatch",
+      "to": "stdio-stdio-bridge",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "启动 MCP stdio 桥接"
+    }
+  ]
+}

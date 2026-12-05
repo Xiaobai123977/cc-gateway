@@ -1,0 +1,102 @@
+{
+  "parent": "topology-query",
+  "nodes": [
+    {
+      "id": "topology-query-topo-query-entry",
+      "name": "topology_query.go QueryTopology",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/manager/topology_query.go",
+          "symbols": [
+            "TopologyQueryResult",
+            "Manager.QueryTopology",
+            "Manager.QueryWorkerTopology",
+            "Manager.queryTopology",
+            "Manager.topologyOccupancy"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "topology-query-topo-query-coverage",
+      "name": "topology_query.go topologyCoverage",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/manager/topology_query.go",
+          "symbols": [
+            "CoveragePage",
+            "Manager.topologyCoverage",
+            "Manager.topologyFiles"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "topology-query-topo-source-cache",
+      "name": "topology_query.go sourceCache.load",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/manager/topology_query.go",
+          "symbols": [
+            "cachedSource",
+            "sourceCache",
+            "sourceCache.load"
+          ]
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "topology-query->topology-engine@data",
+      "from": "topology-query-topo-query-entry",
+      "to": "topology-engine-topo-index-query",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "执行浅层、节点与归属反查查询"
+    },
+    {
+      "id": "topology-query->drift-gate@data",
+      "from": "topology-query-topo-query-coverage",
+      "to": "drift-gate-gate-coverage",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "分页展示覆盖缺口"
+    },
+    {
+      "from": "topology-query-topo-query-coverage",
+      "to": "git-worktree-worktree-create",
+      "layer": "data",
+      "direction": "oneway",
+      "label": "列出 Git 跟踪文件供覆盖扫描",
+      "id": "topology-query-topo-query-coverage->git-worktree-worktree-create@data"
+    },
+    {
+      "from": "topology-query-topo-query-entry",
+      "to": "topology-engine-topo-index-cache",
+      "layer": "control",
+      "direction": "oneway",
+      "label": "加载带内容摘要的索引缓存",
+      "id": "topology-query-topo-query-entry->topology-engine-topo-index-cache@control"
+    },
+    {
+      "from": "topology-query-topo-query-entry",
+      "to": "topology-engine-topo-index-query",
+      "layer": "data",
+      "direction": "oneway",
+      "label": "执行结构查询或反查",
+      "id": "topology-query-topo-query-entry->topology-engine-topo-index-query@data"
+    },
+    {
+      "from": "topology-query-topo-source-cache",
+      "to": "topology-engine-topo-source",
+      "layer": "data",
+      "direction": "oneway",
+      "label": "解析源文件并缓存符号区间",
+      "id": "topology-query-topo-source-cache->topology-engine-topo-source@data"
+    }
+  ]
+}

@@ -65,6 +65,21 @@ type block struct {
 	IsError   bool   `json:"is_error"`
 }
 
+type message struct {
+	ID      string
+	Content []block
+	notice  string
+}
+
+func (m *message) UnmarshalJSON(data []byte) error {
+	if len(data) > 0 && data[0] == '"' {
+		*m = message{}
+		return json.Unmarshal(data, &m.notice)
+	}
+	type object message
+	return json.Unmarshal(data, (*object)(m))
+}
+
 type envelope struct {
 	Type      string
 	Subtype   string
@@ -75,11 +90,8 @@ type envelope struct {
 	Turns     int     `json:"num_turns"`
 	Cost      float64 `json:"total_cost_usd"`
 	Duration  int64   `json:"duration_ms"`
-	Message   struct {
-		ID      string
-		Content []block
-	}
-	Event struct {
+	Message   message
+	Event     struct {
 		Type    string
 		Index   int
 		Block   block `json:"content_block"`
@@ -284,7 +296,11 @@ func Parse(input io.Reader, emit func(Event)) error {
 		case "system":
 			if msg.Subtype == "permission_denied" || msg.Subtype == "warning" {
 				fragments.flush()
-				emit(Event{Kind: Error, Summary: msg.Subtype})
+				summary := msg.Subtype
+				if notice := strings.TrimSpace(msg.Message.notice); notice != "" {
+					summary += ": " + notice
+				}
+				emit(Event{Kind: Error, Summary: Clip(summary, 240)})
 			}
 		}
 	}

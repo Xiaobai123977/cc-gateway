@@ -47,7 +47,17 @@ func (t *Topology) ProjectLevel(parentID string) (Projection, error) {
 		ancestor[n.ID] = n.ID
 		assign(n.Children, n.ID)
 	}
+	return projectLevel(parentID, nodes, func(id string) (string, bool) {
+		projected, found := ancestor[id]
+		return projected, found
+	}, func(visit func(int, Edge)) {
+		for i, edge := range t.Edges {
+			visit(i, edge)
+		}
+	}), nil
+}
 
+func projectLevel(parentID string, nodes map[string]*Node, endpoint func(string) (string, bool), edges func(func(int, Edge))) Projection {
 	out := Projection{Edges: []ProjectedEdge{}}
 	boundaries := make(map[string]bool)
 	addBoundary := func(id string) {
@@ -64,12 +74,12 @@ func (t *Topology) ProjectLevel(parentID string) (Projection, error) {
 		out.BoundaryNodes = append(out.BoundaryNodes, ref)
 	}
 	groups := make(map[[4]string]int)
-	for i, raw := range t.Edges {
+	edges(func(i int, raw Edge) {
 		e := raw.withDefaults(i)
-		from, fromInside := ancestor[e.From]
-		to, toInside := ancestor[e.To]
+		from, fromInside := endpoint(e.From)
+		to, toInside := endpoint(e.To)
 		if !fromInside && !toInside || fromInside && toInside && from == to {
-			continue
+			return
 		}
 		if !fromInside {
 			from = e.From
@@ -90,7 +100,7 @@ func (t *Topology) ProjectLevel(parentID string) (Projection, error) {
 		p.Count++
 		p.RolledUp = p.RolledUp || exists
 		p.UnderlyingEdges = append(p.UnderlyingEdges, e)
-	}
+	})
 	for i := range out.Edges {
 		e := &out.Edges[i]
 		if !e.RolledUp {
@@ -98,18 +108,18 @@ func (t *Topology) ProjectLevel(parentID string) (Projection, error) {
 			continue
 		}
 		original := e.UnderlyingEdges[0]
-		from, ok := ancestor[original.From]
+		from, ok := endpoint(original.From)
 		if !ok {
 			from = original.From
 		}
-		to, ok := ancestor[original.To]
+		to, ok := endpoint(original.To)
 		if !ok {
 			to = original.To
 		}
 		key, _ := json.Marshal([5]string{parentID, from, to, e.Layer, e.Direction})
 		e.Edge = Edge{ID: "rollup:" + string(key), From: from, To: to, Layer: e.Layer, Direction: e.Direction}
 	}
-	return out, nil
+	return out
 }
 
 func defaultColor(key string) string {
@@ -124,6 +134,28 @@ func (t *Topology) EffectiveLegend() Legend {
 	legend := Legend{NodeKinds: make(map[string]NodeKind), EdgeLayers: make(map[string]EdgeLayer)}
 	maps.Copy(legend.NodeKinds, t.Legend.NodeKinds)
 	maps.Copy(legend.EdgeLayers, t.Legend.EdgeLayers)
+	nodeDefaults := map[string]NodeKind{
+		"service":  {Label: "运行模块", Color: "#38bdf8", Shape: "rect"},
+		"store":    {Label: "状态存储", Color: "#f59e0b", Shape: "cylinder"},
+		"external": {Label: "外部角色", Color: "#94a3b8", Shape: "dashed"},
+	}
+	on, off := true, false
+	layerDefaults := map[string]EdgeLayer{
+		"data":    {Label: "业务数据", Color: "#38bdf8", Style: "solid", DefaultVisible: &on},
+		"control": {Label: "控制与审查", Color: "#a78bfa", Style: "dashed", DefaultVisible: &on},
+		"wiring":  {Label: "启动装配", Color: "#94a3b8", Style: "dotted", DefaultVisible: &off},
+		"observe": {Label: "日志观测", Color: "#2dd4bf", Style: "dotted", DefaultVisible: &off},
+	}
+	for key := range nodeDefaults {
+		if _, ok := legend.NodeKinds[key]; !ok {
+			legend.NodeKinds[key] = NodeKind{}
+		}
+	}
+	for key := range layerDefaults {
+		if _, ok := legend.EdgeLayers[key]; !ok {
+			legend.EdgeLayers[key] = EdgeLayer{}
+		}
+	}
 	for _, n := range t.index() {
 		if _, ok := legend.NodeKinds[n.Kind]; !ok && n.Kind != "" {
 			legend.NodeKinds[n.Kind] = NodeKind{}
@@ -134,36 +166,39 @@ func (t *Topology) EffectiveLegend() Legend {
 		if _, ok := legend.EdgeLayers[e.Layer]; !ok {
 			legend.EdgeLayers[e.Layer] = EdgeLayer{}
 		}
-		if e.From == "external" || e.To == "external" {
-			if _, ok := legend.NodeKinds["external"]; !ok {
-				legend.NodeKinds["external"] = NodeKind{Label: "外部", Shape: "dashed"}
-			}
-		}
 	}
 	for key, style := range legend.NodeKinds {
+		fallback, builtin := nodeDefaults[key]
+		if !builtin {
+			fallback = NodeKind{Label: key, Color: defaultColor(key), Shape: "rect"}
+		}
 		if style.Label == "" {
-			style.Label = key
+			style.Label = fallback.Label
 		}
 		if style.Color == "" {
-			style.Color = defaultColor(key)
+			style.Color = fallback.Color
 		}
 		if style.Shape == "" {
-			style.Shape = "rect"
+			style.Shape = fallback.Shape
 		}
 		legend.NodeKinds[key] = style
 	}
 	for key, style := range legend.EdgeLayers {
+		fallback, builtin := layerDefaults[key]
+		if !builtin {
+			fallback = EdgeLayer{Label: key, Color: defaultColor(key), Style: "solid", DefaultVisible: &on}
+		}
 		if style.Label == "" {
-			style.Label = key
+			style.Label = fallback.Label
 		}
 		if style.Color == "" {
-			style.Color = defaultColor(key)
+			style.Color = fallback.Color
 		}
 		if style.Style == "" {
-			style.Style = "solid"
+			style.Style = fallback.Style
 		}
 		if style.DefaultVisible == nil {
-			visible := true
+			visible := *fallback.DefaultVisible
 			style.DefaultVisible = &visible
 		}
 		legend.EdgeLayers[key] = style

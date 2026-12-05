@@ -1,0 +1,35 @@
+{
+  "parent": "task-history",
+  "nodes": [
+    {
+      "id": "task-history-history-replay",
+      "name": "history.go",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/manager/history.go",
+          "symbols": [
+            "historyRecord",
+            "Manager.loadHistory",
+            "Manager.replayHistory"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "task-history-history-persist",
+      "name": "history.go",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/manager/history.go",
+          "symbols": [
+            "Manager.persist",
+            "Manager.writeHistory",
+            "Manager.persistDispositions"
+          ]
+        }
+      ]
+    }
+  ]
+}

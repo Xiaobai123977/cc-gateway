@@ -1,0 +1,77 @@
+{
+  "parent": "worker-review",
+  "nodes": [
+    {
+      "id": "worker-review-worker-protocol",
+      "name": "manager/worker.go 协议与路径脱敏",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/manager/worker.go",
+          "symbols": [
+            "workerHookSettings",
+            "workerDenySettings",
+            "workerProtocol",
+            "nonIsolatedWorkerProtocol",
+            "workerTopologyProtocol",
+            "Manager.ConfigureWorker",
+            "workerPathMask",
+            "maskWorkerPath",
+            "Manager.WorkerDiagnostic"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "worker-review-worker-submit",
+      "name": "manager/worker.go 子任务范围检查与提交",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/manager/worker.go",
+          "symbols": [
+            "WorkerReason",
+            "Submission",
+            "Manager.workerTask",
+            "ErrWorkerAccess",
+            "task.invalidateSubmission",
+            "workerPath",
+            "Manager.CheckWorkerPath",
+            "Manager.ExplainWorker",
+            "validWarningID",
+            "Manager.storeExplanations",
+            "workerMechanical",
+            "Manager.SubmitWorker",
+            "task.workerReasons"
+          ]
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "worker-review->drift-gate@control#34",
+      "from": "worker-review-worker-submit",
+      "to": "drift-gate-gate-review",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "提交时检查工作树并执行验收",
+      "response": "告警与验收回执"
+    },
+    {
+      "id": "worker-review->task-history@data#35",
+      "from": "worker-review-worker-submit",
+      "to": "task-history-history-persist",
+      "layer": "data",
+      "label": "保存子任务说明、提交结果和验收回执"
+    },
+    {
+      "id": "worker-review-worker-submit->pr-manager-pr-verify@control",
+      "from": "worker-review-worker-submit",
+      "to": "pr-manager-pr-verify",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "提交工作树或普通任务快照进行验收"
+    }
+  ]
+}

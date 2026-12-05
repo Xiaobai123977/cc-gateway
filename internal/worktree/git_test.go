@@ -2,11 +2,59 @@ package worktree
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"cc-gateway/internal/topology"
 )
+
+func TestListFilesReadsImmutableShardsAndRejectsLinks(t *testing.T) {
+	ctx, root := context.Background(), t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := runWithIdentity(ctx, root, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return line(out)
+	}
+	git("init", "-b", "main")
+	git("commit", "--allow-empty", "-m", "empty")
+	base := git("rev-parse", "HEAD")
+	shard := topology.LeavesDir + "/alpha.json"
+	if err := os.MkdirAll(filepath.Join(root, topology.LeavesDir), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, shard), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "-A")
+	git("commit", "-m", "shard")
+	tree := git("rev-parse", "HEAD")
+	g := &Git{}
+	repo := Repo{Root: root, BaseBranch: "main"}
+	if _, err := g.ListFiles(ctx, repo, base, topology.Dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("absent: %v", err)
+	}
+	if got, err := g.ListFiles(ctx, repo, tree, topology.Dir); err != nil || !slices.Equal(got, []string{shard}) {
+		t.Fatalf("historical shard: %v %v", got, err)
+	}
+	for _, name := range []string{topology.Dir, shard, topology.DirProbeJSONFile} {
+		if err := link(Workspace{Repo: repo, Path: t.TempDir()}, name); err == nil {
+			t.Fatalf("allowed topology link: %s", name)
+		}
+	}
+	object := git("rev-parse", "HEAD:"+shard)
+	git("update-index", "--add", "--cacheinfo", "120000,"+object+","+topology.LeavesDir+"/link.json")
+	git("commit", "-m", "symlink entry")
+	if _, err := g.ListFiles(ctx, repo, "HEAD", topology.Dir); err == nil || !strings.Contains(err.Error(), "regular tracked files") {
+		t.Fatalf("symlink: %v", err)
+	}
+}
 
 func TestMergeFallbackGitAuthor(t *testing.T) {
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
@@ -52,7 +100,7 @@ func TestMergeFallbackGitAuthor(t *testing.T) {
 	if err := engine.AutoCommit(ctx, w, "task"); err != nil {
 		t.Fatal(err)
 	}
-	result, err := engine.Merge(ctx, w, "", nil, nil)
+	result, err := engine.Merge(ctx, w, "", MergeChecks{})
 	if err != nil || result.Status != "merged" {
 		t.Fatalf("merge: %+v, %v", result, err)
 	}
@@ -62,5 +110,46 @@ func TestMergeFallbackGitAuthor(t *testing.T) {
 	}
 	if _, err := run(ctx, root, "", "config", "--get-regexp", "^user\\."); err == nil {
 		t.Fatal("fallback persisted Git configuration")
+	}
+}
+
+func TestMergedFilesUsesFirstParentStats(t *testing.T) {
+	ctx, root := context.Background(), t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		data, err := runWithIdentity(ctx, root, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return line(data)
+	}
+	put := func(name, contents string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, name), []byte(contents), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git("init", "-b", "main")
+	put("old name.txt", "renamed contents\n")
+	put("changed.txt", "a\nb\nc\n")
+	put("deleted.txt", "removed\n")
+	git("add", "-A")
+	git("commit", "-m", "base")
+	base := git("rev-parse", "HEAD")
+	git("mv", "old name.txt", "new name.txt")
+	git("rm", "deleted.txt")
+	put("added.txt", "new\n")
+	put("changed.txt", "a\nb\nd\ne\n")
+	git("add", "-A")
+	git("commit", "-m", "next")
+	got, total, err := mergedFiles(ctx, root, base, git("rev-parse", "HEAD"))
+	want := []MergedFile{
+		{Path: "added.txt", Status: "A", Added: 1},
+		{Path: "changed.txt", Status: "M", Added: 2, Deleted: 1},
+		{Path: "deleted.txt", Status: "D", Deleted: 1},
+		{Path: "new name.txt", Status: "R"},
+	}
+	if err != nil || total != len(want) || !slices.Equal(got, want) {
+		t.Fatalf("merge statistics: %+v, %d, %v", got, total, err)
 	}
 }

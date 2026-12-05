@@ -1,0 +1,195 @@
+{
+  "parent": "git-worktree",
+  "nodes": [
+    {
+      "id": "git-worktree-worktree-model",
+      "name": "worktree/model.go 工作树契约",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/worktree/model.go",
+          "symbols": [
+            "Repo",
+            "Workspace",
+            "Diff",
+            "MergeResult",
+            "MergedFile",
+            "MergedTree",
+            "MergeChecks",
+            "Engine"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "git-worktree-worktree-create",
+      "name": "worktree/git.go 仓库识别与工作树创建",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/worktree/git.go",
+          "symbols": [
+            "Git.Detect",
+            "Git.ReadFile",
+            "Git.Create",
+            "link",
+            "Git.Lock",
+            "Workspace.Check",
+            "snapshotIndex",
+            "Git.SnapshotFingerprint",
+            "Git.SnapshotFiles",
+            "Git.HeadTree",
+            "Git.CheckoutRoot",
+            "Git.TopologyFiles"
+          ]
+        },
+        {
+          "path": "internal/worktree/git.go",
+          "symbols": [
+            "Git.ListFiles"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "git-worktree-worktree-diff",
+      "name": "worktree/git.go 差异与冲突预检",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/worktree/git.go",
+          "symbols": [
+            "Git.Diff",
+            "Git.DiffStat",
+            "diffBase",
+            "checkPaths",
+            "linkedChange",
+            "previewMerge",
+            "patch",
+            "diffLines",
+            "capped"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "git-worktree-worktree-merge",
+      "name": "worktree/git.go 提交、合入与清理",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/worktree/git.go",
+          "symbols": [
+            "Git.AutoCommit",
+            "Git.CommitSnapshot",
+            "runWithIdentity",
+            "stageSnapshot",
+            "Git.Merge",
+            "mergedFiles",
+            "cleanCheckout",
+            "Git.ChangedPaths",
+            "Git.Cleanup",
+            "Workspace.ExcludedPaths"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "git-worktree-worktree-hook",
+      "name": "worktree/worker.go 子任务 Hook 安装",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/worktree/worker.go",
+          "symbols": [
+            "WorkerSettingsPath",
+            "Git.InstallWorkerHook",
+            "Git.excludeWorkerSettings"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "git-worktree-git-go-git",
+      "name": "Git",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/worktree/git.go",
+          "symbols": [
+            "Git",
+            "command",
+            "run",
+            "runWithInput",
+            "line",
+            "fields"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "git-worktree-git-go-baseref",
+      "name": "baseRef",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/worktree/git.go",
+          "symbols": [
+            "baseRef",
+            "taskID",
+            "within",
+            "exclusions",
+            "samePath",
+            "capped.Write"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "git-worktree-git-go-stream",
+      "name": "stream",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/worktree/git.go",
+          "symbols": [
+            "stream",
+            "mergeFileLimit",
+            "Git.mergeCheckout",
+            "_"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "git-worktree-model-go-change",
+      "name": "Change",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/worktree/model.go",
+          "symbols": [
+            "Change"
+          ]
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "git-worktree->topology-file@control#46",
+      "from": "git-worktree-worktree-create",
+      "to": "topology-file-root-definition",
+      "layer": "control",
+      "label": "读取已跟踪拓扑与更新合入结果"
+    },
+    {
+      "id": "git-worktree->git-state@control#47",
+      "from": "git-worktree-worktree-merge",
+      "to": "git-state",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "读写 Git 对象与引用"
+    }
+  ]
+}

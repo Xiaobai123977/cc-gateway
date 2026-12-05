@@ -20,11 +20,21 @@ type Request struct {
 	PermissionMode string
 	MaxTurns       int
 	SystemPrompt   string
+	SettingsPath   string
+	WorkerURL      string
+	WorkerID       string
+	WorkerBin      string
+	WorkerToken    string
 }
 
 type CLI struct {
 	Path  string
 	Grace time.Duration
+}
+
+// WorkerCommands invokes the executable supplied by the gateway environment.
+func WorkerCommands() (bash, powershell string) {
+	return `"$CC_GATEWAY_BIN" worker`, `& $env:CC_GATEWAY_BIN worker`
 }
 
 func arguments(req Request) []string {
@@ -41,6 +51,13 @@ func arguments(req Request) []string {
 	}
 	if req.SystemPrompt != "" {
 		args = append(args, "--append-system-prompt", req.SystemPrompt)
+	}
+	if req.SettingsPath != "" {
+		args = append(args, "--settings", req.SettingsPath)
+		// Limit the CLI permission to operations supported during a worker round.
+		bash, ps := WorkerCommands()
+		args = append(args, "--allowedTools", "Bash("+bash+" explain *)", "Bash("+bash+" submit *)", "Bash("+bash+" topology *)",
+			"PowerShell("+ps+" explain *)", "PowerShell("+ps+" submit *)", "PowerShell("+ps+" topology *)")
 	}
 	return args
 }
@@ -61,9 +78,15 @@ func (c CLI) run(ctx context.Context, cmd *exec.Cmd, req Request, emit func(Even
 	// A daemon started from Claude Code still needs to launch independent sessions.
 	for _, entry := range cmd.Environ() {
 		key, _, _ := strings.Cut(entry, "=")
-		if !strings.EqualFold(key, "CLAUDECODE") {
+		switch strings.ToUpper(key) {
+		case "CLAUDECODE", "CC_GATEWAY_URL", "CC_GATEWAY_TASK_ID", "CC_GATEWAY_BIN", "CC_GATEWAY_WORKER_TOKEN":
+		default:
 			cmd.Env = append(cmd.Env, entry)
 		}
+	}
+	if req.WorkerToken != "" {
+		cmd.Env = append(cmd.Env, "CC_GATEWAY_URL="+req.WorkerURL, "CC_GATEWAY_TASK_ID="+req.WorkerID,
+			"CC_GATEWAY_BIN="+req.WorkerBin, "CC_GATEWAY_WORKER_TOKEN="+req.WorkerToken)
 	}
 	configureProcess(cmd)
 	var stderr limitedText

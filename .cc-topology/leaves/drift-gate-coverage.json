@@ -1,0 +1,144 @@
+{
+  "parent": "drift-gate",
+  "nodes": [
+    {
+      "id": "drift-gate-gate-coverage",
+      "name": "gate/coverage.go 叶子覆盖扫描",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/gate/coverage.go",
+          "symbols": [
+            "ScanLeafCoverage",
+            "CoverageResult",
+            "CoverageGap",
+            "collectCoverageBindings",
+            "CoverageResult.checkSourceCoverage",
+            "invalidLineGroups"
+          ],
+          "lines": [
+            [
+              20,
+              20
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "drift-gate-gate-paths",
+      "name": "gate/paths.go 路径绑定匹配",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/gate/paths.go",
+          "symbols": [
+            "pathBindings",
+            "newPathBindings",
+            "pathBindings.add",
+            "pathBindings.matching",
+            "globBinding"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "drift-gate-gate-quality",
+      "name": "gate/quality.go 候选拓扑体检",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/gate/quality.go",
+          "symbols": [
+            "ReviewTopology",
+            "inspectTopology",
+            "Report.addDiagnostics",
+            "localFingerprint",
+            "normalizedAnchors",
+            "topologyFilesFingerprint"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "drift-gate-coverage-go-topologyqualitycode",
+      "name": "topologyQualityCode",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/gate/coverage.go",
+          "symbols": [
+            "topologyQualityCode",
+            "wholeFileLineLimit",
+            "coverageOwner",
+            "coverageBinding",
+            "coverageBinding.fine",
+            "directoryBindings"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "drift-gate-coverage-go-directorybindings-add",
+      "name": "directoryBindings.add",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/gate/coverage.go",
+          "symbols": [
+            "directoryBindings.add",
+            "coverageBindingsFingerprint",
+            "coverageFile",
+            "CoverageResult.addGap",
+            "validLineSpan",
+            "invalidLineGroup"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "drift-gate-coverage-go-invalidlinefile",
+      "name": "invalidLineFile",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/gate/coverage.go",
+          "symbols": [
+            "invalidLineFile",
+            "invalidLineGroups.collect",
+            "invalidLineGroups.addGaps",
+            "physicalLineCounter",
+            "physicalLineCounter.Write",
+            "readCoverageFile"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "drift-gate-quality-go-normalizednode",
+      "name": "normalizedNode",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/gate/quality.go",
+          "symbols": [
+            "normalizedNode",
+            "sortJSON",
+            "diagnosticPaths",
+            "regularNames"
+          ]
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "drift-gate-gate-coverage->topology-engine-topo-source@data",
+      "from": "drift-gate-gate-coverage",
+      "to": "topology-engine-topo-source",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "解析符号和实质行以计算覆盖缺口"
+    }
+  ]
+}

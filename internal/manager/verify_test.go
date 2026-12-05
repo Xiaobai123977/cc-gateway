@@ -111,12 +111,12 @@ func syncTopology(t *testing.T, root, summary string) {
 func TestOutOfScopeWarningCanBeHandledAndMerged(t *testing.T) {
 	m, ctx, dir, count, task := gateFixture(t, "count")
 	base := gitTest(t, dir, "rev-parse", "HEAD")
-	put(t, task.WorktreePath, "a_test.go", "package example\n")
+	put(t, task.WorktreePath, "coverage.md", "Coverage for the changed behavior.\n")
 	tree, err := topology.Load(task.WorktreePath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tree.AuxiliaryPaths = append(tree.AuxiliaryPaths, "a_test.go")
+	tree.AuxiliaryPaths = append(tree.AuxiliaryPaths, "coverage.md")
 	config, err := json.Marshal(tree)
 	if err != nil {
 		t.Fatal(err)

@@ -2,7 +2,7 @@
 
 const byID = (id) => document.getElementById(id);
 const statusLabels = { queued: "排队", running: "运行中", idle: "待命", aborted: "已中断", failed: "失败" };
-const prLabels = { unmerged: "待合入", gate_passed: "告警已闭环", warnings_open: "待处理告警", gate_failed: "验收未通过", drift_violation: "待审查", conflict: "合入冲突", merged: "已合入" };
+const prLabels = { unmerged: "待合入", submitted: "待终审", gate_passed: "告警已闭环", warnings_open: "待处理告警", gate_failed: "验收未通过", drift_violation: "待审查", conflict: "合入冲突", merged: "已合入" };
 const eventLabels = {
   session: "会话", status: "状态", turn: "模型轮次", thinking: "思考", text: "输出",
   tool_start: "工具开始", tool_update: "工具参数", tool_end: "工具结束", result: "最终结果", error: "错误", verify: "门禁验收",
@@ -98,7 +98,7 @@ function updateRow(row, task) {
   row.turns.setAttribute("aria-label", task.turns + " 轮");
   updateBadge(row.badge, task);
   row.review.hidden = !task.isolated;
-  row.binding.textContent = [task.node_id, task.branch].filter(Boolean).join(" · ");
+  row.binding.textContent = [[...(task.node_ids || []), task.node_id].filter((id, index, all) => id && all.indexOf(id) === index).join(", "), task.branch].filter(Boolean).join(" · ");
   updatePRBadge(row.pr, task);
 }
 
@@ -261,6 +261,11 @@ function renderWarning(warning) {
   const message = document.createElement("div");
   message.textContent = warning.message;
   item.append(badge, title, message);
+  if (warning.worker_reason) {
+    const reason = document.createElement("div");
+    reason.textContent = "子任务说明 · " + warning.worker_reason;
+    item.append(reason);
+  }
   if (warning.disposition?.reason) {
     const reason = document.createElement("div");
     reason.textContent = "处置理由 · " + warning.disposition.reason;

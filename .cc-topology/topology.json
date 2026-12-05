@@ -1,0 +1,525 @@
+{
+  "verify": {
+    "steps": [
+      {
+        "name": "全量测试",
+        "argv": [
+          "go",
+          "test",
+          "-count=1",
+          "./..."
+        ],
+        "timeout_sec": 300
+      }
+    ]
+  },
+  "auxiliary_paths": [
+    "go.mod",
+    "go.sum",
+    ".gitattributes",
+    ".gitignore",
+    ".zenodo.json",
+    "CITATION.cff",
+    "LICENSE",
+    "NOTICE",
+    "README.md",
+    "README.zh-CN.md",
+    "release/**",
+    "skills/**",
+    "packaging/aur/LICENSE",
+    "packaging/aur/NOTICE"
+  ],
+  "nodes": [
+    {
+      "id": "gateway",
+      "name": "cc-gateway",
+      "kind": "service",
+      "summary": "启动本地 HTTP 服务，调度 Claude Code，并提供 MCP 和任务拓扑仪表盘。",
+      "constraints": [
+        "默认仅监听本地回环地址。",
+        "MCP 与仪表盘共享任务管理器。"
+      ],
+      "children": [
+        {
+          "id": "entrypoint",
+          "name": "网关命令入口",
+          "kind": "service",
+          "summary": "解析运行模式与服务配置，按平台监听退出信号。"
+        },
+        {
+          "id": "service-lifecycle",
+          "name": "启动与服务生命周期",
+          "kind": "service",
+          "summary": "协调前台服务和 Windows 托盘的启停，管理数据目录、重启和关闭。",
+          "children": [
+            {
+              "id": "service-controller",
+              "name": "HTTP 服务启停",
+              "kind": "service",
+              "summary": "创建 HTTP 监听、任务管理器和路由，启停时管理连接及后台任务。",
+              "constraints": [
+                "上一轮服务停止后才启动下一轮。"
+              ]
+            },
+            {
+              "id": "windows-tray",
+              "name": "Windows 系统托盘",
+              "kind": "service",
+              "summary": "提供托盘图标、菜单和同地址单实例保护，支持打开仪表盘、复制地址与控制服务。",
+              "constraints": [
+                "托盘与单实例检测仅在 Windows 桌面模式启用。"
+              ],
+              "verify": {
+                "steps": [
+                  {
+                    "name": "Windows 托盘测试",
+                    "argv": [
+                      "go",
+                      "test",
+                      "./internal/tray/..."
+                    ],
+                    "timeout_sec": 120
+                  }
+                ]
+              }
+            },
+            {
+              "id": "portable-data",
+              "name": "便携数据与日志",
+              "kind": "service",
+              "summary": "选择系统或便携数据目录，并写入有体积上限的托盘日志。"
+            }
+          ],
+          "verify": {
+            "steps": [
+              {
+                "name": "网关启动测试",
+                "argv": [
+                  "go",
+                  "test",
+                  "./cmd/cc-gateway/..."
+                ],
+                "timeout_sec": 120
+              }
+            ]
+          }
+        },
+        {
+          "id": "access",
+          "name": "客户端接入",
+          "kind": "service",
+          "summary": "向主 Agent 提供 MCP 调用，向浏览器提供任务和拓扑审阅接口。",
+          "children": [
+            {
+              "id": "mcp",
+              "name": "MCP 服务",
+              "kind": "service",
+              "summary": "通过 Streamable HTTP 和 SSE 提供拓扑查询、任务派发、等待、验收和合入。",
+              "constraints": [
+                "wait 最长阻塞 600 秒，仅 peek: true 可即时巡检。每 18 秒发送的协议心跳不重置缓存保活倒计时。",
+                "每次 wait 独立计时，默认 220 秒后返回精简 keepalive。任务完成优先，阈值由 --cache-keepalive-sec 配置，0 关闭。",
+                "就绪轮次按需返回最多 1024 字节的 diff_stat，包含未跟踪文件。",
+                "tools/list 固定按 topology、worker、wait、verify、merge 返回，五项描述均含 cc-gateway。",
+                "verify 与 merge 只返回有界的告警预览和待处理总数，完整报告可在仪表盘查阅。",
+                "merge 返回提交哈希、最多 50 项首父差异统计、复用验收和增量验收摘要。",
+                "代码差异和完整审查报告由 Git 与仪表盘提供。"
+              ],
+              "meta": {
+                "协议": [
+                  "Streamable HTTP",
+                  "SSE"
+                ]
+              },
+              "verify": {
+                "steps": [
+                  {
+                    "name": "MCP 测试",
+                    "argv": [
+                      "go",
+                      "test",
+                      "./internal/mcp/..."
+                    ],
+                    "timeout_sec": 120
+                  }
+                ]
+              }
+            },
+            {
+              "id": "stdio",
+              "name": "MCP stdio 桥接",
+              "kind": "service",
+              "summary": "将 stdio 的工具调用、等待进度和保活与网关 HTTP 端点互通。"
+            },
+            {
+              "id": "worker-cli",
+              "name": "子任务 CLI 与编辑 Hook",
+              "kind": "service",
+              "summary": "查询任务拓扑、检查 Claude Code 写入目标、登记理由并提交终审申请。",
+              "constraints": [
+                "通过 CC_GATEWAY_BIN 调用子任务 CLI，提交失败时输出有界的内联诊断和可执行的说明命令。已处理的告警不重复打印，也不提示执行 explain。"
+              ]
+            },
+            {
+              "id": "worker-api",
+              "name": "子任务回环 API",
+              "kind": "service",
+              "summary": "接收本机 worker CLI 的拓扑查询、编辑检查、原因登记和提交请求，转交任务管理器。",
+              "constraints": [
+                "仅接受回环连接，拒绝浏览器 Origin，任务轮次令牌由任务管理器校验。",
+                "子任务提交响应内联验收摘要并遮盖已知网关路径，完整日志由仪表盘读取。"
+              ]
+            },
+            {
+              "id": "dashboard",
+              "name": "任务与拓扑仪表盘",
+              "kind": "service",
+              "summary": "通过内嵌网页查看任务状态、验收日志和仓库拓扑。",
+              "constraints": [
+                "任务控制和 Git 操作由 MCP 执行。",
+                "浏览器资源随 Go 二进制内嵌分发。"
+              ],
+              "children": [
+                {
+                  "id": "web-server",
+                  "name": "内嵌 HTTP 服务入口",
+                  "kind": "service",
+                  "summary": "提供静态页面、任务查询和 SSE 订阅，注册拓扑路由。"
+                },
+                {
+                  "id": "web-task-board",
+                  "name": "任务看板",
+                  "kind": "service",
+                  "summary": "通过 SSE 接收任务快照，显示告警、处置理由和验收日志，并把快照同步给拓扑页。"
+                },
+                {
+                  "id": "web-topology-api",
+                  "name": "拓扑与仓库接口",
+                  "kind": "service",
+                  "summary": "按层投影拓扑，索引检索代码归属，叠加探测台账并管理最近仓库。",
+                  "constraints": [
+                    "仓库记录只在成功加载合法拓扑时新增或置顶。",
+                    "移除记录只改动历史文件。"
+                  ]
+                },
+                {
+                  "id": "web-topology-review",
+                  "name": "拓扑审阅与批注",
+                  "kind": "service",
+                  "summary": "展示拓扑、探测状态、绑定任务与诊断，管理节点和边的审阅批注。",
+                  "constraints": [
+                    "批注和布局按标准化仓库路径隔离。",
+                    "布局还按当前拓扑层级隔离。"
+                  ]
+                },
+                {
+                  "id": "web-topology-canvas",
+                  "name": "SVG 拓扑画布",
+                  "kind": "service",
+                  "summary": "把当前层级呈现为可拖动、缩放和下钻的图，并沿可见图层高亮上下游。",
+                  "constraints": [
+                    "每次只绘制当前层级及其边界。",
+                    "手动坐标交回审阅模块保存。"
+                  ]
+                },
+                {
+                  "id": "web-review-storage",
+                  "name": "浏览器审阅记录",
+                  "kind": "store",
+                  "summary": "在浏览器 localStorage 中按仓库保存批注，按仓库与层级保存布局。"
+                }
+              ],
+              "verify": {
+                "steps": [
+                  {
+                    "name": "网页接口测试",
+                    "argv": [
+                      "go",
+                      "test",
+                      "./internal/web/..."
+                    ],
+                    "timeout_sec": 120
+                  }
+                ]
+              }
+            },
+            {
+              "id": "recent-repos",
+              "name": "最近仓库记录",
+              "kind": "store",
+              "summary": "在网关数据目录记录近期打开的仓库路径、名称与时间。"
+            }
+          ]
+        },
+        {
+          "id": "execution",
+          "name": "任务执行",
+          "kind": "service",
+          "summary": "启动和管理 Claude Code 任务轮次，持续发布可恢复的任务状态。",
+          "children": [
+            {
+              "id": "task-manager",
+              "name": "任务生命周期",
+              "kind": "service",
+              "summary": "管理任务与轮次、并发提示、续跑中断及批量等待。",
+              "constraints": [
+                "一次等待跟踪发起等待时的轮次。",
+                "隔离任务在其受管理的 Worktree 中执行。",
+                "非隔离任务清理临时设置文件时忽略文件不存在，其余清理错误仅记日志，不改变任务执行结果。"
+              ],
+              "verify": {
+                "steps": [
+                  {
+                    "name": "任务管理测试",
+                    "argv": [
+                      "go",
+                      "test",
+                      "-count=1",
+                      "./internal/manager/..."
+                    ],
+                    "timeout_sec": 300
+                  }
+                ]
+              }
+            },
+            {
+              "id": "claude-runner",
+              "name": "Claude Code 执行器",
+              "kind": "service",
+              "summary": "通过标准管道启动 Claude Code 子进程，处理流式输出和平台相关中断。",
+              "constraints": [
+                "使用指定的工作目录、权限模式、轮次上限和会话 ID。",
+                "使用 Claude Code 的 stream-json 协议，子任务命令引用 CC_GATEWAY_BIN。"
+              ],
+              "children": [
+                {
+                  "id": "stream-parser",
+                  "name": "Claude Code 输出解析",
+                  "kind": "service",
+                  "summary": "解析 Claude Code 的逐行 JSON，提取会话、工具活动与最终结果。",
+                  "constraints": [
+                    "限制事件摘要长度，兼容未知的消息类型。"
+                  ]
+                }
+              ],
+              "verify": {
+                "steps": [
+                  {
+                    "name": "执行器测试",
+                    "argv": [
+                      "go",
+                      "test",
+                      "./internal/runner/..."
+                    ],
+                    "timeout_sec": 120
+                  }
+                ]
+              }
+            },
+            {
+              "id": "task-history",
+              "name": "任务历史",
+              "kind": "store",
+              "summary": "以 JSONL 保存任务、契约、子任务申请、验收回执和终审处置。"
+            }
+          ]
+        },
+        {
+          "id": "local-pr",
+          "name": "本地合并与拓扑契约",
+          "kind": "service",
+          "summary": "管理隔离 Git 工作树，验收并合入代码与拓扑。",
+          "children": [
+            {
+              "id": "pr-manager",
+              "name": "本地审查协调",
+              "kind": "service",
+              "summary": "协调隔离与非隔离任务的验收，记录批准理由并同步拓扑告警豁免。",
+              "constraints": [
+                "以任务基准提交中的拓扑作为范围和动态验收计划的来源。",
+                "仅复用基准提交或派发前台账中可信的豁免，忽略子任务自行添加的批准。",
+                "仅合入当前轮次已完成的隔离任务。",
+                "基准未前进时复用当前代码树已通过的步骤，跨节点只补跑未覆盖的步骤。",
+                "基准前进时在独立工作树核对并同步实际合并结果的告警豁免，验收通过后才推进基准分支。",
+                "仅在合并候选树上出现的拓扑质量告警也须退回审查。"
+              ],
+              "verify": {
+                "steps": [
+                  {
+                    "name": "任务管理测试",
+                    "argv": [
+                      "go",
+                      "test",
+                      "-count=1",
+                      "./internal/manager/..."
+                    ],
+                    "timeout_sec": 300
+                  }
+                ]
+              }
+            },
+            {
+              "id": "worker-review",
+              "name": "子任务自检与提交",
+              "kind": "service",
+              "summary": "校验当前轮次令牌和文件范围，记录子任务说明，执行自检并生成终审申请。",
+              "constraints": [
+                "隔离任务的编辑范围来自基准拓扑；非隔离任务不安装文件范围 Hook，仍需凭轮次令牌提交验收。",
+                "机械故障阻止提交，子任务说明由主 Agent 对当前工作树快照批准。"
+              ]
+            },
+            {
+              "id": "git-worktree",
+              "name": "Git Worktree 管理",
+              "kind": "service",
+              "summary": "创建隔离工作树，预检冲突、准备合并候选并推进通过验收的提交。",
+              "constraints": [
+                "使用临时 Git 索引和 merge-tree 预检当前快照，提交时按需提供作者身份。",
+                "要求基准工作区干净，合并失败时回滚。",
+                "就绪摘要以合并基准统计工作树改动，单列未跟踪文件并排除网关注入文件。"
+              ]
+            },
+            {
+              "id": "drift-gate",
+              "name": "告警扫描与验收",
+              "kind": "service",
+              "summary": "检查文件范围、锚点、签名和 Git 冲突，发布验收结果与告警。",
+              "constraints": [
+                "用原始锚点评估范围，用候选拓扑评估代码覆盖。",
+                "业务告警出现时继续运行动态验收。",
+                "任务内处置绑定树指纹；拓扑告警台账按独立告警 ID 与局部指纹复用。",
+                "锚点告警的局部指纹只绑定节点 ID、规范化锚点和匹配文件的路径及内容（或缺失标记），不受节点描述、摘要和约束影响。",
+                "leaf 模式为未归属文件、未归属实质代码块、过粗路径叶子及非法行区间生成原子级软告警。"
+              ]
+            },
+            {
+              "id": "topology-engine",
+              "name": "拓扑契约解析",
+              "kind": "service",
+              "summary": "解析与校验拓扑并生成无展示数据的任务契约、验收计划和画布投影。",
+              "constraints": [
+                "拓扑限制为 16 MiB、65536 节点和 32 层。",
+                "standard 模式保持既有诊断；leaf 模式不要求模块下的代码叶子补文案或虚构流入流出。",
+                "生成的拓扑上下文超出 16 KiB 预算时软裁剪，worker 返回 context_warning。调用方显式传入超过 16 KiB 的 system_prompt 时拒绝派发。",
+                "基准前进时排除 .cc-probe.json，再按改动路径反查归属，把绑定节点、触及节点和业务或控制出边的一跳下游纳入验收。未归属文件触发根级验收。",
+                "内联探测和图例仅供仪表盘展示。任务上下文只注入结构和契约。",
+                "目录布局先读取骨架，再按文件名拼装分片。分片只挂到骨架节点，记录节点来源文件。"
+              ],
+              "verify": {
+                "steps": [
+                  {
+                    "name": "拓扑测试",
+                    "argv": [
+                      "go",
+                      "test",
+                      "./internal/topology/..."
+                    ],
+                    "timeout_sec": 120
+                  }
+                ]
+              }
+            },
+            {
+              "id": "topology-query",
+              "name": "分层拓扑查询",
+              "kind": "service",
+              "summary": "查询仓库或任务工作树，返回跨分片导航、代码归属、来源文件和覆盖缺口。",
+              "constraints": [
+                "主 Agent 指定 workdir 或 task_id；子任务凭当前轮次令牌，只能查询自己的工作树。",
+                "深度默认 1、最大 3，返回条数默认 20、最大 50，并限制单次响应大小。"
+              ]
+            },
+            {
+              "id": "topology-file",
+              "name": "仓库拓扑文件",
+              "kind": "store",
+              "summary": "骨架和模块分片保存节点、连线与验收计划，探测台账保存实测记录和已批准的告警豁免。"
+            },
+            {
+              "id": "git-state",
+              "name": "本地 Git 状态",
+              "kind": "store",
+              "summary": "保存原生 Git 的分支、提交对象、索引和工作树登记信息。"
+            }
+          ]
+        },
+        {
+          "id": "release-engineering",
+          "name": "构建、安装与发布",
+          "kind": "service",
+          "summary": "编译平台产物、发布版本与校验和，并通过安装脚本和软件包交付。"
+        }
+      ]
+    },
+    {
+      "id": "main-agent",
+      "name": "主 Agent",
+      "kind": "external",
+      "summary": "通过 MCP 启动、验收与管理任务。"
+    },
+    {
+      "id": "browser-user",
+      "name": "浏览器用户",
+      "kind": "external",
+      "summary": "查看任务进度和审阅仓库拓扑。"
+    },
+    {
+      "id": "claude-cli",
+      "name": "Claude Code CLI",
+      "kind": "external",
+      "summary": "在指定工作目录启动和执行 Claude Code 会话。"
+    },
+    {
+      "id": "windows-shell",
+      "name": "操作系统与托盘用户",
+      "kind": "external",
+      "summary": "提供启动环境、退出事件和系统菜单操作。"
+    }
+  ],
+  "edges": [
+    {
+      "id": "browser-user->web-task-board@data#4",
+      "from": "browser-user",
+      "to": "web-task-board",
+      "layer": "data",
+      "label": "查看任务"
+    },
+    {
+      "id": "browser-user->web-topology-review@data#5",
+      "from": "browser-user",
+      "to": "web-topology-review",
+      "layer": "data",
+      "label": "审阅拓扑和复制批注"
+    },
+    {
+      "id": "pr-manager->topology-engine@control#42",
+      "from": "pr-manager",
+      "to": "topology-engine",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "解析拓扑与任务约束，读写拓扑告警豁免"
+    },
+    {
+      "from": "windows-shell",
+      "to": "entrypoint",
+      "layer": "control",
+      "label": "启动网关或发出退出信号",
+      "id": "windows-shell->entrypoint@control"
+    },
+    {
+      "from": "entrypoint",
+      "to": "service-controller",
+      "layer": "control",
+      "label": "启动前台或托盘服务",
+      "id": "entrypoint->service-controller@control"
+    },
+    {
+      "from": "entrypoint",
+      "to": "portable-data",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "解析数据目录",
+      "id": "entrypoint->portable-data@control"
+    }
+  ],
+  "granularity": "leaf"
+}

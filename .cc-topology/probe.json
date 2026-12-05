@@ -1,0 +1,68 @@
+{
+  "nodes": {
+    "entrypoint": {
+      "status": "probed",
+      "note": "临时目录实测 cc-gateway.exe --version、--help 和 --unknown-flag。前两项退出码为 0，未知参数输出诊断并以 1 退出。"
+    },
+    "windows-tray": {
+      "status": "unprobeable",
+      "note": "托盘菜单、系统剪贴板和浏览器唤起需要交互式 Windows 桌面，本轮的无头浏览器与回环测试未覆盖这些交互。"
+    },
+    "portable-data": {
+      "status": "probed",
+      "note": "用 --data-dir 指向临时目录启动网关，在浏览器打开拓扑后核对该目录中生成了 recent_repos.json。"
+    },
+    "mcp": {
+      "status": "probed",
+      "note": "Windows v0.9.0 独立回环实例 /mcp 的 tools/list 按 topology、worker、wait、verify、merge 返回。此前 v0.8 验收阻塞超过 60 秒时，HTTP 收到 4 次进度通知，完成后返回提交摘要。"
+    },
+    "stdio": {
+      "status": "probed",
+      "note": "Windows 真实验收阻塞超过 60 秒时，未传进度令牌的 stdio 客户端收到 4 次 ping，完成后收到有效提交。"
+    },
+    "worker-cli": {
+      "status": "probed",
+      "note": "Claude Code 2.1.335 在 Windows 临时仓库首次 Write 越界被 PreToolUse 拦截，Bash 运行 explain 后重试成功，submit 验收通过。回归测试确认已处理且无子任务说明的告警不会再输出正文或 explain 命令。"
+    },
+    "web-server": {
+      "status": "probed",
+      "note": "Chromium 经本机回环加载真实内嵌网页并打开拓扑，GET /api/events 返回 text/event-stream 和 tasks 事件。"
+    },
+    "web-task-board": {
+      "status": "probed",
+      "note": "独立实例实测 GET /api/events，首个 SSE 消息为 event: tasks、data: []，对应空任务列表。"
+    },
+    "web-topology-api": {
+      "status": "probed",
+      "note": "D 盘安装的 Windows 托盘版通过 127.0.0.1:8765 实测：depth=1 返回有效目录拓扑和 31 个分片；topology-engine 下钻返回自身、祖先和对端索引；Web 搜索 CompilePath 返回 .cc-topology/leaves/topology-engine.json。"
+    },
+    "web-topology-review": {
+      "status": "probed",
+      "note": "用 Chromium 打开临时 Git 仓库，实测已实测与未实测状态、缺少声明告警、窄屏换行和最近仓库移除。"
+    },
+    "claude-runner": {
+      "status": "probed",
+      "note": "Windows 实测 Claude Code 2.1.335 三轮真实请求。运行中拒绝普通续跑，中断后旧轮返回 aborted，新轮沿用原会话和 Worktree 并成功提交。"
+    },
+    "task-history": {
+      "status": "probed",
+      "note": "Windows 网关换成 v0.8.3 后沿用现有历史文件。TestWorkerHistoryRestoresScopeAndRejectsStaleSubmission 验证续跑范围、旧令牌失效和工作树变更后撤销提交状态。"
+    },
+    "pr-manager": {
+      "status": "probed",
+      "note": "Windows 临时 Git 仓库回归测试验证：仅在合并候选树上出现的锚点告警会阻止合入，基准前进时 .cc-probe.json 变动不触发未归属路径的根级验收。"
+    },
+    "worker-review": {
+      "status": "probed",
+      "note": "Windows 临时仓库实测跨界编辑拦截、explain 后放行、提交和终审合入。真实中断发生于第二轮验收，第三轮重新提交后合入时未重跑验收。"
+    },
+    "topology-query": {
+      "status": "probed",
+      "note": "Windows v0.9.0 在临时 Git 仓库实测 MCP 四种查询模式。server.go:5 反查到 TCPGroup.Listen，覆盖查询按页返回 1 个未归属文件和 1 个代码块。task_id 读到候选拓扑而基准不变；测试 Worker 在 CLI 回环接口执行 lookup 和 coverage 成功。D 盘安装版对本仓库查询 CompilePath 返回来源分片，coverage 返回零未归属文件和代码块。"
+    },
+    "drift-gate": {
+      "status": "probed",
+      "note": "运行中的 v0.8.6 自举验收通过拓扑结构和代码锚点静态门禁。默认 go test ./... 在网关内分别触发 120 秒和 300 秒超时；Windows 本地无缓存全量测试通过，耗时约 217 秒。回归测试确认改节点描述不影响锚点指纹，改锚点声明或匹配源码会改变指纹。"
+    }
+  }
+}

@@ -15,9 +15,6 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Icon resource generation failed.' }
     }
     $version = $env:CC_GATEWAY_VERSION
-    if (-not $version) {
-        try { $version = (git describe --tags --abbrev=0 2>$null) } catch { $version = $null }
-    }
     if ($version) { $version = $version -replace '^v', '' }
     $ldflags = '-H=windowsgui -s -w'
     if ($version) { $ldflags += " -X cc-gateway/internal/mcp.Version=$version" }

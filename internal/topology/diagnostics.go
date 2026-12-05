@@ -12,11 +12,12 @@ import (
 )
 
 type Diagnostic struct {
-	Code    string   `json:"code"`
-	NodeID  string   `json:"node_id"`
-	Target  string   `json:"target,omitempty"`
-	Message string   `json:"message"`
-	Paths   []string `json:"paths,omitempty"`
+	Code      string   `json:"code"`
+	NodeID    string   `json:"node_id"`
+	Target    string   `json:"target,omitempty"`
+	Message   string   `json:"message"`
+	Paths     []string `json:"paths,omitempty"`
+	EdgeIndex *int     `json:"-"`
 }
 
 // Diagnose reports advisory findings independently of graph validation.
@@ -38,10 +39,11 @@ func Diagnose(t *Topology, repoRoot string) []Diagnostic {
 		}
 	}
 
-	diagnostics := slices.Concat(t.sourceDiagnostics, qualityDiagnostics(t, nodes, repoRoot))
+	codeLeaves := deepCodeLeaves(t)
+	diagnostics := slices.Concat(t.sourceDiagnostics, qualityDiagnostics(t, nodes, codeLeaves, repoRoot))
 	for _, id := range ids {
 		n := nodes[id]
-		if len(n.Children) == 0 && incoming[id] && !outgoing[id] && !terminal(n) {
+		if len(n.Children) == 0 && !codeLeaves[n] && incoming[id] && !outgoing[id] && !terminal(n) {
 			diagnostics = append(diagnostics, Diagnostic{
 				Code: "flow_dead_end", NodeID: id,
 				Message: "存在流入但无流出。请确认是否遗漏下游转发或返回连线。若确为终点，请注明终点类型或设置 meta.sink。",
@@ -54,7 +56,38 @@ func Diagnose(t *Topology, repoRoot string) []Diagnostic {
 	return diagnostics
 }
 
-func qualityDiagnostics(t *Topology, nodes map[string]*Node, repoRoot string) []Diagnostic {
+func deepCodeLeaves(t *Topology) map[*Node]bool {
+	if !t.IsLeafGranularity() {
+		return nil
+	}
+	leaves := make(map[*Node]bool)
+	var walk func([]Node)
+	walk = func(list []Node) {
+		for index := range list {
+			node := &list[index]
+			if len(node.Children) != 0 {
+				walk(node.Children)
+				continue
+			}
+			switch strings.ToLower(strings.TrimSpace(node.Kind)) {
+			case "file", "symbol", "block", "code":
+				leaves[node] = true
+			default:
+				if slices.ContainsFunc(node.Anchors, func(anchor Anchor) bool {
+					return len(anchor.Lines) != 0 || slices.ContainsFunc(anchor.Symbols, func(symbol string) bool { return !blank(symbol) })
+				}) {
+					leaves[node] = true
+				}
+			}
+		}
+	}
+	for _, node := range t.Nodes {
+		walk(node.Children)
+	}
+	return leaves
+}
+
+func qualityDiagnostics(t *Topology, nodes map[string]*Node, codeLeaves map[*Node]bool, repoRoot string) []Diagnostic {
 	var out []Diagnostic
 	add := func(code, node, target, message string, paths ...string) {
 		out = append(out, Diagnostic{Code: code, NodeID: node, Target: target, Message: message, Paths: paths})
@@ -67,25 +100,37 @@ func qualityDiagnostics(t *Topology, nodes map[string]*Node, repoRoot string) []
 			add("invalid_auxiliary_path", "", name, err.Error(), name)
 		}
 	}
-	incident, edgeIDs := make(map[string]bool), make(map[string]bool)
+	incident, seenEdges := make(map[string]bool), make(map[string]bool)
+	edgeCounts := make(map[string]int)
+	for index, raw := range t.Edges {
+		edgeCounts[raw.withDefaults(index).ID]++
+	}
 	for i, raw := range t.Edges {
 		e := raw.withDefaults(i)
-		if blank(e.ID) || edgeIDs[e.ID] {
-			add("duplicate_or_blank_edge_id", "", e.ID, fmt.Sprintf("blank or duplicate edge id %q", e.ID))
+		target := e.ID
+		if blank(e.ID) || edgeCounts[e.ID] > 1 {
+			target = fmt.Sprintf("%s@edges/%d", e.ID, i)
 		}
-		edgeIDs[e.ID] = true
-		for _, id := range []string{e.From, e.To} {
+		addEdge := func(code, target, message string) {
+			index := i
+			out = append(out, Diagnostic{Code: code, Target: target, Message: message, EdgeIndex: &index})
+		}
+		if blank(e.ID) || seenEdges[e.ID] {
+			addEdge("duplicate_or_blank_edge_id", target, fmt.Sprintf("blank or duplicate edge id %q", e.ID))
+		}
+		seenEdges[e.ID] = true
+		for _, id := range slices.Compact([]string{e.From, e.To}) {
 			if id != "external" && nodes[id] == nil {
-				add("unknown_edge_endpoint", "", e.ID, fmt.Sprintf("edge %q references unknown node %q", e.ID, id))
+				addEdge("unknown_edge_endpoint", target+":"+id, fmt.Sprintf("edge %q references unknown node %q", e.ID, id))
 			}
 		}
 		if e.From == e.To {
-			add("self_loop", "", e.ID, fmt.Sprintf("edge %q is a self-loop", e.ID))
+			addEdge("self_loop", target, fmt.Sprintf("edge %q is a self-loop", e.ID))
 		} else if (e.From == "external" || nodes[e.From] != nil) && (e.To == "external" || nodes[e.To] != nil) {
 			incident[e.From], incident[e.To] = true, true
 		}
 		if e.Direction != "oneway" && e.Direction != "roundtrip" {
-			add("invalid_edge_direction", "", e.ID, fmt.Sprintf("edge %q has invalid direction %q", e.ID, e.Direction))
+			addEdge("invalid_edge_direction", target, fmt.Sprintf("edge %q has invalid direction %q", e.ID, e.Direction))
 		}
 	}
 	var root *os.Root
@@ -98,10 +143,11 @@ func qualityDiagnostics(t *Topology, nodes map[string]*Node, repoRoot string) []
 	seen := make(map[string]bool)
 	var walk func([]Node, string)
 	walk = func(list []Node, parent string) {
-		for i, n := range list {
+		for i := range list {
+			n := &list[i]
 			location := fmt.Sprintf("%s/%d", parent, i)
 			target := n.ID
-			if blank(n.ID) {
+			if blank(n.ID) || seen[n.ID] {
 				target = location
 			}
 			if blank(n.ID) || blank(n.Name) {
@@ -111,18 +157,17 @@ func qualityDiagnostics(t *Topology, nodes map[string]*Node, repoRoot string) []
 				add("duplicate_node_id", n.ID, target, fmt.Sprintf("duplicate node id %q", n.ID))
 			}
 			seen[n.ID] = true
-			switch strings.ToLower(strings.TrimSpace(n.Summary)) {
-			case "", "-", "todo", "tbd", "n/a", "placeholder", "待补充", "暂无":
-				add("vague_summary", n.ID, target, "describe the node's responsibility in summary")
-			}
-			if len(nodes) > 1 && len(n.Children) == 0 && !incident[n.ID] {
-				add("isolated_node", n.ID, target, "node has no connections")
+			if !codeLeaves[n] {
+				switch strings.ToLower(strings.TrimSpace(n.Summary)) {
+				case "", "-", "todo", "tbd", "n/a", "placeholder", "待补充", "暂无":
+					add("vague_summary", n.ID, target, "describe the node's responsibility in summary")
+				}
+				if len(nodes) > 1 && len(n.Children) == 0 && !incident[n.ID] {
+					add("isolated_node", n.ID, target, "node has no connections")
+				}
 			}
 			if err := n.Verify.validate(); err != nil {
 				add("invalid_verify", n.ID, target, err.Error())
-			}
-			if n.Probe != nil && !n.Probe.valid() {
-				add("invalid_probe", n.ID, target, "probe requires a status and note when supplied")
 			}
 			for _, a := range n.Anchors {
 				if _, err := CompilePath(a.Path); err != nil {
@@ -143,10 +188,6 @@ func qualityDiagnostics(t *Topology, nodes map[string]*Node, repoRoot string) []
 	}
 	walk(t.Nodes, "nodes")
 	return out
-}
-
-func (p *ProbeSpec) valid() bool {
-	return p != nil && (p.Status == "probed" || p.Status == "unprobeable") && !blank(p.Note)
 }
 
 func terminal(n *Node) bool {
@@ -203,7 +244,7 @@ func siblingDiagnostics(t *Topology, nodes map[string]*Node, ids []string, repoR
 				entries, _ := fs.ReadDir(root.FS(), dir)
 				files := make(map[string]bool)
 				for _, entry := range entries {
-					if entry.Type().IsRegular() {
+					if entry.Type().IsRegular() && !IsTopologyPath(path.Join(dir, entry.Name())) {
 						files[entry.Name()] = true
 					}
 				}
@@ -227,7 +268,7 @@ func siblingDiagnostics(t *Topology, nodes map[string]*Node, ids []string, repoR
 					covered = filesClaimed[file] || slices.ContainsFunc(globs, func(re *regexp.Regexp) bool { return re.MatchString(file) })
 					coverage[file] = covered
 				}
-				if !covered {
+				if !covered && !IsTestPath(file) {
 					missing[file] = true
 				}
 			}

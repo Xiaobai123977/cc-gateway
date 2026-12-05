@@ -1,0 +1,88 @@
+{
+  "parent": "web-server",
+  "nodes": [
+    {
+      "id": "web-server-web-static-shell",
+      "name": "内嵌页面与静态资源",
+      "kind": "block",
+      "code_anchors": [
+        {
+          "path": "internal/web/web.go",
+          "symbols": [
+            "Register"
+          ]
+        },
+        {
+          "path": "internal/web/static/index.html",
+          "lines": [
+            [
+              1,
+              259
+            ]
+          ]
+        },
+        {
+          "path": "internal/web/static/style.css",
+          "lines": [
+            [
+              1,
+              245
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "web-server-web-sse-stream",
+      "name": "SSE 任务快照流",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/web/web.go",
+          "symbols": [
+            "stream"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "web-server-web-go-static",
+      "name": "static",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/web/web.go",
+          "symbols": [
+            "static"
+          ]
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "browser-user->web-server@data#3",
+      "from": "browser-user",
+      "to": "web-server-web-static-shell",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "加载仪表盘"
+    },
+    {
+      "id": "web-server->task-manager@data#21",
+      "from": "web-server-web-sse-stream",
+      "to": "task-manager-manager-events",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "读取快照和事件"
+    },
+    {
+      "id": "web-server->pr-manager@control#22",
+      "from": "web-server-web-static-shell",
+      "to": "pr-manager-pr-verify",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "读取验收日志"
+    }
+  ]
+}

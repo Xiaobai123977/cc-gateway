@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "cc-gateway topology shard",
+  "description": "A file under .cc-topology/leaves/ attached to a node in the skeleton.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["parent", "nodes"],
+  "properties": {
+    "parent": { "$ref": "topology.schema.json#/$defs/text" },
+    "nodes": { "type": "array", "items": { "$ref": "topology.schema.json#/$defs/node" } },
+    "edges": { "type": "array", "items": { "$ref": "topology.schema.json#/$defs/edge" } }
+  }
+}

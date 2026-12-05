@@ -13,15 +13,15 @@ cc-gateway lets a coding agent start work in a large repository without inheriti
 
 ### Bounded Topology Context
 
-Bind a task to a node with `task_start(node_id=...)`. `BuildNodeContext` reads the selected subtree, its incident edges, immediate neighbors, and allowed paths from the topology committed at the task's base revision. The gateway enforces a **16 KiB hard limit** on the generated topology prompt and the optional caller-supplied system prompt together. It rejects a dispatch that exceeds the limit.
+Bind a task to one or more nodes with `worker(node_ids=[...])`. The gateway combines their subtrees, incident edges, immediate neighbors, and allowed paths from the topology at the task's base revision. Agent contracts omit presentation styles and probe notes. If the context exceeds its 16 KiB prompt budget, the gateway trims it and returns a warning.
 
 ### Isolated Worktree
 
-Each topology-bound task gets its own branch and Git worktree. The gateway reserves the selected node while its task is active. Check file anchors before dispatching neighboring nodes in parallel, since distinct nodes can still own the same file.
+Each topology-bound task gets its own branch and Git worktree. Active tasks sharing a bound node are flagged as peers. Check file anchors before dispatching neighboring nodes in parallel, since distinct nodes can still own the same file.
 
 ### Local PR Drift Gate
 
-Before merging, the gateway checks the complete diff against the base revision's declared paths, validates the candidate topology and relevant file and symbol anchors, and runs the configured verification steps. It serializes local merges per repository and aborts conflicts. Topology diagnostics and exported signature changes appear in the review report for the operator to assess.
+An edit outside the bound scope prompts the worker to explain the change. On submission, the gateway checks the complete diff, validates topology and anchors, and runs the configured verification steps. The worker fixes mechanical failures and explains remaining warnings. The main agent reviews the submitted tree and decides whether to approve those explanations and merge.
 
 ### Measured Context Sizes
 
@@ -117,34 +117,37 @@ New-Item -ItemType Directory -Force -Path $skillDir | Out-Null
 Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/Xiaobai123977/cc-gateway/main/skills/cc-orchestrator/SKILL.md' -OutFile (Join-Path $skillDir 'SKILL.md')
 ```
 
-Restart Codex and ask it to call `task_list` to verify the connection. Invoke `$cc-orchestrator` for a topology-bound workflow. [Orchestration skill](./skills/cc-orchestrator/SKILL.md)
+Restart Codex and check that the five MCP tools are available. Invoke `$cc-orchestrator` for a topology-bound workflow. [Orchestration skill](./skills/cc-orchestrator/SKILL.md)
 
 ## Tools Overview
 
 | Tool | Inputs | Behavior |
 | --- | --- | --- |
-| `task_start` | `workdir`, `prompt`. Optional `title`, `permission_mode`, `max_turns`, `system_prompt`, `isolate`, `base_branch`, `symlink_paths`, `node_id` | Start a task asynchronously. Claude Code uses its `auto` permission mode by default. Omit `max_turns` or set it to `0` for unlimited turns. |
-| `task_continue` | `task_id`, `prompt`. Optional `max_turns` | Resume an idle, aborted, or failed task with its existing permission mode. |
-| `task_list` | Optional `status_filter` | List all, active, or idle tasks. |
-| `task_wait` | `task_id` or `task_ids`. Optional `timeout_sec` | Wait for one task or the first ready task in a batch of up to 32. Batch responses include `other_tasks`. The default wait is 25 seconds and the maximum is 55. |
-| `task_inspect` | `task_id`. Optional `tail` | Read recent structured events. The default is 20 and the maximum is 200. |
-| `task_interrupt` | `task_id`. Optional `redirect_prompt` | Stop the current process. With a captured session ID, resume with a redirect after it exits. |
-| `topology_view` | `workdir`. Optional `node_id`, `depth`, `validate` | Show the projected graph and node occupancy. Defaults to validation and two levels. |
-| `task_diff` | `task_id`. Optional `include_patch`, `max_bytes` | Review the changed files, verification receipt, and `gate_stale`. Request the patch explicitly. Its default display limit is 16,000 bytes. |
-| `task_verify` | `task_id`. Optional `force_rerun`, `extra_commands`, `verify_steps`, `include_patch`, `max_bytes` | Scan for warnings and run verification for an idle or aborted task. |
-| `task_handle_warnings` | `task_id`, `dispositions` | Record an `ignore` action and a nonempty reason for each specified warning on the current tree. |
-| `task_merge` | `task_id`. Optional `dispositions`, `commit_message`, `cleanup`, `force_rerun`, `skip_verify` | Commit and merge once warnings are resolved or explicitly handled. Successful merges clean up by default. |
-| `task_cleanup` | `task_id`. Optional `force` | Remove an inactive task's worktree and branch. Discarding unmerged commits or local edits requires `force`. |
+| `topology` | Exactly one of `workdir` or `task_id`. Optional `mode`, `node_id`, `depth`, `path`, `line`, `symbol`, `query`, `limit`, `offset`. | Defaults to a shallow view at depth 1 (max 3). Use `node` to drill down, `lookup` to find owners, or `coverage` to page gaps. `limit` defaults to 20 and is capped at 50. |
+| `worker` | New tasks take `workdir`, `prompt`, and optionally `node_ids`, `isolate`, `base_branch`, `symlink_paths`, `title`, `permission_mode`, `max_turns`, `system_prompt`. | Omit `task_id` or pass `new` to start. Pass an existing `task_id` and `prompt` to resume. Use `interrupt: true` to stop an active round, with optional `redirect_prompt` to resume afterward. |
+| `wait` | `task_id` or up to 32 `task_ids`. Set `peek: true` for an immediate status check. | Waits up to 600 seconds for the first finished round, with transport heartbeats every 18 seconds. The ready result includes submission status and an optional `diff_stat` of up to 1 KiB. |
+| `verify` | `task_id`. Optional `force_rerun`, `extra_commands`, `verify_steps`, `dispositions`, `approve_worker_reasons`. | Checks the current tree, reports open warnings and step results, and can record approved reasons without merging. |
+| `merge` | `task_id`. Optional `approve_worker_reasons`, `dispositions`, `commit_message`, `cleanup`, `skip_verify`, `abandon`, `force`. | Merge after review and clean up by default. Use `abandon: true` to clean up an inactive task. Discarding unmerged work requires `force: true`. |
 
 When active tasks share a working directory, both report `concurrent_workdir_warning` and continue running. MCP responses include structured JSON and a JSON text copy for legacy clients.
 
+Each `wait` returns `keepalive` after 220 seconds by default if the tasks are still active. Call `wait` again with the returned `task_ids` to let the client refresh the model cache between waits. Change the daemon threshold with `--cache-keepalive-sec` and set it to `0` to disable these early returns.
+
+Call `topology` before dispatch, then use `node` or `lookup` to inspect the relevant scope instead of reading the entire file. When `wait` reports `submitted: true`, review the reasons and use `diff_stat` to fetch relevant per-file diffs. The summary lists untracked files separately. Then call `merge` with `approve_worker_reasons: true` if you accept every reason. Browse task history and topology in the dashboard.
+
 ## Git Isolation & Topology
 
-Isolated tasks require Git. When commit identity is missing, the gateway supplies a fallback for the Git command. Set `isolate: true` to create a temporary worktree on branch `cc-task/<task_id>`, based on the main checkout's active branch or an explicit `base_branch`. A `node_id` enables isolation and provides a planned scope. Concurrent tasks on that node receive independent worktrees, and a new task reports `concurrent_node_warning` and `concurrent_node_task_ids` when peers are active. `symlink_paths` can expose untracked dependencies such as `node_modules`. These links point to shared content and should be treated as read-only. Windows requires permission to create symlinks.
+Isolated tasks require Git. When commit identity is missing, the gateway supplies a fallback for the Git command. Set `isolate: true` to create a temporary worktree on branch `cc-task/<task_id>`, based on the main checkout's active branch or an explicit `base_branch`. Binding `node_ids` enables isolation automatically. The legacy `node_id` parameter is folded into the same list. Tests beside anchored production files, declared auxiliary paths, and the topology file are in scope. `symlink_paths` can expose untracked dependencies such as `node_modules`. These links point to shared content and should be treated as read-only. Windows requires permission to create symlinks.
 
-Commit one `.cc-topology.json` or `.cc-topology.yaml` at the root of the base branch. Use repository-relative, slash-separated paths for code anchors. `*` and `?` match within one path segment and `**` spans directories. Define the hierarchy under `nodes` and declare each real connection once in the top-level `edges`. Use `legend` for node styles and edge layers and `auxiliary_paths` for supporting files. [Example topology](./examples/topology.example.json) · [JSON Schema](./schemas/topology.schema.json)
+Isolated workers receive a local CLI through `CC_GATEWAY_BIN` and a Claude Code edit Hook. They record cross-scope edits with `worker explain --file PATH --reason REASON`. Workers in either mode explain warnings with `worker explain --warning ID --reason REASON` and run `worker submit` before ending the round. Non-isolated workers use the same round credentials and topology and anchor checks without a file-scope Hook or repository settings file. For an initial topology in a shared checkout, use `verify` to review and approve the submission without merging.
 
-Open the dashboard's topology view and select a repository to browse one level at a time. Drill down into nodes or inspect a rolled-up edge to see its underlying connections. Node placement and review annotations are saved per repository in the browser. Topology diagnostics flag issues such as dangling references and unclaimed companion files. Optional `probe` notes can record real observations or explain why a probe was unavailable.
+Commit `.cc-topology/topology.json` as the architecture skeleton and put module fragments under `.cc-topology/leaves/`. Each fragment names a skeleton node in `parent` and supplies its `nodes` and optional `edges`. Existing repositories can still use a root `.cc-topology.json` or `.cc-topology.yaml`. Use repository-relative, slash-separated code anchors. `*` and `?` match within a path segment, and `**` spans directories. Use `auxiliary_paths` for supporting files. [Skeleton schema](./schemas/topology.schema.json) · [Shard schema](./schemas/topology-shard.schema.json) · [Single-file example](./examples/topology.example.json)
+
+Set `"granularity": "leaf"` to check ownership of repository files and substantive code. Keep readable architecture names, summaries, and real flow edges. Under modules, code leaves may use source names directly and omit prose or artificial connections. Prefer `symbols` (including Go `Type.Method`); use 1-based inclusive `lines: [[start, end]]` to split a long function or a script. A path-only leaf can own a whole source file with at most 80 substantive lines. Omit `granularity` to keep standard diagnostics.
+
+Workers can run `"$CC_GATEWAY_BIN" worker topology --mode lookup --path internal/topology/index.go --line 59` or `worker topology --mode coverage` with `--limit` and `--offset`. The query uses the current round's worktree. `verify`, `merge`, and `worker submit` report an open warning count and bound their warning previews; page coverage findings via `topology` or inspect the full warning report in the dashboard.
+
+Open the dashboard's topology view and select a repository to browse one level at a time. Drill down, use search to jump to a node, or inspect a rolled-up edge to see its underlying connections. Node positions and review annotations are saved per repository in the browser. Store observations and probe limitations in `.cc-topology/probe.json` or in `.cc-probe.json` for the single-file layout. The dashboard overlays entries keyed by node ID under `nodes` and falls back to existing inline notes. [Probe schema](./schemas/probe.schema.json)
 
 Keep the target checkout clean for merges. Git preflight highlights conflicts in code and topology, and an actual merge conflict rolls back the target checkout. Use `--history` to recover isolated task records and warning dispositions across daemon restarts.
 
@@ -164,11 +167,13 @@ Declare `verify` at the topology root or on a node. A step's `argv` runs directl
 
 Verification inherits steps from the target node through its ancestors and then the root. The nearest definition wins for duplicate step names. Set `inherit_root: false` to stop inheritance at that level. `workdir_rel` selects a subdirectory within the worktree. Steps default to a 60-second timeout with a maximum of 300 seconds. A failed `required: false` step is reported as a warning. A task with no configured steps skips dynamic verification.
 
-Isolated tasks read their plan from the base revision. Ordinary Git tasks use `HEAD`. `task_verify` can replace the plan with `verify_steps` or append `extra_commands`. Verification runs with open warnings and reports failures as `verify_failed`. Merge rescans the changes and can reuse a passing verification run for an identical tree and plan. Use `force_rerun: true` when checks depend on ignored files or shared links. Explicitly skipping a declared plan adds a `verify_skipped` warning.
+Isolated tasks read their plan from the base revision. Non-isolated Git tasks use committed `HEAD`, not commands from a newly drafted topology. Multi-node plans deduplicate identical commands in the same working directory. `verify` can replace the plan with `verify_steps` or append `extra_commands`. Merge rescans the changes and reuses a passing receipt for an identical tree and plan, including a worker's submission receipt. Use `verify(force_rerun: true)` when checks depend on ignored files or shared links. Explicitly skipping a declared plan adds a `verify_skipped` warning.
 
 Failures from additional checks stay on the current tree until the matching check passes or its warning is handled.
 
-Review `hard_errors`, `warnings` and `open_warning_count` from `task_diff` and `task_verify`. Merge code and the accompanying topology together. Fix each warning or supply `{warning_id, action: "ignore", reason}` to record the decision against the current `tree_hash`. If the tree changes, review its warnings again. A `warnings_open` merge result includes the unresolved warnings. Successful merges return the handled warnings and record their reasons in Git trailers and task history. Verification logs live under `verify-logs`.
+Review `hard_errors`, `warnings`, and `open_warning_count` from `verify`. Both `verify` and `merge` accept `dispositions` to approve a specific warning with `{warning_id, action: "ignore", reason}` and `approve_worker_reasons: true` to accept the submitted reasons. Merge records accepted reasons in Git trailers and task history. Verification logs live under `verify-logs`.
+
+Each topology issue has its own warning ID. The gateway saves approved `topology_quality` warnings with a local fingerprint under `warnings` in the active probe ledger, preserving existing `nodes` notes. For non-isolated tasks this happens on `verify` with approval, and for isolated tasks it happens on `merge`. If the base advanced, the gateway rechecks the approvals against the actual merge tree before writing them. Later tasks can reuse an approval trusted from the base commit or the pre-dispatch ledger. Changes to the relevant source, file list, or topology reopen the warning. Resolving it removes the entry on the next ledger update. Other approvals stay scoped to the reviewed tree. A worker cannot approve its own warnings by editing the ledger.
 
 ## Architecture Whitepaper & Citation
 

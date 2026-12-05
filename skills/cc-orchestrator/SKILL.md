@@ -1,51 +1,53 @@
 ---
 name: cc-orchestrator
-description: 生成、更新或校验供 cc-gateway 使用的项目拓扑（.cc-topology.json / .cc-topology.yaml），通过 MCP 编排 Claude Code 多智能体或子代理协作、审查和合入隔离改动，或解析 cc-node / cc-edge 批注坐标。
+description: 生成、更新或校验 cc-gateway 项目拓扑（.cc-topology/ 或旧版单文件），通过 MCP 编排 Claude Code 子任务、审查和合入隔离改动，或解析 cc-node / cc-edge 批注坐标。
 ---
 
 # 通过 cc-gateway 编排 Claude Code
 
-把可独立验证、能用简短提示划清边界的工作交给子代理。并行的只读审查、独立模块的实现、可以同时跑的验证都适合派出去；有前后依赖的任务按顺序排。几个子代理同时改同一个仓库时，尽量让它们各用各的工作目录或工作树；收到 `concurrent_workdir_warning` 就先核对文件范围，避免改到同一块。
+新开或重开会话时，先确认已加载五项工具。若客户端按需加载且工具尚未展开，第一条工具调用必须是一次 `tool_search`，搜索 `cc-gateway topology worker wait verify merge`；五项一次展开以保留前缀缓存。已加载时直接进入第 1 步。
 
-1. 用 `task_start` 提交工作。填 `workdir`、简短 `title`、预期产物和验收命令，记下返回的 `task_id`。`permission_mode` 一般不用填，Claude Code 的 `auto` 模式会自己审批；只有用户点名要某个模式时才设。
-2. 批量异步派发后，对待处理的任务 ID 调用 `task_wait(task_ids)`。先处理最早就绪的结果，再从等待列表移除该任务。单任务继续用 `task_id`。默认等待 25 秒，超时后结合 `other_tasks`、`phase` 和 `recent_actions` 判断进度。
-3. 一直没进展、工具调用越界或报错看不懂时，用 `task_inspect` 读最近 10 到 20 条事件。确实要纠偏就调 `task_interrupt`，在 `redirect_prompt` 里写清楚该停什么、下一步验收什么。返回 `redirected: true` 的话，用同一个 `task_id` 等新一轮。没有会话 ID，就按需开一个范围更小的新任务。
-4. 状态到 `idle` 后检查最终摘要和实际产物。小修可用 `task_continue`。大幅返工优先保全仍需要的产物，关闭旧任务，再按修订后的范围开一个干净、无状态的隔离任务。
+收到 `wait` 的 `status: "keepalive"` 时，直接用返回的 `task_ids` 再次调用 `wait`。跳过分析、进度播报、本地命令和其他工具。
 
-派发和续跑一般不用填 `max_turns`，让子代理做到任务完成自然结束；只有用户明确给了轮数预算才设。`system_prompt` 用来写贯穿整个会话的边界，比如「只改 `internal/runner/` 和对应测试，保留公共 API，不提交也不推送。完成后报告改了哪些文件、跑了什么测试、还有什么没验证」。每一轮的 `prompt` 写具体目标、必要背景和验收条件。
+1. 用 `topology` 查看浅层骨架、跨分片关系、节点详情或覆盖缺口。用 `lookup` 按文件、行或符号定位，用 `task_id` 查候选工作树。子任务使用 `worker topology`。拿到 `source_file` 或 `suggested_shard` 后直接读写对应文件，避免批量读取分片目录。
+2. 用 `worker` 传 `workdir`、简短 `title`、写清预期产物和验收条件的 `prompt`，以及单个或多个 `node_ids`。节点绑定自动启用 Worktree，无拓扑时可传 `isolate: true`。有依赖的任务顺序派发，可独立验证的任务可以并行。收到并发提醒时先核对文件范围。通常省略 `permission_mode` 和 `max_turns`（由网关自动使用非交互默认配置，禁止传入 `"default"` 或过小轮数）。
+3. 直接调用 `wait` 等待单个 `task_id` 或最多 32 个 `task_ids`，默认最长 600 秒，自动 220 秒缓存保活。仅需即时巡检时传 `peek: true`，禁止短周期轮询。处理后移出就绪任务。纠偏用 `worker(task_id, interrupt: true, redirect_prompt: ...)`，或在旧轮退出后传 `worker(task_id, prompt: ...)`。
+4. 子代理用本地 `worker explain` 说明例外，并在结束前运行 `worker submit`，按内联诊断修复失败并提交终审。主 Agent 收到 `submitted: true` 后审阅理由，用 `diff_stat` 定位关键文件，直接执行 `git -C <worktree_path> diff -- <path>`。无须先跑 `git status` 或 `git diff --stat`。暂存改动用 `diff --cached`，未跟踪文件直接读。需要额外检查时调用 `verify`，未提交或仍需修正时续跑原任务。
+5. 接受全部理由时调用 `merge(task_id, approve_worker_reasons: true)`。以 `dispositions` 补充或覆盖个别告警的理由。未解决的冲突和机械故障交给子代理修复后重新提交。合入默认清理工作树，放弃任务用 `merge(task_id, abandon: true)`，确认允许丢弃未合入改动时才传 `force: true`。
 
-## 按拓扑派发并审查本地改动
+业务逻辑一律由子代理编辑。主 Agent 原生编辑隔离目录仅限 10 行以内的拓扑锚点或格式微修，随后要求子代理重新提交。
 
-1. 接手带拓扑文件的仓库，先用 `topology_view(workdir, depth=1)` 看一遍业务数据流，再按 `node_id` 往下钻。用契约里的上下游和锚点定位要动的地方，不要直接扫全库。
-2. 用 `task_start(node_id=...)` 并行派发。每个任务获得独立 Worktree 和最小契约。同一节点的并行任务通过 `concurrent_node_warning` 和 `concurrent_node_task_ids` 提示。仓库没有拓扑时可以传 `isolate: true`。子代理发现拓扑或范围不合理时，直接在结果中说明疑问、改动需要和建议，并把能确认的拓扑修订放进同一任务。
-3. `task_wait` 返回 `idle` 后，检查实际改动和拓扑说明，用 `task_verify` 执行验收，用 `task_diff` 查看文件和 Git 冲突预检。需要补丁时显式传 `include_patch: true`。测试照常运行，失败摘要和日志 ID 随告警返回。
-4. 网关报告风险，主 Agent 决定如何处置。每条 `open` 告警应通过修复消除，或用 `task_handle_warnings` 记录 `{warning_id, action: "ignore", reason}`。理由须真实、具体。也可以随 `task_merge.dispositions` 一次提交。处置绑定当前 `tree_hash`，修改后重新审查。合入使用本地 PR 工作流，把代码和对应拓扑放在同一合并中。收到 `warnings_open` 时检查 `hard_errors` 和 `open_warnings`。
-5. Git 冲突交给主 Agent 裁决。根据冲突文件和区块决定如何协调，可以让子代理在自己的 Worktree 里处理。实际合并遇到冲突时网关会回滚基准工作区。修复后重新审查、验收和合入。
-6. 合入默认会清理工作区。放弃未合入的任务前，先确认还需要的结果有没有留下；真能丢的时候才调 `task_cleanup(force=true)`。
+合入成功后，直接用 `merge_commit`、`files_changed`、`reused_verify` 和 `incremental_verify` 写交付汇报。若文件列表已截断，报告 `files_changed_total`。合入后禁止在基准分支运行 `git show`、`git status`、用 `rg` 核对行号或重跑 `go test`。
 
 ## 动态模块验证纪律（可测必实测，不可测必声明）
 
 - 对本机可安全运行的外部 CLI、子进程、本地 HTTP/SSE/WebSocket/MCP，以及临时目录内的 Git、文件和数据库，在写契约或交付代码前做最小真实探测。用临时目录隔离，设明确超时（如 15–30 秒），核对真实输入、输出与错误或退出码，随后清理进程和文件。
 - 对跨平台不可达、会修改宿主机状态或生产数据、成本高或不可逆的依赖，使用静态审查或隔离的 Mock 测试。交付时列出未实测路径、原因和实际完成的验证范围。
-- 派发动态任务时，要求子代理交付探测命令和关键结果，或逐项列出未实测路径及原因。若本机可安全实测的部分只交付了静态分析或 Mock，用 `task_continue` 补做最小实测，再审查合入。
+- 派发动态任务时，要求子代理交付探测命令和关键结果，或逐项列出未实测路径及原因。若本机可安全实测的部分只交付了静态分析或 Mock，用 `worker` 续跑补做最小实测，再审查合入。
 
 ## 制图语法指南
 
-按当前源码和实际调用链绘制 As-Is 拓扑。沿用仓库已有的 `.cc-topology.json` 或 `.cc-topology.yaml`，首次绘制时在 Git 根目录创建 `.cc-topology.json`。保留已有节点 ID，名称、说明和连线标签默认使用简洁中文，保留技术专有名词。
+按当前源码和实际调用链制图，保留已有节点 ID。新建或迁移深度图时，在 `.cc-topology/topology.json` 写浅层骨架、`granularity: "leaf"`、核心连线、验收和外围路径。在 `.cc-topology/leaves/` 按模块容器拆片，每片通常 2–8 KB，用 `parent` 指向骨架节点 ID。多个源码文件可归入同一个模块分片。已有单文件 JSON 或 YAML 仍可读取。
 
-- 在 `nodes` 里声明卡片。每张卡片有全局唯一的 `id` 和显示用的 `name`。按需填写 `kind`、`summary`、`description`、`children` 和 `meta`。给主 Agent、浏览器、外部服务等角色各自建具名卡片。
-- 在 `legend.node_kinds` 为项目自定分类填写 `label`、`color` 和 `shape`。形状可用 `rect`、`cylinder`、`dashed` 和 `pill`。在 `legend.edge_layers` 为图层填写 `label`、`color` 和 `style`，线型可用 `solid`、`dashed` 和 `dotted`。日志、装配等图层可用 `default_visible: false` 默认隐藏。未声明的分类和图层使用稳定的默认样式。
-- 只在顶层 `edges` 写最底层真实连线，每条至少有 `from`、`to`。可用 `layer` 分类。同步调用用同一条 `direction: "roundtrip"` 边，`label` 写请求，`response` 写返回。上层汇总由网关自动上卷，省去手写汇总边。需要跨版本追踪的一条边可显式填写 `id`。
-- 用 `constraints` 记录可核对的硬边界，把内部调参留在代码中。按需为待审查或可派发的卡片设置 `code_anchors` 和 `verify`。锚点是相对仓库根目录的路径，可附 `symbols` 和 `note`。同一卡片可以组合目录通配范围与精确符号。将不归属运行时卡片的文件登记在 `auxiliary_paths`。
+- 节点用全局唯一的 `id`。架构节点用 `name` 和一句 `summary` 说明职责，按需填写 `kind`、`children` 和 `meta`。
+- 画布使用默认图例，主拓扑省略 `legend`。顶层 `edges` 只记录最底层的核心运行时 `data` 和 `control` 连线。同步调用用 `direction: "roundtrip"`，重要的返回契约可用短词组写在 `response`。网关自动汇总上层连线。跨版本追踪的边可以保留显式 `id`。
+- 用 `constraints` 记录可核对的硬边界。`code_anchors` 使用仓库相对路径，可附 `symbols`、`lines` 和 `note`。同包 `*_test.go` 随已锚定的生产源码归属，无需逐个列出。将外围文件放入 `auxiliary_paths`。
 - `verify.steps` 可挂在卡片或文档顶层。选中卡片时，验收从该卡片向祖先和根级继承。同名步骤采用离目标最近的定义，`inherit_root: false` 停止继承。
-- `legend`、`probe`、`verify` 均可选。填写 `probe` 时，`status: probed` 的 `note` 写实际命令或请求及关键结果，`status: unprobeable` 的 `note` 写明无法实测的具体路径和原因。
+- 实测记录写入 `.cc-topology/probe.json`，旧布局使用根目录 `.cc-probe.json`。在 `nodes` 下按 ID 存放状态与说明。网关在同一台账维护主 Agent 批准且带局部指纹的豁免。
 
-写入后调用 `topology_view(workdir, validate=true)`，在任务验收时用 `task_verify` 检查工作树。合并前查看 `diagnostics`。遇到 `flow_dead_end`，补齐遗漏的下游或返回连线，或标明确实是终点的节点。遇到 `unclaimed_sibling_file`，补上精确锚点或用前缀通配符覆盖漏管文件。
+子代理在工作树内通过 `worker submit` 校验拓扑，主 Agent 可按需调用 `verify` 或查看仪表盘诊断。遇到 `flow_dead_end`，补齐遗漏的下游或返回连线，或标明确实是终点的节点。遇到 `unclaimed_sibling_file`，补上精确锚点或用前缀通配符覆盖漏管文件。
 
-用 `node_id` 核对关键层级的投影和边界。MCP 不可用时，对照源码与仓库内的 `schemas/topology.schema.json` 检查文件，说明网关校验的运行状态。仓库内的 `examples/topology.example.json` 提供完整写法。
+用 `topology` 或仪表盘核对关键层级的投影和边界。仅在目标仓库自带 schema 或示例时使用这些资料。
+
+## 深度拓扑生成与维护（v0.9）
+
+- 新建代码级拓扑时设 `"granularity": "leaf"`。顶层至业务模块容器继续使用简洁中文 `name`、`summary` 和真实的核心业务连线。
+- 模块下无子节点、具备 `symbols` / `lines` 锚点或使用 `file`、`symbol`、`block`、`code` 类型的代码叶子，直接用文件名、符号名或行段作为 `name`（如 `TCPGroup.Listen`、`router.go:45-92`），省略 `summary` 和 `description`。只记录真实的关键调用，不为消除诊断造边；顶层、容器和普通业务叶子不适用这项豁免。
+- 每个源码或工程文件都应有归属，外围文件进 `auxiliary_paths`。实质代码逐块归到具体叶子：优先 `symbols`（Go 支持 `Type.Method`），脚本或长函数内分段用闭区间 `lines: [[start, end]]`；不超过 80 行实质代码的小文件可以用路径叶子整文件认领。
+- 隔离任务跨写范围前使用 `worker explain --file`。用 `worker topology --mode coverage` 分页查缺口，结束前运行 `worker submit`。修完未归属文件、未归属代码段和粒度过粗的叶子。无法修复的告警用 `worker explain --warning ID --reason REASON` 提交主 Agent 审核。
 
 ## 通过批注坐标定位
 
-收到 `[cc-node: <workdir> #<node_id> | <node_name>]` 时，用 `topology_view(workdir, node_id)` 读取卡片和代码锚点。按锚点检查源码。遇到过期 ID 时核对当前拓扑并说明哪项坐标已失效。
+收到 `[cc-node: <workdir> #<node_id> | <node_name>]` 时，用 `topology(mode="node", node_id=...)` 定位卡片和锚点。遇到过期 ID 时核对当前拓扑并说明哪项坐标已失效。
 
-收到 `[cc-edge: <workdir> | <from> -> <to> | <label>]` 或带 `id=` 的扩展坐标时，查询两端节点，用 `related_edges` 核对边和可选的百分号编码 ID。旧拓扑的 `external` 通过另一端的 `related_edges` 溯源。坐标含 `rollup=` 时，解码其 JSON 数组 `[parentID, from, to, layer, direction]`，查询父层（`parentID` 为空时查询根层），从 `edges[].underlying_edges` 找到实际端点。处理批注篮清单时逐条定位，再按代码锚点确定可独立派发的工作。
+收到 `[cc-edge: <workdir> | <from> -> <to> | <label>]` 或带 `id=` 的扩展坐标时，从两端节点的 `related_edges` 或仪表盘按 ID、标签定位。坐标含 `rollup=` 时，解码其 JSON 数组 `[parentID, from, to, layer, direction]`，在仪表盘对应父层展开汇总边。处理批注篮清单时逐条定位，再按代码锚点确定可独立派发的工作。

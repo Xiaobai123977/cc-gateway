@@ -9,7 +9,9 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -128,4 +130,76 @@ func TestClaudeArguments(t *testing.T) {
 	if slices.Contains(got, "--max-turns") || !slices.Equal(got[len(got)-2:], []string{"--permission-mode", "auto"}) {
 		t.Fatalf("default arguments = %v", got)
 	}
+}
+
+func TestWorkerTopologyPermissions(t *testing.T) {
+	got := arguments(Request{PermissionMode: "auto", SettingsPath: "worker.json"})
+	start := slices.Index(got, "--allowedTools")
+	if start < 0 {
+		t.Fatalf("missing worker permissions: %v", got)
+	}
+	want := []string{
+		`Bash("$CC_GATEWAY_BIN" worker explain *)`, `Bash("$CC_GATEWAY_BIN" worker submit *)`, `Bash("$CC_GATEWAY_BIN" worker topology *)`,
+		`PowerShell(& $env:CC_GATEWAY_BIN worker explain *)`, `PowerShell(& $env:CC_GATEWAY_BIN worker submit *)`, `PowerShell(& $env:CC_GATEWAY_BIN worker topology *)`,
+	}
+	if !slices.Equal(got[start+1:], want) {
+		t.Fatalf("worker permissions: %v", got[start+1:])
+	}
+	if slices.Contains(arguments(Request{PermissionMode: "auto"}), "--allowedTools") {
+		t.Fatal("worker-only permissions set outside a worker round")
+	}
+}
+
+func TestWorkerShellCommands(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(t.TempDir(), "worker's test bin"+filepath.Ext(exe))
+	if err := os.WriteFile(bin, data, 0700); err != nil {
+		t.Fatal(err)
+	}
+	bash, ps := WorkerCommands()
+	bashPath, psPath := "bash", "pwsh"
+	if runtime.GOOS == "windows" {
+		psPath = "powershell.exe"
+		if git, err := exec.LookPath("git"); err == nil {
+			bashPath = filepath.Join(filepath.Dir(filepath.Dir(git)), "bin", "bash.exe")
+		}
+	}
+	for _, shell := range []struct {
+		name string
+		path string
+		args []string
+	}{
+		{"bash", bashPath, []string{"-c", bash + " submit"}},
+		{"powershell", psPath, []string{"-NoProfile", "-NonInteractive", "-Command", ps + " submit"}},
+	} {
+		t.Run(shell.name, func(t *testing.T) {
+			path, err := exec.LookPath(shell.path)
+			if err != nil {
+				t.Skip(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, path, shell.args...)
+			cmd.Env = append(os.Environ(), "CC_GATEWAY_BIN="+bin, "CCG_TEST_WORKER_COMMAND=1")
+			out, err := cmd.CombinedOutput()
+			if err != nil || strings.TrimSpace(string(out)) != "worker submit" {
+				t.Fatalf("worker invocation: %q, %v", out, err)
+			}
+		})
+	}
+}
+
+func TestMain(m *testing.M) {
+	if os.Getenv("CCG_TEST_WORKER_COMMAND") == "1" {
+		fmt.Println(strings.Join(os.Args[1:], " "))
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
 }

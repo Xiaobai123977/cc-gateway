@@ -2,11 +2,9 @@ package gate
 
 import (
 	"context"
-	"errors"
+	"crypto/sha256"
 	"fmt"
 	"go/ast"
-	"go/parser"
-	"go/token"
 	"io"
 	"maps"
 	"os"
@@ -78,6 +76,14 @@ func (s *signatures) lines() []string {
 
 // Review checks the complete diff even when the display patch is truncated.
 func (g Gate) Review(ctx context.Context, w worktree.Workspace, original *topology.Topology, id string, maxBytes int, confirmed bool) (worktree.Diff, Report, error) {
+	var ids []string
+	if id != "" {
+		ids = []string{id}
+	}
+	return g.ReviewNodes(ctx, w, original, ids, maxBytes, confirmed)
+}
+
+func (g Gate) ReviewNodes(ctx context.Context, w worktree.Workspace, original *topology.Topology, ids []string, maxBytes int, confirmed bool) (worktree.Diff, Report, error) {
 	signatures := signatures{counts: make(map[signatureKey]int)}
 	var signatureTime time.Duration
 	observe := func(line string) {
@@ -89,14 +95,14 @@ func (g Gate) Review(ctx context.Context, w worktree.Workspace, original *topolo
 	if err != nil {
 		return diff, Report{}, err
 	}
-	report, err := check(ctx, w, original, id, diff)
+	report, err := check(ctx, w, original, ids, diff)
 	start := time.Now()
 	report.SignatureLines = signatures.lines()
 	report.SignatureDrift = len(report.SignatureLines) > 0 && !report.TopologyChanged
 	report.Confirmed = report.SignatureDrift && confirmed
 	report.Advisories = report.SignatureLines
 	if report.SignatureDrift {
-		report.Warn("signature_drift", "medium", reviewTarget(id), "Exported signatures changed without a topology update.", report.SignatureLines...)
+		report.Warn("signature_drift", "medium", reviewTarget(ids), "Exported signatures changed without a topology update.", report.SignatureLines...)
 	}
 	elapsed := (signatureTime + time.Since(start)).Milliseconds()
 	report.StaticChecks[3].DurationMS = &elapsed
@@ -105,87 +111,53 @@ func (g Gate) Review(ctx context.Context, w worktree.Workspace, original *topolo
 	return diff, report, err
 }
 
-func reviewTarget(id string) string {
-	if id == "" {
+func reviewTarget(ids []string) string {
+	if len(ids) == 0 {
 		return "repository"
 	}
-	return id
+	return strings.Join(ids, ", ")
 }
 
-func check(ctx context.Context, w worktree.Workspace, original *topology.Topology, id string, diff worktree.Diff) (Report, error) {
-	report := Report{TreeHash: diff.TreeHash}
-	report.HardErrors = diff.PathErrors
+func check(ctx context.Context, w worktree.Workspace, original *topology.Topology, ids []string, diff worktree.Diff) (Report, error) {
+	report := Report{TreeHash: diff.TreeHash, probeWarnings: topology.LoadProbeDocument(w.Path).Warnings}
+	report.HardErrors = slices.Clone(diff.PathErrors)
 	report.SetStaticChecks()
 	scopeStart := time.Now()
-	var scope []*regexp.Regexp
-	if id != "" && original != nil {
-		n, _ := original.Node(id)
-		for _, anchor := range topology.Anchors(n) {
-			if re, err := topology.CompilePath(anchor.Path); err == nil {
-				scope = append(scope, re)
-			}
-		}
+	scope, err := original.TaskScope(ids)
+	if err != nil {
+		return report, err
 	}
 	for _, change := range diff.Files {
 		if topology.IsFile(change.Path) {
 			report.TopologyChanged = true
-			continue
 		}
-		matches := func(re *regexp.Regexp) bool { return re.MatchString(change.Path) }
-		if id != "" && !slices.ContainsFunc(scope, matches) {
+		if !scope.Contains(change.Path) {
 			report.OutOfBounds = append(report.OutOfBounds, change.Path)
 			report.Warn("out_of_scope_edit", "medium", change.Path, "This file is outside the planned scope. Explain why the change belongs in this task.", change.Path)
 		}
 	}
 	scopeMS := time.Since(scopeStart).Milliseconds()
 	report.StaticChecks[0].DurationMS = &scopeMS
-	schemaStart := time.Now()
-	candidate, err := ReadTopology(w.Path)
-	if err != nil && !errors.Is(err, topology.ErrMissing) {
-		message := runner.Clip(err.Error(), 512)
-		report.TopologyErrors = append(report.TopologyErrors, message)
-		report.HardErrors = append(report.HardErrors, message)
-	} else if candidate == nil && (original != nil || report.TopologyChanged) {
-		report.Warn("topology_quality", "medium", topology.JSONFile, "The candidate removes the repository topology.")
+	candidate, err := inspectTopology(ctx, &report, w.Path, original, ids, diff.Tracked)
+	if err != nil {
+		return report, err
 	}
-	if candidate != nil && id != "" {
-		if _, err := candidate.Node(id); err != nil {
-			report.TopologyErrors = append(report.TopologyErrors, err.Error())
-			report.Warn("topology_quality", "medium", id, "The task node is absent from the candidate topology.", err.Error())
-		}
-	}
-	schemaMS := time.Since(schemaStart).Milliseconds()
-	report.StaticChecks[1].DurationMS = &schemaMS
-	report.AddDiagnostics(topology.Diagnose(candidate, w.Path))
 	var anchors []topology.Anchor
 	var auxiliary []*regexp.Regexp
+	leaf := candidate.IsLeafGranularity()
 	if candidate != nil {
-		start := time.Now()
-		for _, n := range candidate.Nodes {
-			anchors = append(anchors, topology.Anchors(n)...)
+		if !leaf {
+			for _, n := range candidate.Nodes {
+				anchors = append(anchors, topology.Anchors(n)...)
+			}
 		}
 		for _, name := range candidate.AuxiliaryPaths {
 			if re, err := topology.CompilePath(name); err == nil {
 				auxiliary = append(auxiliary, re)
 			}
 		}
-		failures, err := checkAnchors(ctx, w, anchors, diff.Tracked)
-		report.AnchorErrors = failures
-		elapsed := time.Since(start).Milliseconds()
-		report.StaticChecks[2].DurationMS = &elapsed
-		if err != nil {
-			return report, err
-		}
-		for _, failure := range failures {
-			report.Warn("topology_quality", "medium", topology.JSONFile, "Code anchors need attention.", failure)
-		}
 	}
-	var coverage []*regexp.Regexp
-	for _, a := range anchors {
-		if re, err := topology.CompilePath(a.Path); err == nil {
-			coverage = append(coverage, re)
-		}
-	}
+	coverage := topology.AnchoredScope(anchors)
 	tracked := make(map[string]bool, len(diff.Tracked))
 	for _, name := range diff.Tracked {
 		tracked[name] = true
@@ -194,11 +166,11 @@ func check(ctx context.Context, w worktree.Workspace, original *topology.Topolog
 	for _, change := range diff.Files {
 		name := change.Path
 		matches := func(re *regexp.Regexp) bool { return re.MatchString(name) }
-		if topology.IsFile(name) || slices.ContainsFunc(auxiliary, matches) {
+		if topology.IsFile(name) || topology.IsProbeFile(name) || slices.ContainsFunc(auxiliary, matches) {
 			continue
 		}
 		substantive = append(substantive, name)
-		if tracked[name] && !slices.ContainsFunc(coverage, matches) {
+		if !leaf && tracked[name] && !coverage.Contains(name) && !topology.IsTestPath(name) {
 			evidence := []string{name}
 			if strings.EqualFold(filepath.Ext(name), ".go") {
 				if f, err := openRegular(w.Path, name); err == nil {
@@ -215,21 +187,10 @@ func check(ctx context.Context, w worktree.Workspace, original *topology.Topolog
 		}
 	}
 	if len(substantive) > 0 && !report.TopologyChanged {
-		report.Warn("topology_stale", "medium", reviewTarget(id), "Substantive files changed without an accompanying topology update.", substantive...)
+		report.Warn("topology_stale", "medium", reviewTarget(ids), "Substantive files changed without an accompanying topology update.", substantive...)
 	}
 	report.AddConflict(diff.Conflict)
 	return report, nil
-}
-
-func (r *Report) AddDiagnostics(diagnostics []topology.Diagnostic) {
-	r.Diagnostics = diagnostics
-	for _, d := range diagnostics {
-		target := d.Target
-		if target == "" {
-			target = d.NodeID
-		}
-		r.Warn("topology_quality", "medium", target, d.Message, append([]string{d.Code}, d.Paths...)...)
-	}
 }
 
 func (r *Report) AddConflict(conflict *worktree.MergeResult) {
@@ -242,18 +203,7 @@ func (r *Report) AddConflict(conflict *worktree.MergeResult) {
 }
 
 func ReadTopology(root string) (*topology.Topology, error) {
-	t, err := topology.Read(func(name string) ([]byte, error) {
-		f, err := openRegular(root, name)
-		if err != nil {
-			return nil, err
-		}
-		defer f.Close()
-		return io.ReadAll(io.LimitReader(f, topology.SizeLimit+1))
-	})
-	if err == nil {
-		err = t.Validate()
-	}
-	return t, err
+	return topology.Load(root)
 }
 
 func openRegular(root, name string) (*os.File, error) {
@@ -262,6 +212,10 @@ func openRegular(root, name string) (*os.File, error) {
 		return nil, err
 	}
 	defer dir.Close()
+	return openRootRegular(dir, name)
+}
+
+func openRootRegular(dir *os.Root, name string) (*os.File, error) {
 	info, err := dir.Lstat(name)
 	if err != nil {
 		return nil, err
@@ -273,55 +227,85 @@ func openRegular(root, name string) (*os.File, error) {
 }
 
 type anchorCheck struct {
-	anchor  topology.Anchor
-	path    *regexp.Regexp
+	node    topology.Node
 	symbols map[string]*regexp.Regexp
+	files   []anchorFile
 	found   bool
 }
 
-func anchorPath(name string) string {
-	if strings.HasSuffix(name, "/") {
-		return name + "**"
-	}
-	return name
+type anchorFile struct {
+	Path string
+	Hash [sha256.Size]byte
 }
 
-func checkAnchors(ctx context.Context, w worktree.Workspace, anchors []topology.Anchor, tracked []string) ([]string, error) {
-	checks := make(map[string]*anchorCheck, len(anchors))
-	for _, a := range anchors {
-		key := anchorPath(a.Path)
-		c := checks[key]
-		if c == nil {
-			re, err := topology.CompilePath(key)
-			if err != nil {
-				continue
+type anchorKey struct{ node, path string }
+
+type anchorFailure struct {
+	NodeID, AnchorPath, Symbol, Kind, Message string
+	fingerprint                               string
+}
+
+func (f anchorFailure) target() string {
+	base := "anchor:" + f.NodeID + ":" + f.AnchorPath
+	if f.Kind == "missing_symbol" {
+		return base + "#" + f.Symbol
+	}
+	return base
+}
+
+func anchorOwnerID(id, location string, seen map[string]bool) string {
+	owner := id
+	if strings.TrimSpace(id) == "" || seen[id] {
+		owner = location
+	}
+	seen[id] = true
+	return owner
+}
+
+func checkAnchors(ctx context.Context, root string, tree *topology.Topology, tracked []string) ([]anchorFailure, error) {
+	checks := make(map[anchorKey]*anchorCheck)
+	paths := newPathBindings[*anchorCheck]()
+	seen := make(map[string]bool)
+	var collect func([]topology.Node, string)
+	collect = func(nodes []topology.Node, parent string) {
+		for index, node := range nodes {
+			location := fmt.Sprintf("%s/%d", parent, index)
+			owner := anchorOwnerID(node.ID, location, seen)
+			for _, anchor := range node.Anchors {
+				key := anchorKey{owner, anchor.Path}
+				check := checks[key]
+				if check == nil {
+					check = &anchorCheck{node: node, symbols: make(map[string]*regexp.Regexp)}
+					if !paths.add(anchor.Path, check) {
+						continue
+					}
+					checks[key] = check
+				}
+				for _, symbol := range anchor.Symbols {
+					if strings.TrimSpace(symbol) != "" {
+						check.symbols[symbol] = regexp.MustCompile(`(?m)^\s*(?:(?:(?:export|default|pub(?:\([^)]*\))?|async|unsafe|declare|abstract)\s+)*(?:(?:func|function|fn|def|class|struct|type|interface|enum|trait|const|let|var)\s+)(?:\([^)]*\)\s*)?)` + regexp.QuoteMeta(symbol) + `(?:[^\pL\pN_]|$)`)
+					}
+				}
 			}
-			c = &anchorCheck{anchor: a, path: re, symbols: make(map[string]*regexp.Regexp)}
-			checks[key] = c
-		}
-		for _, symbol := range a.Symbols {
-			c.symbols[symbol] = regexp.MustCompile(`(?m)^\s*(?:(?:(?:export|default|pub(?:\([^)]*\))?|async|unsafe|declare|abstract)\s+)*(?:(?:func|function|fn|def|class|struct|type|interface|enum|trait|const|let|var)\s+)(?:\([^)]*\)\s*)?)` + regexp.QuoteMeta(symbol) + `(?:[^\pL\pN_]|$)`)
+			collect(node.Children, location)
 		}
 	}
+	collect(tree.Nodes, "nodes")
 	if len(checks) == 0 {
 		return nil, nil
 	}
-	for _, name := range tracked {
+	names := slices.Clone(tracked)
+	slices.Sort(names)
+	for _, name := range slices.Compact(names) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		var matching []*anchorCheck
-		needSymbols := false
-		for _, check := range checks {
-			if check.path.MatchString(name) {
-				matching = append(matching, check)
-				needSymbols = needSymbols || len(check.symbols) > 0
-			}
-		}
+		matching := paths.matching(name)
 		if len(matching) == 0 {
 			continue
 		}
-		f, err := openRegular(w.Path, name)
+		needSymbols := slices.ContainsFunc(matching, func(check *anchorCheck) bool { return len(check.symbols) > 0 })
+		f, err := openRegular(root, name)
 		if err != nil {
 			continue
 		}
@@ -334,59 +318,57 @@ func checkAnchors(ctx context.Context, w worktree.Workspace, anchors []topology.
 			return nil, err
 		}
 		isGo := strings.EqualFold(filepath.Ext(name), ".go")
+		checkSource := !isGo && tree.IsLeafGranularity() && topology.IsSourcePath(name)
+		var parsed *topology.Source
 		var declared map[string]bool
 		if needSymbols && isGo {
 			declared = goDeclarations(name, source, true)
 		}
+		var digest [sha256.Size]byte
+		if needSymbols {
+			digest = sha256.Sum256(source)
+		}
 		for _, check := range matching {
 			check.found = true
+			if len(check.symbols) > 0 && !topology.IsProbeFile(name) {
+				check.files = append(check.files, anchorFile{Path: name, Hash: digest})
+			}
 			for symbol, re := range check.symbols {
 				if isGo && declared[symbol] || !isGo && re.Match(source) {
 					delete(check.symbols, symbol)
-				}
-			}
-		}
-	}
-	var failures []string
-	for _, check := range checks {
-		if !check.found {
-			failures = append(failures, "anchor has no matching file: "+check.anchor.Path)
-			continue
-		}
-		for symbol := range check.symbols {
-			failures = append(failures, fmt.Sprintf("anchor %s missing symbol %s", check.anchor.Path, symbol))
-		}
-	}
-	slices.Sort(failures)
-	return failures, nil
-}
-
-func goDeclarations(name string, source []byte, includeMethods bool) map[string]bool {
-	declared := make(map[string]bool)
-	file, _ := parser.ParseFile(token.NewFileSet(), name, source, parser.SkipObjectResolution)
-	if file == nil {
-		return declared
-	}
-	for _, d := range file.Decls {
-		switch d := d.(type) {
-		case *ast.FuncDecl:
-			if includeMethods || d.Recv == nil {
-				declared[d.Name.Name] = true
-			}
-		case *ast.GenDecl:
-			for _, spec := range d.Specs {
-				switch spec := spec.(type) {
-				case *ast.TypeSpec:
-					declared[spec.Name.Name] = true
-				case *ast.ValueSpec:
-					for _, id := range spec.Names {
-						declared[id.Name] = true
+				} else if checkSource {
+					if parsed == nil {
+						parsed = topology.ParseSource(name, source)
+					}
+					if len(parsed.SymbolSpans(symbol)) > 0 {
+						delete(check.symbols, symbol)
 					}
 				}
 			}
 		}
 	}
-	return declared
+	var failures []anchorFailure
+	for key, check := range checks {
+		if !check.found {
+			failures = append(failures, anchorFailure{NodeID: key.node, AnchorPath: key.path, Kind: "missing_file",
+				Message: "anchor has no matching file: " + key.path, fingerprint: localFingerprint(check.node.ID, normalizedAnchors(check.node.Anchors), "<missing>")})
+			continue
+		}
+		if len(check.symbols) == 0 {
+			continue
+		}
+		fingerprint := localFingerprint(check.node.ID, normalizedAnchors(check.node.Anchors), check.files)
+		for symbol := range check.symbols {
+			failures = append(failures, anchorFailure{NodeID: key.node, AnchorPath: key.path, Symbol: symbol, Kind: "missing_symbol",
+				Message: fmt.Sprintf("anchor %s missing symbol %s", key.path, symbol), fingerprint: fingerprint})
+		}
+	}
+	slices.SortFunc(failures, func(left, right anchorFailure) int { return strings.Compare(left.target(), right.target()) })
+	return failures, nil
+}
+
+func goDeclarations(name string, source []byte, includeMethods bool) map[string]bool {
+	return topology.GoDeclarations(name, source, includeMethods)
 }
 
 var _ Checker = Gate{}

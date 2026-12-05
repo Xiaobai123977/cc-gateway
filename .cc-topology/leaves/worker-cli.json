@@ -1,0 +1,77 @@
+{
+  "parent": "worker-cli",
+  "nodes": [
+    {
+      "id": "worker-cli-worker-command",
+      "name": "workerCLI 命令分发与编辑 Hook",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "cmd/cc-gateway/worker.go",
+          "symbols": [
+            "workerHookError",
+            "workerCLI"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "worker-cli-worker-topology-command",
+      "name": "worker topology 查询命令",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "cmd/cc-gateway/worker.go",
+          "symbols": [
+            "workerTopology"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "worker-cli-worker-output",
+      "name": "诊断裁剪与 explain 提示",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "cmd/cc-gateway/worker.go",
+          "symbols": [
+            "printWorkerExplain",
+            "diagnosticTail"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "worker-cli-worker-loopback-client",
+      "name": "回环 worker HTTP 客户端",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "cmd/cc-gateway/worker.go",
+          "symbols": [
+            "callWorker"
+          ]
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "claude-cli->worker-cli@control#31",
+      "from": "claude-cli",
+      "to": "worker-cli-worker-command",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "运行编辑 Hook、登记理由或提交"
+    },
+    {
+      "id": "worker-cli->worker-api@data#32",
+      "from": "worker-cli-worker-loopback-client",
+      "to": "worker-api-worker-api-route",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "凭当前轮次令牌发起回环请求"
+    }
+  ]
+}

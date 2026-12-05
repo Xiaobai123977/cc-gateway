@@ -158,6 +158,86 @@ func writeTopology(t *testing.T, dir string, nodes []topology.Node) {
 		t.Fatal(err)
 	}
 }
+
+func TestTopologyHTTPProbeOverlayAndDefaultLegend(t *testing.T) {
+	dir := newTopologyRepo(t)
+	inline := &topology.ProbeSpec{Status: "unprobeable", Note: "legacy leaf note"}
+	writeTopology(t, dir, []topology.Node{
+		{ID: "parent", Name: "Parent", Kind: "service", Summary: "Holds a test node", Children: []topology.Node{
+			{ID: "leaf", Name: "Leaf", Kind: "store", Summary: "Stores values", Probe: inline},
+		}},
+	})
+	tasks, err := manager.New(nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(tasks.Close)
+	repos, err := OpenRecentRepos(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	Register(mux, tasks, repos)
+	load := func(node string) manager.TopologyView {
+		t.Helper()
+		path := "/api/topology?workdir=" + url.QueryEscape(dir) + "&node_id=" + node
+		res := httptest.NewRecorder()
+		mux.ServeHTTP(res, httptest.NewRequest(http.MethodGet, path, nil))
+		var view manager.TopologyView
+		if err := json.Unmarshal(res.Body.Bytes(), &view); err != nil || res.Code != http.StatusOK || view.Valid == nil || !*view.Valid {
+			t.Fatalf("invalid topology: %d %s, %v", res.Code, res.Body, err)
+		}
+		return view
+	}
+	before := load("")
+	if got := before.Nodes[0].Children[0].Probe; got == nil || *got != *inline {
+		t.Fatalf("inline probe: %+v", got)
+	}
+	for _, kind := range []string{"service", "store", "external"} {
+		if style := before.Legend.NodeKinds[kind]; style.Label == "" || style.Color == "" || style.Shape == "" {
+			t.Fatalf("missing default kind %s: %+v", kind, style)
+		}
+	}
+	for layer, visible := range map[string]bool{"data": true, "control": true, "wiring": false, "observe": false} {
+		style := before.Legend.EdgeLayers[layer]
+		if style.Label == "" || style.Color == "" || style.Style == "" || style.DefaultVisible == nil || *style.DefaultVisible != visible {
+			t.Fatalf("missing default layer %s: %+v", layer, style)
+		}
+	}
+	sidecar := filepath.Join(dir, topology.ProbeJSONFile)
+	if err := os.WriteFile(sidecar, []byte(`{"nodes":{"parent":{"status":"probed","note":"sidecar parent note"},"leaf":{"status":"pending","note":"invalid overlay"}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	root := load("")
+	if got := root.Nodes[0].Probe; got == nil || got.Status != "probed" || got.Note != "sidecar parent note" {
+		t.Fatalf("sidecar note: %+v", got)
+	}
+	if got := load("leaf").Node.Probe; got == nil || *got != *inline {
+		t.Fatalf("invalid entry replaced inline probe: %+v", got)
+	}
+	tree, err := topology.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	contract, prompt, err := tree.BuildNodeContext("parent")
+	if err != nil || contract.Node.Probe != nil || contract.Node.Children[0].Probe != nil ||
+		strings.Contains(prompt, "sidecar parent note") || strings.Contains(prompt, inline.Note) {
+		t.Fatalf("probe leaked into agent data: %+v, %s, %v", contract, prompt, err)
+	}
+	if err := os.WriteFile(sidecar, []byte(`{"nodes":{"leaf":{"status":"probed","note":"sidecar leaf note"}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := load("leaf").Node.Probe; got == nil || got.Note != "sidecar leaf note" {
+		t.Fatalf("drill-down failed to overlay note: %+v", got)
+	}
+	if err := os.WriteFile(sidecar, []byte("invalid json"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := load("leaf").Node.Probe; got == nil || *got != *inline {
+		t.Fatalf("invalid sidecar replaced inline probe: %+v", got)
+	}
+}
+
 func TestTopologyHTTPProjection(t *testing.T) {
 	dir := newTopologyRepo(t)
 	tree := topology.Topology{
@@ -211,5 +291,64 @@ func TestTopologyHTTPProjection(t *testing.T) {
 	if len(drill.Edges) != 2 || drill.Edges[0].RolledUp || drill.Edges[0].To != "child" ||
 		len(drill.BoundaryNodes) != 1 || drill.BoundaryNodes[0].Name != "Caller" || drill.BoundaryNodes[0].Kind != "client" {
 		t.Fatalf("drill projection: %+v", drill)
+	}
+}
+
+func TestDirectoryTopologyHTTPNavigationAndSearch(t *testing.T) {
+	dir := newTopologyRepo(t)
+	if err := os.MkdirAll(filepath.Join(dir, topology.LeavesDir), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for file, data := range map[string]string{
+		topology.DirJSONFile:                `{"granularity":"leaf","nodes":[{"id":"root","name":"Root","summary":"Architecture","children":[{"id":"module","name":"Module","summary":"Implementation"}]},{"id":"peer","name":"Peer","kind":"external","summary":"Client"}]}`,
+		topology.LeavesDir + "/module.json": `{"parent":"module","nodes":[{"id":"leaf","name":"CompilePath","kind":"symbol","code_anchors":[{"path":"source.go","symbols":["CompilePath"],"lines":[[3,3]]}]}],"edges":[{"from":"peer","to":"leaf","direction":"roundtrip"}]}`,
+		topology.DirProbeJSONFile:           `{"nodes":{"leaf":{"status":"probed","note":"directory probe"}}}`,
+		"source.go":                         "package fixture\n\nfunc CompilePath() {}\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tasks, err := manager.New(nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(tasks.Close)
+	repos, err := OpenRecentRepos(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	Register(mux, tasks, repos)
+	get := func(endpoint, query string, value any) {
+		t.Helper()
+		res := httptest.NewRecorder()
+		mux.ServeHTTP(res, httptest.NewRequest(http.MethodGet, endpoint+"?workdir="+url.QueryEscape(dir)+query, nil))
+		if err := json.Unmarshal(res.Body.Bytes(), value); err != nil || res.Code != http.StatusOK || res.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("%s: %d %s, %v", endpoint, res.Code, res.Body, err)
+		}
+	}
+	var root manager.TopologyView
+	get("/api/topology", "&depth=1", &root)
+	if root.Layout != "directory" || root.Granularity != "leaf" || root.ShardCount != 1 ||
+		len(root.Nodes) != 2 || root.Nodes[0].ChildCount != 1 || root.Nodes[0].LeafCount != 1 ||
+		root.Nodes[0].Isolated || len(root.Nodes[0].Children) != 0 || root.Nodes[0].SourceFile != topology.DirJSONFile ||
+		len(root.Nodes[0].Shards) != 1 {
+		t.Fatalf("shallow view: %+v", root)
+	}
+	var drill manager.TopologyView
+	get("/api/topology", "&depth=1&node_id=leaf", &drill)
+	if drill.Node == nil || drill.Node.Probe == nil || drill.Node.Probe.Note != "directory probe" ||
+		len(drill.Nodes) != 0 || len(drill.Ancestors) != 2 || drill.Ancestors[1].ID != "module" ||
+		len(drill.RelatedEdges) != 1 || drill.PeerNames["peer"].Name != "Peer" || !drill.RelatedInside["leaf"] {
+		t.Fatalf("detail view: %+v", drill)
+	}
+	for _, query := range []string{"&q=CompilePath", "&symbol=CompilePath", "&path=source.go&line=3"} {
+		var results manager.TopologyQueryResult
+		get("/api/topology/search", query, &results)
+		if len(results.Matches) != 1 || results.Matches[0].SourceFile != topology.LeavesDir+"/module.json" ||
+			len(results.Matches[0].Ancestors) != 2 {
+			t.Fatalf("search %s: %+v", query, results)
+		}
 	}
 }

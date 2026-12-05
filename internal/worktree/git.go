@@ -19,11 +19,15 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"cc-gateway/internal/runner"
 	"cc-gateway/internal/subprocess"
 	"cc-gateway/internal/topology"
 )
 
-type Git struct{ locks sync.Map }
+type Git struct {
+	locks     sync.Map
+	excludeMu sync.Mutex
+}
 
 func (g *Git) Lock(repo Repo) func() {
 	key := repo.Root
@@ -57,9 +61,14 @@ func command(ctx context.Context, dir, index string, args ...string) *exec.Cmd {
 }
 
 func run(ctx context.Context, dir, index string, args ...string) ([]byte, error) {
+	return runWithInput(ctx, dir, index, nil, args...)
+}
+
+func runWithInput(ctx context.Context, dir, index string, input io.Reader, args ...string) ([]byte, error) {
 	var stderr capped
 	stderr.limit = 2000
 	cmd := command(ctx, dir, index, args...)
+	cmd.Stdin = input
 	cmd.Stderr = &stderr
 	data, err := cmd.Output()
 	if err != nil {
@@ -128,7 +137,7 @@ func (g *Git) ReadFile(ctx context.Context, repo Repo, ref, name string) ([]byte
 	if ref == "" {
 		ref = baseRef(repo)
 	}
-	tree, err := run(ctx, repo.Root, "", "ls-tree", "-z", ref, "--", name)
+	tree, err := run(ctx, repo.Root, "", "--literal-pathspecs", "ls-tree", "-z", ref, "--", name)
 	if err != nil {
 		return nil, err
 	}
@@ -144,6 +153,34 @@ func (g *Git) ReadFile(ctx context.Context, repo Repo, ref, name string) ([]byte
 		return nil, err
 	}
 	return result.data.Bytes(), nil
+}
+
+// ListFiles lists regular blobs below a directory in an immutable Git tree.
+func (g *Git) ListFiles(ctx context.Context, repo Repo, ref, prefix string) ([]string, error) {
+	if !topology.ValidateRelative(prefix) {
+		return nil, fmt.Errorf("invalid tree directory %q", prefix)
+	}
+	if ref == "" {
+		ref = baseRef(repo)
+	}
+	raw, err := run(ctx, repo.Root, "", "--literal-pathspecs", "ls-tree", "-r", "-z", ref, "--", prefix)
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) == 0 {
+		return nil, os.ErrNotExist
+	}
+	var paths []string
+	for _, entry := range fields(raw) {
+		meta, name, ok := strings.Cut(entry, "\t")
+		if !ok || !strings.HasPrefix(name, prefix+"/") || !topology.ValidateRelative(name) ||
+			(!strings.HasPrefix(meta, "100644 blob ") && !strings.HasPrefix(meta, "100755 blob ")) {
+			return nil, fmt.Errorf("%s must contain only regular tracked files: %q", prefix, name)
+		}
+		paths = append(paths, name)
+	}
+	slices.Sort(paths)
+	return paths, nil
 }
 
 var taskID = regexp.MustCompile(`^[a-f0-9]{16}$`)
@@ -200,7 +237,7 @@ func within(root, name string) bool {
 }
 
 func link(w Workspace, name string) error {
-	if !topology.ValidateRelative(name) || topology.IsFile(name) {
+	if !topology.ValidateRelative(name) || topology.IsTopologyPath(strings.ToLower(name)) {
 		return fmt.Errorf("invalid symlink path %q", name)
 	}
 	for _, linked := range w.LinkedPaths {
@@ -254,6 +291,21 @@ func exclusions(links []string) []string {
 	return args
 }
 
+func stageSnapshot(ctx context.Context, root, index string, excluded []string) error {
+	if len(excluded) == 0 {
+		_, err := run(ctx, root, index, "add", "-A")
+		return err
+	}
+	// Passing a broad pathspec to git add can fail on an ignored file even
+	// when the file is excluded. Enumerate eligible paths before staging.
+	paths, err := run(ctx, root, index, append([]string{"ls-files", "-z", "--modified", "--deleted", "--others", "--exclude-standard", "--deduplicate"}, exclusions(excluded)...)...)
+	if err != nil || len(paths) == 0 {
+		return err
+	}
+	_, err = runWithInput(ctx, root, index, bytes.NewReader(paths), "--literal-pathspecs", "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul")
+	return err
+}
+
 func (w Workspace) Check(ctx context.Context) error {
 	ref, err := run(ctx, w.Path, "", "symbolic-ref", "--quiet", "HEAD")
 	if err != nil || line(ref) != "refs/heads/"+w.Branch {
@@ -286,14 +338,29 @@ func snapshotIndex(ctx context.Context, root string, links []string) (string, fu
 		_ = os.Remove(dir)
 	}
 	if _, err := run(ctx, root, index, "read-tree", "HEAD"); err != nil {
-		cleanup()
-		return "", nil, err
+		_, headErr := run(ctx, root, "", "rev-parse", "--quiet", "--verify", "HEAD")
+		var exit *exec.ExitError
+		if !errors.As(headErr, &exit) || exit.ExitCode() != 1 {
+			cleanup()
+			return "", nil, err
+		}
+		if _, err := run(ctx, root, index, "read-tree", "--empty"); err != nil {
+			cleanup()
+			return "", nil, err
+		}
 	}
-	if _, err := run(ctx, root, index, append([]string{"add", "-A"}, exclusions(links)...)...); err != nil {
+	if err := stageSnapshot(ctx, root, index, links); err != nil {
 		cleanup()
 		return "", nil, err
 	}
 	return index, cleanup, nil
+}
+
+func (w Workspace) ExcludedPaths() []string {
+	if !w.WorkerHook {
+		return w.LinkedPaths
+	}
+	return append(slices.Clone(w.LinkedPaths), WorkerSettingsPath)
 }
 
 // SnapshotFingerprint hashes the tree that would be committed using a
@@ -308,6 +375,20 @@ func (g *Git) SnapshotFingerprint(ctx context.Context, root string, links []stri
 	return line(data), err
 }
 
+func (g *Git) SnapshotFiles(ctx context.Context, root string, links []string) (string, []string, error) {
+	index, cleanup, err := snapshotIndex(ctx, root, links)
+	if err != nil {
+		return "", nil, err
+	}
+	defer cleanup()
+	tree, err := run(ctx, root, index, "write-tree")
+	if err != nil {
+		return "", nil, err
+	}
+	files, err := run(ctx, root, index, "ls-files", "--cached", "-z")
+	return line(tree), fields(files), err
+}
+
 func (g *Git) HeadTree(ctx context.Context, root string) (string, error) {
 	data, err := run(ctx, root, "", "rev-parse", "--verify", "HEAD^{tree}")
 	return line(data), err
@@ -318,30 +399,70 @@ func (g *Git) CheckoutRoot(ctx context.Context, dir string) (string, error) {
 	return filepath.Clean(line(data)), err
 }
 
+func (g *Git) TopologyFiles(ctx context.Context, root string, excluded []string) ([]string, error) {
+	args := append([]string{"ls-files", "-z", "--cached", "--others", "--exclude-standard", "--deduplicate"}, exclusions(excluded)...)
+	data, err := run(ctx, root, "", args...)
+	return fields(data), err
+}
+
+func diffBase(ctx context.Context, w Workspace) (base, head string, canPreflight bool, err error) {
+	baseHead, err := run(ctx, w.Path, "", "rev-parse", "--verify", baseRef(w.Repo))
+	if err != nil {
+		return "", "", false, err
+	}
+	ancestor, err := run(ctx, w.Path, "", "merge-base", line(baseHead), "HEAD")
+	if err != nil {
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+			return "", "", false, err
+		}
+		return w.BaseCommit, line(baseHead), false, nil
+	}
+	return line(ancestor), line(baseHead), true, nil
+}
+
+// DiffStat reports tracked changes and untracked paths without staging files.
+func (g *Git) DiffStat(ctx context.Context, w Workspace) string {
+	if err := w.Check(ctx); err != nil {
+		return ""
+	}
+	base, _, _, err := diffBase(ctx, w)
+	if err != nil {
+		return ""
+	}
+	const limit = 1024
+	paths := exclusions(w.ExcludedPaths())
+	out := &capped{limit: limit + 1}
+	args := []string{"-c", "core.quotePath=false", "diff", "--stat=1024,900", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color", base}
+	if err := stream(ctx, w.Path, "", out, append(args, paths...)...); err != nil {
+		return ""
+	}
+	untracked := &capped{limit: limit + 1}
+	args = []string{"-c", "core.quotePath=false", "ls-files", "--others", "--exclude-standard"}
+	if err := stream(ctx, w.Path, "", untracked, append(args, paths...)...); err != nil {
+		return ""
+	}
+	if untracked.data.Len() != 0 {
+		_, _ = io.WriteString(out, "Untracked files:\n"+untracked.data.String())
+	}
+	return runner.Clip(strings.TrimRight(strings.ToValidUTF8(out.data.String(), "?"), "\r\n"), limit)
+}
+
 func (g *Git) Diff(ctx context.Context, w Workspace, maxBytes int, observe func(string)) (Diff, error) {
 	if err := w.Check(ctx); err != nil {
 		return Diff{}, err
 	}
-	index, cleanup, err := snapshotIndex(ctx, w.Path, w.LinkedPaths)
+	index, cleanup, err := snapshotIndex(ctx, w.Path, w.ExcludedPaths())
 	if err != nil {
 		return Diff{}, err
 	}
 	defer cleanup()
-	baseHead, err := run(ctx, w.Path, "", "rev-parse", "--verify", baseRef(w.Repo))
+	base, baseHead, canPreflight, err := diffBase(ctx, w)
 	if err != nil {
 		return Diff{}, err
 	}
-	base, err := run(ctx, w.Path, "", "merge-base", line(baseHead), "HEAD")
-	canPreflight := err == nil
-	if err != nil {
-		var exit *exec.ExitError
-		if !errors.As(err, &exit) || exit.ExitCode() != 1 {
-			return Diff{}, err
-		}
-		base = []byte(w.BaseCommit)
-	}
 	args := []string{"diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color", "--ignore-submodules=none"}
-	raw, err := run(ctx, w.Path, index, append(slices.Clone(args), "--numstat", "-z", line(base), "--")...)
+	raw, err := run(ctx, w.Path, index, append(slices.Clone(args), "--numstat", "-z", base, "--")...)
 	if err != nil {
 		return Diff{}, err
 	}
@@ -349,7 +470,7 @@ func (g *Git) Diff(ctx context.Context, w Workspace, maxBytes int, observe func(
 	if err != nil {
 		return Diff{}, err
 	}
-	out := Diff{Files: make([]Change, 0), TreeHash: line(tree), BaseHead: line(baseHead)}
+	out := Diff{Files: make([]Change, 0), TreeHash: line(tree), BaseHead: baseHead}
 	for _, entry := range fields(raw) {
 		parts := strings.SplitN(entry, "\t", 3)
 		if len(parts) != 3 {
@@ -361,11 +482,11 @@ func (g *Git) Diff(ctx context.Context, w Workspace, maxBytes int, observe func(
 		out.Added += add
 		out.Deleted += deleted
 	}
-	out.PathErrors, err = checkPaths(ctx, w, index, line(base), out.Files)
+	out.PathErrors, err = checkPaths(ctx, w, index, base, out.Files)
 	if err != nil {
 		return out, err
 	}
-	if canPreflight && line(base) != out.BaseHead && len(out.Files) > 0 && len(out.PathErrors) == 0 {
+	if canPreflight && base != out.BaseHead && len(out.Files) > 0 && len(out.PathErrors) == 0 {
 		out.Conflict = previewMerge(ctx, w.Path, out.BaseHead, out.TreeHash)
 		if err := ctx.Err(); err != nil {
 			return out, err
@@ -377,14 +498,14 @@ func (g *Git) Diff(ctx context.Context, w Workspace, maxBytes int, observe func(
 			return Diff{}, err
 		}
 		out.Tracked = fields(tracked)
-		pathspec := exclusions([]string{topology.JSONFile, topology.YAMLFile})
-		signatures := append(slices.Clone(args), "--unified=0", line(base))
+		pathspec := exclusions([]string{topology.Dir, topology.JSONFile, topology.YAMLFile, topology.ProbeJSONFile, topology.ProbeYAMLFile})
+		signatures := append(slices.Clone(args), "--unified=0", base)
 		if err := diffLines(ctx, w.Path, index, observe, append(signatures, pathspec...)...); err != nil {
 			return Diff{}, err
 		}
 	}
 	if maxBytes > 0 {
-		out.Patch, out.PatchTruncated, err = patch(ctx, w.Path, index, maxBytes, append(args, "--patch", line(base), "--")...)
+		out.Patch, out.PatchTruncated, err = patch(ctx, w.Path, index, maxBytes, append(args, "--patch", base, "--")...)
 	}
 	return out, err
 }
@@ -398,6 +519,15 @@ func linkedChange(name, linked string) bool {
 
 func checkPaths(ctx context.Context, w Workspace, index, base string, changes []Change) ([]string, error) {
 	var hard []string
+	if w.WorkerHook {
+		tracked, err := run(ctx, w.Path, "", "ls-files", "-z", "--", WorkerSettingsPath)
+		if err != nil {
+			return nil, err
+		}
+		if len(tracked) > 0 {
+			hard = append(hard, "Gateway worker settings must stay untracked: "+WorkerSettingsPath)
+		}
+	}
 	if len(w.LinkedPaths) != 0 {
 		staged, err := run(ctx, w.Path, "", "diff", "--cached", "--name-only", "-z", "--")
 		if err != nil {
@@ -586,7 +716,7 @@ func (g *Git) CommitSnapshot(ctx context.Context, w Workspace, message string, a
 	if err := w.Check(ctx); err != nil {
 		return err
 	}
-	if _, err := run(ctx, w.Path, "", append([]string{"add", "-A"}, exclusions(w.LinkedPaths)...)...); err != nil {
+	if err := stageSnapshot(ctx, w.Path, "", w.ExcludedPaths()); err != nil {
 		return err
 	}
 	staged, err := run(ctx, w.Path, "", "diff", "--cached", "--name-only", "-z", "--")
@@ -594,6 +724,9 @@ func (g *Git) CommitSnapshot(ctx context.Context, w Workspace, message string, a
 		return err
 	}
 	for _, name := range fields(staged) {
+		if w.WorkerHook && name == WorkerSettingsPath {
+			return errors.New("gateway worker settings must stay untracked")
+		}
 		for _, link := range w.LinkedPaths {
 			if linkedChange(name, link) {
 				return fmt.Errorf("linked path %q is staged; unstage it before merging", name)
@@ -624,7 +757,7 @@ func runWithIdentity(ctx context.Context, dir string, args ...string) ([]byte, e
 }
 
 // Merge expects the caller to hold the repository lock through commit, gate and merge.
-func (g *Git) Merge(ctx context.Context, w Workspace, message string, verify func() error, validateMerged func(context.Context, string) error) (MergeResult, error) {
+func (g *Git) Merge(ctx context.Context, w Workspace, message string, checks MergeChecks) (MergeResult, error) {
 	if err := w.Check(ctx); err != nil {
 		return MergeResult{}, err
 	}
@@ -636,32 +769,29 @@ func (g *Git) Merge(ctx context.Context, w Workspace, message string, verify fun
 	if err != nil {
 		return MergeResult{}, err
 	}
-	dir, cleanup, err := g.mergeCheckout(ctx, w.Repo)
+	baseDir, cleanup, err := g.mergeCheckout(ctx, w.Repo)
 	if err != nil {
 		return MergeResult{}, err
 	}
 	defer cleanup()
-	if err := cleanCheckout(ctx, dir); err != nil {
+	if err := cleanCheckout(ctx, baseDir); err != nil {
 		return MergeResult{}, err
 	}
-	if verify != nil {
-		if err := verify(); err != nil {
+	if checks.VerifyTask != nil {
+		if err := checks.VerifyTask(); err != nil {
 			return MergeResult{}, err
 		}
 	}
 	for _, check := range []struct {
 		dir, ref string
 		want     []byte
-	}{{w.Path, "HEAD", target}, {dir, "HEAD", base}} {
+	}{{w.Path, "HEAD", target}, {baseDir, "HEAD", base}} {
 		current, err := run(ctx, check.dir, "", "rev-parse", "--verify", check.ref)
 		if err != nil || !bytes.Equal(check.want, current) {
 			return MergeResult{}, errors.New("task or base HEAD moved during review; retry merge")
 		}
 	}
-	if err := cleanCheckout(ctx, dir); err != nil {
-		return MergeResult{}, err
-	}
-	dirty, err := run(ctx, w.Path, "", append([]string{"status", "--porcelain=v1", "-z", "--untracked-files=all"}, exclusions(w.LinkedPaths)...)...)
+	dirty, err := run(ctx, w.Path, "", append([]string{"status", "--porcelain=v1", "-z", "--untracked-files=all"}, exclusions(w.ExcludedPaths())...)...)
 	if err != nil {
 		return MergeResult{}, err
 	}
@@ -671,19 +801,24 @@ func (g *Git) Merge(ctx context.Context, w Workspace, message string, verify fun
 	if err := ctx.Err(); err != nil {
 		return MergeResult{}, err
 	}
-	// Once the merge starts, always obtain its result or abort before returning.
+	// Prepare and verify an exact merge commit without changing the base ref.
 	mutation, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 	defer cancel()
+	dir, err := os.MkdirTemp("", "cc-gateway-candidate-")
+	if err != nil {
+		return MergeResult{}, err
+	}
+	if _, err := run(mutation, w.Root, "", "worktree", "add", "--detach", "--", dir, line(base)); err != nil {
+		_ = os.Remove(dir)
+		return MergeResult{}, err
+	}
+	defer func() {
+		cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer stop()
+		_, _ = run(cleanup, w.Root, "", "worktree", "remove", "--force", "--", dir)
+	}()
 	if message == "" {
 		message = "Merge cc-gateway task " + w.ID
-	}
-	abort := func(cause error) error {
-		rollback, stop := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-		defer stop()
-		if _, err := run(rollback, dir, "", "merge", "--abort"); err != nil {
-			return fmt.Errorf("rollback failed: %v; %v", cause, err)
-		}
-		return cause
 	}
 	if _, err := runWithIdentity(mutation, dir, "merge", "--no-ff", "--no-commit", "--no-overwrite-ignore", "--", line(target)); err != nil {
 		rollback, stop := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
@@ -694,29 +829,137 @@ func (g *Git) Merge(ctx context.Context, w Workspace, message string, verify fun
 			return MergeResult{}, err
 		}
 		summary, _, _ := patch(rollback, dir, "", 6000, "diff", "--cc", "--no-ext-diff", "--no-textconv", "--")
-		if abortErr := abort(nil); abortErr != nil {
-			return MergeResult{}, errors.Join(err, abortErr)
-		}
 		if len(conflicts) == 0 {
 			return MergeResult{}, err
 		}
 		return MergeResult{Status: "conflict", ConflictingFiles: fields(conflicts), ConflictSummary: summary}, nil
 	}
-	// Git reports already-integrated branches as a successful no-op.
-	if _, err := run(mutation, dir, "", "rev-parse", "--verify", "MERGE_HEAD"); err == nil {
-		if validateMerged != nil {
-			if err := validateMerged(mutation, dir); err != nil {
-				return MergeResult{}, abort(err)
+	var preparedHash string
+	var probeChanged bool
+	if checks.PrepareProbe != nil {
+		staged, err := run(mutation, dir, "", "write-tree")
+		if err != nil {
+			return MergeResult{}, err
+		}
+		before := line(staged)
+		preparedHash, err = checks.PrepareProbe(ctx, MergedTree{Dir: dir, Hash: before})
+		if err != nil {
+			return MergeResult{}, err
+		}
+		probeChanged = preparedHash != before
+		if probeChanged {
+			if _, err := run(mutation, dir, "", "add", "-A", "--", topology.ActiveProbePath(dir)); err != nil {
+				return MergeResult{}, err
 			}
 		}
+	}
+	// Git reports already-integrated branches as a successful no-op.
+	if _, err := run(mutation, dir, "", "rev-parse", "--verify", "MERGE_HEAD"); err == nil || probeChanged {
 		if _, err := runWithIdentity(mutation, dir, "commit", "--no-edit", "-m", message); err != nil {
-			return MergeResult{}, abort(err)
+			return MergeResult{}, err
 		}
 	} else if _, err := run(mutation, dir, "", "merge-base", "--is-ancestor", line(target), "HEAD"); err != nil {
-		return MergeResult{}, abort(err)
+		return MergeResult{}, err
 	}
 	head, err := run(mutation, dir, "", "rev-parse", "--verify", "HEAD")
-	return MergeResult{Status: "merged", Commit: line(head)}, err
+	if err != nil {
+		return MergeResult{}, err
+	}
+	tree, err := g.HeadTree(mutation, dir)
+	if err != nil {
+		return MergeResult{}, err
+	}
+	if checks.PrepareProbe != nil && tree != preparedHash {
+		return MergeResult{}, errors.New("committed merge tree differs from the prepared tree")
+	}
+	if checks.VerifyCandidate != nil {
+		candidate := Workspace{Repo: w.Repo, Path: dir}
+		for _, name := range w.LinkedPaths {
+			if err := link(candidate, name); err != nil {
+				return MergeResult{}, err
+			}
+			candidate.LinkedPaths = append(candidate.LinkedPaths, name)
+		}
+		if err := checks.VerifyCandidate(ctx, MergedTree{Dir: dir, Hash: tree}); err != nil {
+			return MergeResult{}, err
+		}
+	}
+	files, total, err := mergedFiles(ctx, w.Root, line(base), line(head))
+	if err != nil {
+		return MergeResult{}, err
+	}
+	if err := cleanCheckout(ctx, baseDir); err != nil {
+		return MergeResult{}, err
+	}
+	current, err := run(ctx, baseDir, "", "rev-parse", "--verify", "HEAD")
+	if err != nil || !bytes.Equal(current, base) {
+		return MergeResult{}, errors.New("base HEAD moved during verification; retry merge")
+	}
+	ref, err := run(ctx, baseDir, "", "symbolic-ref", "--quiet", "HEAD")
+	if err != nil || line(ref) != baseRef(w.Repo) {
+		return MergeResult{}, errors.New("base checkout switched branches during verification; retry merge")
+	}
+	if err := ctx.Err(); err != nil {
+		return MergeResult{}, err
+	}
+	publish, stop := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+	defer stop()
+	if _, err := run(publish, baseDir, "", "merge", "--ff-only", "--no-overwrite-ignore", "--", line(head)); err != nil {
+		return MergeResult{}, err
+	}
+	return MergeResult{Status: "merged", Commit: line(head), Files: files, FilesTotal: total}, nil
+}
+
+func (g *Git) ChangedPaths(ctx context.Context, repo Repo, from, to string) ([]string, error) {
+	raw, err := run(ctx, repo.Root, "", "diff", "--name-only", "--no-renames", "-z", from, to, "--")
+	return fields(raw), err
+}
+
+const mergeFileLimit = 50
+
+func mergedFiles(ctx context.Context, dir, from, to string) ([]MergedFile, int, error) {
+	diff := func(option string) ([]string, error) {
+		raw, err := run(ctx, dir, "", "diff", "--no-ext-diff", "--no-textconv", "--find-renames=50%", option, "-z", from, to, "--")
+		return fields(raw), err
+	}
+	status, err := diff("--name-status")
+	if err != nil {
+		return nil, 0, err
+	}
+	numstat, err := diff("--numstat")
+	if err != nil {
+		return nil, 0, err
+	}
+	files := make([]MergedFile, 0, min(len(status)/2, mergeFileLimit))
+	total := 0
+	for len(status) > 0 && len(numstat) > 0 {
+		parts := strings.SplitN(numstat[0], "\t", 3)
+		if len(parts) != 3 || len(status) < 2 || status[0] == "" {
+			return nil, 0, errors.New("invalid Git merge statistics")
+		}
+		kind, path := status[0][:1], status[1]
+		status, numstat = status[2:], numstat[1:]
+		if parts[2] == "" {
+			if len(status) < 1 || len(numstat) < 2 || path != numstat[0] {
+				return nil, 0, errors.New("invalid Git merge rename statistics")
+			}
+			path, parts[2] = status[0], numstat[1]
+			status, numstat = status[1:], numstat[2:]
+		}
+		if path != parts[2] {
+			return nil, 0, errors.New("Git merge statistics disagree on changed paths")
+		}
+		if len(files) < mergeFileLimit {
+			add, _ := strconv.Atoi(parts[0])
+			del, _ := strconv.Atoi(parts[1])
+			files = append(files, MergedFile{Path: path, Status: kind, Added: add, Deleted: del})
+		}
+		total++
+	}
+	if len(status) != 0 || len(numstat) != 0 {
+		return nil, 0, errors.New("Git merge statistics disagree on file count")
+	}
+	return files, total, nil
 }
 
 func cleanCheckout(ctx context.Context, dir string) error {
@@ -794,7 +1037,7 @@ func (g *Git) Cleanup(ctx context.Context, w Workspace, force bool) error {
 		// Shared links were injected by the gateway. Git considers these
 		// untracked, so inspect all other content before force-removing.
 		if !force {
-			dirty, err := run(ctx, w.Path, "", append([]string{"status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=matching"}, exclusions(w.LinkedPaths)...)...)
+			dirty, err := run(ctx, w.Path, "", append([]string{"status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=matching"}, exclusions(w.ExcludedPaths())...)...)
 			if err != nil {
 				return err
 			}
@@ -802,7 +1045,7 @@ func (g *Git) Cleanup(ctx context.Context, w Workspace, force bool) error {
 				return errors.New("worktree has local files or edits; use force to discard them")
 			}
 		}
-		if force || len(w.LinkedPaths) > 0 {
+		if force || len(w.ExcludedPaths()) > 0 {
 			args = append(args, "--force")
 		}
 		if _, err := run(ctx, w.Root, "", append(args, "--", w.Path)...); err != nil {

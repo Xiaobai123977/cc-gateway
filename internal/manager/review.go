@@ -16,12 +16,23 @@ import (
 	"cc-gateway/internal/worktree"
 )
 
+type committedTopologySource struct {
+	ctx  context.Context
+	git  *worktree.Git
+	repo worktree.Repo
+	ref  string
+}
+
+func (s committedTopologySource) ReadFile(name string) ([]byte, error) {
+	return s.git.ReadFile(s.ctx, s.repo, s.ref, name)
+}
+
+func (s committedTopologySource) ListDir(prefix string) ([]string, error) {
+	return s.git.ListFiles(s.ctx, s.repo, s.ref, prefix)
+}
+
 func (m *Manager) trackedTopology(ctx context.Context, repo worktree.Repo, ref string) (*topology.Topology, error) {
-	t, err := topology.Read(func(name string) ([]byte, error) { return m.git.ReadFile(ctx, repo, ref, name) })
-	if err == nil {
-		err = t.Validate()
-	}
-	return t, err
+	return topology.ReadSource(committedTopologySource{ctx, &m.git, repo, ref})
 }
 
 func (m *Manager) prepareWorkspace(ctx context.Context, t *task, req StartRequest) (err error) {
@@ -32,7 +43,7 @@ func (m *Manager) prepareWorkspace(ctx context.Context, t *task, req StartReques
 	if err != nil {
 		return err
 	}
-	t.Isolated, t.RepoRoot, t.BaseBranch, t.NodeID = true, repo.Root, repo.BaseBranch, req.NodeID
+	t.Isolated, t.RepoRoot, t.BaseBranch = true, repo.Root, repo.BaseBranch
 	m.mu.Lock()
 	if m.closing {
 		m.mu.Unlock()
@@ -69,39 +80,68 @@ func (m *Manager) prepareWorkspace(ctx context.Context, t *task, req StartReques
 	if f, err := os.Stat(w.RunDir); err != nil || !f.IsDir() {
 		return errors.New("task workdir does not exist as a directory in the selected base worktree")
 	}
-	if req.NodeID != "" {
+	protocol := ""
+	if m.workerURL != "" {
+		protocol = workerProtocol()
+	}
+	budget := (16 << 10) - len(t.systemPrompt) - 4
+	if protocol != "" {
+		budget -= len(protocol) + 2
+	}
+	if len(t.NodeIDs) != 0 {
 		tree, err := m.trackedTopology(ctx, repo, w.BaseCommit)
 		if err != nil {
 			return err
 		}
-		contract, prompt, err := tree.BuildNodeContext(req.NodeID)
+		t.scope, err = tree.TaskScope(t.NodeIDs)
 		if err != nil {
 			return err
 		}
-		if len(t.systemPrompt)+len(prompt)+2 > 16<<10 || strings.ContainsRune(prompt, 0) {
-			return errors.New("topology context and system_prompt exceed the 16 KiB prompt budget")
+		contract, prompt, trimmed, err := tree.BuildTaskContext(t.NodeIDs, max(1, budget))
+		if err != nil {
+			return err
 		}
-		t.systemPrompt = strings.TrimSpace(t.systemPrompt + "\n\n" + prompt)
+		if len(prompt) > max(0, budget) {
+			prompt = "Use worker topology to locate the bound nodes before editing."
+		}
+		t.ContextTrimmed = trimmed
+		t.systemPrompt = strings.TrimSpace(runner.Clip(t.systemPrompt, max(3, (16<<10)-len(prompt)-len(protocol)-4)) + "\n\n" + prompt)
 		t.contract = &contract
+	}
+	if m.workerURL != "" {
+		if err = m.git.InstallWorkerHook(ctx, w, []byte(workerHookSettings)); err != nil {
+			return err
+		}
+		w.WorkerHook = true
+		limit := (16 << 10) - len(protocol) - 2
+		t.ContextTrimmed = t.ContextTrimmed || len(t.systemPrompt) > limit
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	t.approvedProbes = m.committedProbeWarnings(ctx, repo, w.BaseCommit)
 	t.workspace, t.WorktreePath, t.Branch, t.PRStatus = &w, w.Path, w.Branch, "unmerged"
 	t.key = workdirKey(w.RunDir)
 	return nil
 }
 
 type TopologyView struct {
-	RepoRoot       string                `json:"repo_root"`
-	RootName       string                `json:"-"`
-	Nodes          []topology.ViewNode   `json:"nodes"`
-	Legend         topology.Legend       `json:"legend"`
-	AuxiliaryPaths []string              `json:"auxiliary_paths,omitempty"`
-	RelatedEdges   []topology.Edge       `json:"related_edges,omitempty"`
-	Diagnostics    []topology.Diagnostic `json:"diagnostics,omitempty"`
-	Valid          *bool                 `json:"valid,omitempty"`
-	Errors         []string              `json:"validation_errors,omitempty"`
+	RepoRoot       string                      `json:"repo_root"`
+	RootName       string                      `json:"-"`
+	Nodes          []topology.ViewNode         `json:"nodes"`
+	Legend         topology.Legend             `json:"legend"`
+	AuxiliaryPaths []string                    `json:"auxiliary_paths,omitempty"`
+	RelatedEdges   []topology.Edge             `json:"related_edges,omitempty"`
+	Diagnostics    []topology.Diagnostic       `json:"diagnostics,omitempty"`
+	Valid          *bool                       `json:"valid,omitempty"`
+	Errors         []string                    `json:"validation_errors,omitempty"`
+	Layout         string                      `json:"layout,omitempty"`
+	Granularity    string                      `json:"granularity,omitempty"`
+	ShardCount     int                         `json:"shard_count"`
+	Node           *topology.ViewNode          `json:"node,omitempty"`
+	Ancestors      []topology.NodeRef          `json:"ancestors,omitempty"`
+	PeerNames      map[string]topology.NodeRef `json:"peer_names,omitempty"`
+	RelatedInside  map[string]bool             `json:"related_inside,omitempty"`
 	topology.Projection
 }
 
@@ -114,13 +154,9 @@ func (m *Manager) TopologyView(ctx context.Context, dir, id string, depth int, v
 		return TopologyView{}, err
 	}
 	out := TopologyView{RepoRoot: repo.Root}
-	tree, err := topology.Load(repo.Root)
+	index, err := m.topologyIndex.Load(repo.Root)
 	if validate {
 		valid := err == nil
-		if valid {
-			err = tree.Validate()
-			valid = err == nil
-		}
 		out.Valid = &valid
 		if err != nil {
 			out.Errors = []string{err.Error()}
@@ -130,32 +166,41 @@ func (m *Manager) TopologyView(ctx context.Context, dir, id string, depth int, v
 	if err != nil {
 		return out, err
 	}
+	tree := index.Tree()
+	stats := index.Stats()
+	out.Layout, out.Granularity, out.ShardCount = stats.Layout, stats.Granularity, stats.ShardCount
 	if len(tree.Nodes) == 1 {
 		out.RootName = tree.Nodes[0].Name
 	}
-	key := workdirKey(repo.Root)
-	occupied := make(map[string]bool)
-	m.mu.Lock()
-	for _, t := range m.tasks {
-		if t.Status.Active() && workdirKey(t.RepoRoot) == key {
-			occupied[t.NodeID] = true
-		}
-	}
-	m.mu.Unlock()
-	out.Nodes, err = tree.View(id, depth, func(id string) bool { return occupied[id] })
+	occupied := m.topologyOccupancy(repo.Root)
+	out.Nodes, out.Node, out.Ancestors, err = index.View(id, depth, func(id string) bool { return occupied[id] })
 	if err != nil {
 		return out, err
 	}
-	out.Legend = tree.EffectiveLegend()
+	out.Legend = index.Legend()
 	out.AuxiliaryPaths = tree.AuxiliaryPaths
-	out.Diagnostics = topology.Diagnose(tree, repo.Root)
+	out.Diagnostics = index.ViewDiagnostics(repo.Root, id, depth)
 	if id != "" {
-		node, _ := tree.Node(id)
-		out.RelatedEdges = tree.RelatedEdges(node)
+		out.RelatedEdges, out.PeerNames, out.RelatedInside = index.ViewEdges(id)
 	} else if depth == topology.MaxDepth {
 		out.RelatedEdges = tree.Edges
 	}
-	out.Projection, err = tree.ProjectLevel(id)
+	out.Projection, err = index.WebProjection(id)
+	if out.PeerNames == nil {
+		out.PeerNames = make(map[string]topology.NodeRef)
+	}
+	for _, ref := range out.BoundaryNodes {
+		out.PeerNames[ref.ID] = ref
+	}
+	for _, edge := range out.Projection.Edges {
+		for _, real := range edge.UnderlyingEdges {
+			for _, id := range []string{real.From, real.To} {
+				if node := index.ByID[id]; node != nil {
+					out.PeerNames[id] = topology.NodeRef{ID: id, Name: node.Name, Kind: node.Kind}
+				}
+			}
+		}
+	}
 	return out, err
 }
 
@@ -170,14 +215,16 @@ type DiffResult struct {
 
 type ReviewMerge struct {
 	worktree.MergeResult
-	Gate            *gate.Report   `json:"gate_report,omitempty"`
-	Cleaned         bool           `json:"cleaned_up"`
-	CleanupError    string         `json:"cleanup_error,omitempty"`
-	Stage           string         `json:"stage,omitempty"`
-	VerifySkipped   bool           `json:"verify_skipped,omitempty"`
-	HardErrors      []string       `json:"hard_errors"`
-	OpenWarnings    []gate.Warning `json:"open_warnings"`
-	HandledWarnings []gate.Warning `json:"handled_warnings"`
+	ReusedVerify      *ReusedVerification      `json:"-"`
+	IncrementalVerify *IncrementalVerification `json:"-"`
+	Gate              *gate.Report             `json:"gate_report,omitempty"`
+	Cleaned           bool                     `json:"cleaned_up"`
+	CleanupError      string                   `json:"cleanup_error,omitempty"`
+	Stage             string                   `json:"stage,omitempty"`
+	VerifySkipped     bool                     `json:"verify_skipped,omitempty"`
+	HardErrors        []string                 `json:"hard_errors"`
+	OpenWarnings      []gate.Warning           `json:"open_warnings"`
+	HandledWarnings   []gate.Warning           `json:"handled_warnings"`
 }
 
 func (m *Manager) reviewTask(id string, merge bool) (*task, error) {
@@ -219,19 +266,32 @@ func (m *Manager) finishReview(t *task) {
 func (m *Manager) review(ctx context.Context, t *task, maxBytes int, confirmed bool) (DiffResult, error) {
 	w := *t.workspace
 	original, err := m.trackedTopology(ctx, w.Repo, w.BaseCommit)
-	if err != nil && !errors.Is(err, topology.ErrMissing) && t.NodeID != "" {
+	if err != nil && !errors.Is(err, topology.ErrMissing) && len(t.NodeIDs) != 0 {
 		return DiffResult{}, err
 	}
-	diff, report, err := (gate.Gate{Git: &m.git}).Review(ctx, w, original, t.NodeID, maxBytes, confirmed)
+	diff, report, err := (gate.Gate{Git: &m.git}).ReviewNodes(ctx, w, original, t.NodeIDs, maxBytes, confirmed)
+	report.TrustProbeWarnings(t.approvedProbes)
+	report.ApplyDispositions(nil)
 	return DiffResult{Diff: diff, Contract: t.contract, Gate: report, WarningSummary: report.WarningSummary}, err
 }
 
 func (m *Manager) saveReview(t *task, status string, report *gate.Report, conflict *worktree.MergeResult) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if t.submission != nil && report != nil && report.TreeHash != "" {
+		if t.submission.TreeHash != report.TreeHash || report.VerifyStatus == "failed" || len(report.HardErrors) != 0 {
+			t.invalidateSubmission()
+		} else if t.Submitted && (status == "gate_passed" || status == "warnings_open") {
+			status = "submitted"
+		}
+	}
 	t.PRStatus, t.report, t.conflict = status, report, conflict
 	if report != nil && !report.CheckedAt.IsZero() {
 		t.receipt = report
+		if t.submissionReceipt != nil && report.VerifyStatus == "failed" &&
+			t.submissionReceipt.Matches(report.TreeHash, report.PlanHash) {
+			t.submissionReceipt = nil
+		}
 	}
 	t.verification = nil
 	m.transition(t, "local PR: "+status)
@@ -276,9 +336,10 @@ func (m *Manager) diffWithDispositions(ctx context.Context, id string, maxBytes 
 			out.Gate.CopyVerificationWarnings(prior)
 		}
 	}
-	if err := m.checkTree(ctx, t.workspace.Path, t.workspace.LinkedPaths, out.Gate.TreeHash); err != nil {
+	if err := m.checkTree(ctx, t.workspace.Path, t.workspace.ExcludedPaths(), out.Gate.TreeHash); err != nil {
 		return out, err
 	}
+	t.workerReasons(&out.Gate, nil, false)
 	if err := m.applyDispositions(t, &out.Gate, dispositions); err != nil {
 		return out, err
 	}
@@ -334,8 +395,9 @@ func (m *Manager) Merge(ctx context.Context, id, message string, cleanup, confir
 }
 
 type MergeOptions struct {
-	Cleanup, Confirmed, ForceRerun, SkipVerify bool
-	Dispositions                               []DispositionRequest
+	Cleanup, Confirmed, SkipVerify bool
+	Dispositions                   []DispositionRequest
+	ApproveWorkerReasons           bool
 }
 
 func (m *Manager) MergeWithOptions(ctx context.Context, id, message string, options MergeOptions) (ReviewMerge, error) {
@@ -351,22 +413,52 @@ func (m *Manager) MergeWithOptions(ctx context.Context, id, message string, opti
 	w := *t.workspace
 	unlock := m.git.Lock(w.Repo)
 	defer unlock()
-	diff, report, err := m.runGate(ctx, t, VerifyOptions{ForceRerun: options.ForceRerun}, options.Confirmed, options.SkipVerify)
+	diff, err := m.review(ctx, t, 0, options.Confirmed)
+	report := diff.Gate
 	if err != nil {
 		m.saveReview(t, reviewStatus(report), &report, nil)
 		return ReviewMerge{}, err
 	}
-	if err := m.applyDispositions(t, &report, options.Dispositions); err != nil {
+	if len(report.HardErrors) != 0 {
+		return m.rejectMerge(t, &report, "static", diff.Conflict), nil
+	}
+	plan, err := m.loadMergePlan(ctx, w, t.NodeIDs, diff.Diff, options.SkipVerify)
+	if err != nil {
+		report.HardErrors = append(report.HardErrors, invalidMergePlan(err))
+		report.ApplyDispositions(t.dispositions)
+		return m.rejectMerge(t, &report, "verify", diff.Conflict), nil
+	}
+	var reused *ReusedVerification
+	var incremental *IncrementalVerification
+	if diff.BaseHead == w.BaseCommit || options.SkipVerify {
+		report, reused, incremental, err = m.mergeVerification(ctx, t, report, plan, w.Path, w.ExcludedPaths())
+		if err != nil {
+			m.saveReview(t, reviewStatus(report), &report, nil)
+			return ReviewMerge{}, err
+		}
+	} else {
+		report.CopyVerificationWarnings(t.receipt)
+	}
+	if err := m.applyDispositions(t, &report, t.workerReasons(&report, slices.Clone(options.Dispositions), options.ApproveWorkerReasons)); err != nil {
 		return ReviewMerge{}, err
 	}
-	if !report.Passed {
+	incrementalFailed := incremental != nil && incremental.Status == "failed"
+	if !report.Passed || incrementalFailed && plan.reason != "base_unchanged_in_scope" {
 		stage := "static"
-		if len(report.HardErrors) == 0 && slices.ContainsFunc(report.Warnings, func(w gate.Warning) bool {
+		if incrementalFailed || len(report.HardErrors) == 0 && slices.ContainsFunc(report.Warnings, func(w gate.Warning) bool {
 			return w.Status == "open" && w.Code == "verify_failed"
 		}) {
 			stage = "verify"
 		}
-		return m.rejectMerge(t, &report, stage, diff.Conflict), nil
+		out := m.rejectMerge(t, &report, stage, diff.Conflict)
+		out.ReusedVerify, out.IncrementalVerify = reused, incremental
+		return out, nil
+	}
+	if diff.BaseHead == w.BaseCommit {
+		if err := m.syncProbeWarnings(ctx, t, &report, m.reviewTree(ctx, t)); err != nil {
+			m.saveReview(t, reviewStatus(report), &report, diff.Conflict)
+			return ReviewMerge{}, err
+		}
 	}
 	if err := m.git.CommitSnapshot(ctx, w, message, len(diff.Files) == 0 && len(report.Warnings) > 0); err != nil {
 		m.saveReview(t, "gate_passed", &report, nil)
@@ -381,7 +473,8 @@ func (m *Manager) MergeWithOptions(ctx context.Context, id, message string, opti
 		message = "Merge cc-gateway task " + w.ID
 	}
 	var trailers []string
-	for _, warning := range report.Warnings {
+	for i := range report.Warnings {
+		warning := &report.Warnings[i]
 		if d := warning.Disposition; d != nil {
 			reason := strings.Join(strings.Fields(d.Reason), " ")
 			trailers = append(trailers, fmt.Sprintf("Cc-Gateway-Handled-Warning: %s (%s/%s): %s", warning.ID, warning.Code, d.Action, reason))
@@ -390,7 +483,7 @@ func (m *Manager) MergeWithOptions(ctx context.Context, id, message string, opti
 	if len(trailers) > 0 {
 		message = strings.TrimRight(message, "\r\n") + "\n\n" + strings.Join(trailers, "\n")
 	}
-	merged, err := m.git.Merge(ctx, w, message, func() error {
+	verifyTask := func() error {
 		tree, err := m.git.HeadTree(ctx, w.Path)
 		if tree != report.TreeHash {
 			return errors.Join(errors.New("task HEAD changed after verification; retry merge"), err)
@@ -406,26 +499,64 @@ func (m *Manager) MergeWithOptions(ctx context.Context, id, message string, opti
 			return errors.New("base branch changed during review; retry merge")
 		}
 		out.Gate.CopyVerificationWarnings(&report)
+		t.workerReasons(&out.Gate, nil, false)
 		out.Gate.ApplyDispositions(t.dispositions)
 		report.HardErrors, report.Warnings, report.OpenWarningCount, report.Passed = out.Gate.HardErrors, out.Gate.Warnings, out.Gate.OpenWarningCount, out.Gate.Passed
 		if !report.Passed {
 			return errGate
 		}
 		return nil
-	}, func(_ context.Context, mergedDir string) error {
-		_, err := gate.ReadTopology(mergedDir)
-		if err == nil || errors.Is(err, topology.ErrMissing) {
-			return nil
+	}
+	verifyCandidate := func(ctx context.Context, candidate worktree.MergedTree) error {
+		_, topologyErr := gate.ReadTopology(candidate.Dir)
+		if topologyErr != nil && !errors.Is(topologyErr, topology.ErrMissing) {
+			message := runner.Clip("Merged topology: "+topologyErr.Error(), 512)
+			report.TopologyErrors = append(report.TopologyErrors, message)
+			report.HardErrors = append(report.HardErrors, message)
+			report.ApplyDispositions(t.dispositions)
+			report.SetStaticChecks()
+			return errGate
 		}
-		message := runner.Clip("Merged topology: "+err.Error(), 512)
-		report.TopologyErrors = append(report.TopologyErrors, message)
-		report.HardErrors = append(report.HardErrors, message)
-		report.ApplyDispositions(t.dispositions)
-		report.SetStaticChecks()
-		return errGate
-	})
+		if diff.BaseHead == w.BaseCommit && candidate.Hash != report.TreeHash {
+			return errors.New("merge tree differs from the verified task tree")
+		}
+		if plan.reason == "base_advanced" {
+			// The merge candidate has its own receipt namespace and never lends
+			// task-tree approvals to new verification failures.
+			report.TreeHash = candidate.Hash
+			var err error
+			report, reused, incremental, err = m.mergeVerification(ctx, t, report, plan, candidate.Dir, w.LinkedPaths)
+			if err != nil {
+				return err
+			}
+			if incremental.Status == "failed" {
+				report.Passed = false
+				report.OpenWarningCount = 0
+				for _, warning := range report.Warnings {
+					if warning.Status == "open" {
+						report.OpenWarningCount++
+					}
+				}
+				return errGate
+			}
+		}
+		return nil
+	}
+	checks := worktree.MergeChecks{VerifyTask: verifyTask, VerifyCandidate: verifyCandidate}
+	if diff.BaseHead != w.BaseCommit {
+		checks.PrepareProbe = func(ctx context.Context, candidate worktree.MergedTree) (string, error) {
+			return m.prepareMergedProbeWarnings(ctx, t, &report, candidate, diff.BaseHead)
+		}
+	}
+	merged, err := m.git.Merge(ctx, w, message, checks)
 	if errors.Is(err, errGate) {
-		return m.rejectMerge(t, &report, "static", diff.Conflict), nil
+		stage := "static"
+		if incremental != nil && incremental.Status == "failed" {
+			stage = "verify"
+		}
+		out := m.rejectMerge(t, &report, stage, diff.Conflict)
+		out.ReusedVerify, out.IncrementalVerify = reused, incremental
+		return out, nil
 	}
 	if err != nil {
 		m.saveReview(t, "gate_passed", &report, nil)
@@ -438,6 +569,7 @@ func (m *Manager) MergeWithOptions(ctx context.Context, id, message string, opti
 		return mergeReview(merged, &report), nil
 	}
 	out := mergeReview(merged, &report)
+	out.ReusedVerify, out.IncrementalVerify = reused, incremental
 	m.mu.Lock()
 	t.MergeCommit = merged.Commit
 	t.PRStatus, t.report, t.conflict, t.verification = "merged", &report, nil, nil

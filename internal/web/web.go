@@ -16,6 +16,7 @@ import (
 var static embed.FS
 
 func Register(mux *http.ServeMux, tasks *manager.Manager, repos *RecentRepos) {
+	RegisterWorker(mux, tasks)
 	assets, _ := fs.Sub(static, "static")
 	files := http.FileServerFS(assets)
 	for _, path := range []string{"GET /{$}", "GET /style.css", "GET /app.js", "GET /topology.css", "GET /topology.js", "GET /topology_canvas.js"} {

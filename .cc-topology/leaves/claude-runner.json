@@ -1,0 +1,83 @@
+{
+  "parent": "claude-runner",
+  "nodes": [
+    {
+      "id": "claude-runner-runner-cli",
+      "name": "runner.go",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/runner/runner.go",
+          "symbols": [
+            "Request",
+            "CLI",
+            "WorkerCommands",
+            "arguments",
+            "CLI.Run",
+            "CLI.run",
+            "limitedText"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "claude-runner-runner-process",
+      "name": "process_*.go",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/runner/process_unix.go",
+          "symbols": [
+            "sdkInterrupt",
+            "resolve",
+            "configureProcess",
+            "softStop",
+            "hardStop"
+          ]
+        },
+        {
+          "path": "internal/runner/process_windows.go",
+          "symbols": [
+            "sdkInterrupt",
+            "resolve",
+            "configureProcess",
+            "softStop",
+            "hardStop"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "claude-runner-runner-go-limitedtext-write",
+      "name": "limitedText.Write",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/runner/runner.go",
+          "symbols": [
+            "limitedText.Write",
+            "_"
+          ]
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "claude-runner->claude-cli@data#30",
+      "from": "claude-runner-runner-cli",
+      "to": "claude-cli",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "启动会话与发送请求"
+    },
+    {
+      "id": "claude-runner->stream-parser@data#37",
+      "from": "claude-runner-runner-cli",
+      "to": "stream-parser-stream-events",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "解析流式 JSON"
+    }
+  ]
+}

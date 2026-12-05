@@ -1,0 +1,150 @@
+{
+  "parent": "release-engineering",
+  "nodes": [
+    {
+      "id": "release-ci-yml",
+      "name": "ci.yml",
+      "kind": "file",
+      "code_anchors": [
+        {
+          "path": ".github/workflows/ci.yml"
+        }
+      ]
+    },
+    {
+      "id": "release-release-yml",
+      "name": "release.yml",
+      "kind": "file",
+      "code_anchors": [
+        {
+          "path": ".github/workflows/release.yml"
+        }
+      ]
+    },
+    {
+      "id": "release-build-linux-sh",
+      "name": "build-linux.sh",
+      "kind": "file",
+      "code_anchors": [
+        {
+          "path": "scripts/build-linux.sh"
+        }
+      ]
+    },
+    {
+      "id": "release-build-windows-ps1",
+      "name": "build-windows.ps1",
+      "kind": "file",
+      "code_anchors": [
+        {
+          "path": "scripts/build-windows.ps1"
+        },
+        {
+          "path": "scripts/build-windows.sh"
+        }
+      ]
+    },
+    {
+      "id": "release-install-sh-2-45",
+      "name": "install.sh:2-45",
+      "kind": "block",
+      "code_anchors": [
+        {
+          "path": "scripts/install.sh",
+          "lines": [
+            [
+              2,
+              45
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "release-install-sh-46-92",
+      "name": "install.sh:46-92",
+      "kind": "block",
+      "code_anchors": [
+        {
+          "path": "scripts/install.sh",
+          "lines": [
+            [
+              46,
+              92
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "release-install-sh-93-127",
+      "name": "install.sh:93-127",
+      "kind": "block",
+      "code_anchors": [
+        {
+          "path": "scripts/install.sh",
+          "lines": [
+            [
+              93,
+              127
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "release-pkgbuild",
+      "name": "PKGBUILD",
+      "kind": "file",
+      "code_anchors": [
+        {
+          "path": "packaging/aur/PKGBUILD"
+        },
+        {
+          "path": "packaging/aur/.SRCINFO"
+        }
+      ]
+    },
+    {
+      "id": "release-bump-sh",
+      "name": "bump.sh",
+      "kind": "file",
+      "code_anchors": [
+        {
+          "path": "packaging/aur/bump.sh"
+        }
+      ]
+    },
+    {
+      "id": "release-cc-gateway-service",
+      "name": "cc-gateway.service",
+      "kind": "file",
+      "code_anchors": [
+        {
+          "path": "scripts/cc-gateway.service"
+        },
+        {
+          "path": "packaging/aur/cc-gateway.service"
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "release-ci-yml->release-build-linux-sh@control",
+      "from": "release-ci-yml",
+      "to": "release-build-linux-sh",
+      "layer": "control",
+      "direction": "oneway",
+      "label": "校验构建脚本语法"
+    },
+    {
+      "id": "release-release-yml->release-install-sh-93-127@data",
+      "from": "release-release-yml",
+      "to": "release-install-sh-93-127",
+      "layer": "data",
+      "direction": "oneway",
+      "label": "发布供安装校验的 SHA256SUMS 与平台产物"
+    }
+  ]
+}

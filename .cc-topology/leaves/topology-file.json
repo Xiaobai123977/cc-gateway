@@ -1,0 +1,74 @@
+{
+  "parent": "topology-file",
+  "nodes": [
+    {
+      "id": "topology-file-root-definition",
+      "name": "topology.json",
+      "kind": "file",
+      "code_anchors": [
+        {
+          "path": ".cc-topology/topology.json"
+        }
+      ]
+    },
+    {
+      "id": "topology-file-probe-ledger",
+      "name": "probe.json",
+      "kind": "file",
+      "code_anchors": [
+        {
+          "path": ".cc-topology/probe.json"
+        }
+      ]
+    },
+    {
+      "id": "topology-file-topo-schema",
+      "name": "topology.schema.json",
+      "kind": "file",
+      "code_anchors": [
+        {
+          "path": "schemas/topology.schema.json"
+        }
+      ]
+    },
+    {
+      "id": "topology-file-probe-schema",
+      "name": "probe.schema.json",
+      "kind": "file",
+      "code_anchors": [
+        {
+          "path": "schemas/probe.schema.json"
+        }
+      ]
+    },
+    {
+      "id": "topology-file-topo-example",
+      "name": "topology.example.json",
+      "kind": "file",
+      "code_anchors": [
+        {
+          "path": "examples/topology.example.json"
+        }
+      ]
+    },
+    {
+      "id": "topology-file-shard-schema",
+      "name": "topology-shard.schema.json",
+      "kind": "file",
+      "code_anchors": [
+        {
+          "path": "schemas/topology-shard.schema.json"
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "topology-file->topology-engine@data#45",
+      "from": "topology-file-root-definition",
+      "to": "topology-engine-topo-loader",
+      "layer": "data",
+      "label": "JSON 或 YAML 拓扑与探测台账"
+    }
+  ]
+}

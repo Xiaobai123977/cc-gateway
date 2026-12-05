@@ -1,0 +1,56 @@
+{
+  "parent": "windows-tray",
+  "nodes": [
+    {
+      "id": "windows-tray-tray-win32",
+      "name": "tray_windows.go",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/tray/tray_windows.go",
+          "symbols": [
+            "Available",
+            "Claim",
+            "AttachConsole",
+            "OpenURL",
+            "Run",
+            "windowProc",
+            "trayWindow.refresh",
+            "trayWindow.updateIcon",
+            "trayWindow.popup",
+            "trayWindow.dispatch",
+            "loadIcon"
+          ],
+          "lines": [
+            [
+              24,
+              24
+            ],
+            [
+              46,
+              46
+            ]
+          ]
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "windows-shell->windows-tray@control#9",
+      "from": "windows-shell",
+      "to": "windows-tray-tray-win32",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "托盘操作"
+    },
+    {
+      "id": "windows-tray->service-controller@control#10",
+      "from": "windows-tray-tray-win32",
+      "to": "service-controller-desktop-supervisor",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "启停与查询"
+    }
+  ]
+}

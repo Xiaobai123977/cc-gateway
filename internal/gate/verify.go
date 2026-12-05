@@ -26,6 +26,16 @@ func PlanHash(plan []topology.VerifyStep) string {
 	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 
+func VerificationEnvironment() string {
+	env := os.Environ()
+	slices.Sort(env)
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(env, "\x00"))))
+}
+
+func ExecutionKey(step topology.VerifyStep, environment string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(step.CommandKey()+"\x00"+environment)))
+}
+
 func (r *Report) SetStaticChecks() {
 	if len(r.StaticChecks) == 0 {
 		r.StaticChecks = []Check{
@@ -46,7 +56,7 @@ func (r *Report) SetStaticChecks() {
 			r.StaticChecks[1].Status = "failed"
 		}
 	}
-	if len(r.AnchorErrors) != 0 {
+	if len(r.AnchorErrors) != 0 || r.coverageGaps {
 		r.StaticChecks[2].Status = "warning"
 	}
 	if len(r.Advisories) != 0 {
@@ -68,6 +78,7 @@ func (r Report) Matches(tree, plan string) bool {
 // progress snapshots. Hard errors prevent commands from starting.
 func RunVerification(ctx context.Context, report Report, plan []topology.VerifyStep, root, logRoot string, prior *Report, force, skip bool, publish func(Report)) (Report, error) {
 	report.PlanHash, report.CheckedAt = PlanHash(plan), time.Now().UTC()
+	report.VerifyEnv = VerificationEnvironment()
 	report.VerifyStatus = "skipped"
 	report.VerifySteps = make([]StepResult, len(plan))
 	for i, step := range plan {
@@ -77,7 +88,8 @@ func RunVerification(ctx context.Context, report Report, plan []topology.VerifyS
 	if len(report.HardErrors) > 0 || skip || len(plan) == 0 {
 		return report, nil
 	}
-	if !force && prior != nil && prior.VerifyStatus == "passed" && prior.Matches(report.TreeHash, report.PlanHash) {
+	if !force && prior != nil && prior.VerifyStatus == "passed" && prior.Matches(report.TreeHash, report.PlanHash) &&
+		(prior.VerifyEnv == "" || prior.VerifyEnv == report.VerifyEnv) {
 		report.VerifyStatus, report.Cached, report.CheckedAt = "passed", true, prior.CheckedAt
 		report.VerifySteps, report.LogRun = slices.Clone(prior.VerifySteps), prior.LogRun
 		return report, nil
@@ -136,8 +148,13 @@ func (r *Report) UpdateVerificationWarnings(prior *Report, plan []topology.Verif
 				ran[step.Name] = true
 			}
 			if step.Status != "passed" {
-				r.Warn("verify_failed", "high", target, "Verification step failed.",
-					step.FailureDigest, fmt.Sprintf("log_run=%s step=%d", r.LogRun, i))
+				command := plan[i].Command
+				if len(plan[i].Argv) > 0 {
+					argv, _ := json.Marshal(plan[i].Argv)
+					command = string(argv)
+				}
+				r.Warn("verify_failed", "high", target, fmt.Sprintf("Verification step %q failed.", step.Name),
+					step.FailureDigest, "Command: "+runner.Clip(command, 800))
 			}
 		}
 	}

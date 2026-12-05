@@ -1,13 +1,19 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "cc-gateway topology",
+  "description": "Store the architecture skeleton at .cc-topology/topology.json and code leaves in .cc-topology/leaves/. Legacy root topology files remain supported.",
   "type": "object",
   "additionalProperties": false,
   "required": [
     "nodes"
   ],
   "properties": {
+    "granularity": {
+      "enum": ["standard", "leaf"],
+      "default": "standard"
+    },
     "legend": {
+      "description": "可选的旧版画布样式覆盖，仅供仪表盘使用。省略时使用面板默认图例。",
       "$ref": "#/$defs/legend"
     },
     "nodes": {
@@ -123,7 +129,8 @@
           "type": "string"
         },
         "description": {
-          "type": "string"
+          "type": "string",
+          "description": "可选的兼容字段。节点职责优先用 summary 表达。"
         },
         "constraints": {
           "type": "array",
@@ -135,6 +142,7 @@
           "type": "object"
         },
         "probe": {
+          "description": "可选的旧版内联实测记录。新记录请放在仓库根目录的 .cc-probe.json。",
           "$ref": "#/$defs/probe"
         },
         "code_anchors": {
@@ -228,6 +236,15 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/text"
+          }
+        },
+        "lines": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {"type": "integer", "minimum": 1}
           }
         },
         "note": {

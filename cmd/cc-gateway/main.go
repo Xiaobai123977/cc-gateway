@@ -6,12 +6,14 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
 	"strings"
+	"time"
 
 	"cc-gateway/internal/mcp"
 	"cc-gateway/internal/tray"
@@ -24,12 +26,20 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), shutdownSignals()...)
 	defer stop()
 	if err := run(ctx, os.Args[1:]); err != nil && !errors.Is(err, flag.ErrHelp) {
+		var hook workerHookError
+		if errors.As(err, &hook) {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
 		log.Print(err)
 		os.Exit(1)
 	}
 }
 
 func run(ctx context.Context, args []string) error {
+	if len(args) > 0 && args[0] == "worker" {
+		return workerCLI(ctx, args[1:], os.Stdin, os.Stdout)
+	}
 	if len(args) > 0 && args[0] == "mcp-stdio" {
 		flags := flag.NewFlagSet("cc-gateway mcp-stdio", flag.ContinueOnError)
 		addr := flags.String("addr", defaultAddr, "daemon address")
@@ -46,6 +56,7 @@ func run(ctx context.Context, args []string) error {
 	claude := flags.String("claude", "", "path to the Claude Code executable")
 	history := flags.String("history", "", "optional local JSONL history file")
 	dataDir := flags.String("data-dir", "", "override the daemon data directory")
+	cacheKeepalive := flags.Int64("cache-keepalive-sec", int64(mcp.DefaultCacheKeepalive/time.Second), "return from wait after this many seconds to refresh the model cache (0 disables)")
 	noTray := flags.Bool("no-tray", false, "run in the terminal without the tray icon")
 	silent := flags.Bool("silent", false, "skip opening the dashboard when the tray starts")
 	open := flags.Bool("open", false, "open the dashboard in the default browser after starting")
@@ -55,6 +66,9 @@ func run(ctx context.Context, args []string) error {
 	}
 	if flags.NArg() != 0 {
 		return errors.New("unexpected argument (use --help)")
+	}
+	if *cacheKeepalive < 0 || *cacheKeepalive > math.MaxInt64/int64(time.Second) {
+		return errors.New("cache-keepalive-sec must be a nonnegative duration in seconds")
 	}
 	if *version {
 		fmt.Println(mcp.Version)
@@ -75,7 +89,8 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return fmt.Errorf("resolve data directory (override with --data-dir): %w", err)
 	}
-	service := &serviceController{addr: *addr, claude: *claude, history: *history, dataDir: dir, openDashboard: *open}
+	service := &serviceController{addr: *addr, claude: *claude, history: *history, dataDir: dir, openDashboard: *open,
+		cacheKeepalive: time.Duration(*cacheKeepalive) * time.Second}
 	if !desktop {
 		return service.Serve(ctx)
 	}

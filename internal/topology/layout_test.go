@@ -1,0 +1,186 @@
+package topology
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func layoutFile(t *testing.T, root, name, text string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeIndexTestFile(t, root, name, text)
+}
+
+func TestDirectoryTopologyIndexAndScope(t *testing.T) {
+	root := t.TempDir()
+	var cache IndexCache
+	const a = LeavesDir + "/a.json"
+	const b = LeavesDir + "/a-other.json"
+	const nested = LeavesDir + "/nested/second.yaml"
+	layoutFile(t, root, DirJSONFile, `{"granularity":"leaf","auxiliary_paths":[".cc-topology/**"],"nodes":[{"id":"a","name":"A"},{"id":"b","name":"B"}]}`)
+	layoutFile(t, root, a, `{"parent":"a","nodes":[{"id":"first","name":"First","code_anchors":[{"path":"a.go","symbols":["Helper1","Helper2","Helper3","Helper4","Helper5","Helper6","Helper7","Helper8","First"]}]}],"edges":[{"from":"first","to":"second","direction":"roundtrip"}]}`)
+	layoutFile(t, root, b, `{"parent":"b","nodes":[{"id":"other","name":"Other"}]}`)
+	layoutFile(t, root, nested, "parent: a\nnodes:\n  - id: second\n    name: Second\n")
+	idx := loadIndexForTest(t, &cache, root)
+	tree := idx.Tree()
+	if idx.Stats().ShardCount != 3 || idx.Stats().Layout != "directory" || tree.SourceFile("first") != a ||
+		!slices.Equal(tree.SubtreeShards("a"), []string{a, nested}) || idx.ByID["a"].Children[1].ID != "second" {
+		t.Fatalf("unexpected topology: %+v", idx.Stats())
+	}
+	q, err := idx.Query(QueryOptions{Mode: "lookup", Symbol: "First"}, nil, nil)
+	if err != nil || len(q.Matches) != 1 || q.Matches[0].SourceFile != a {
+		t.Fatalf("lookup: %+v, %v", q, err)
+	}
+	q, err = idx.Query(QueryOptions{Mode: "lookup", Query: "First"}, nil, nil)
+	if err != nil || len(q.Matches) != 1 || q.Matches[0].Anchor == nil || len(q.Matches[0].Anchor.Symbols) == 0 || q.Matches[0].Anchor.Symbols[0] != "First" {
+		t.Fatalf("keyword lookup omitted the matching symbol: %+v, %v", q, err)
+	}
+	if loadIndexForTest(t, &cache, root) != idx {
+		t.Fatal("unchanged directory should hit cache")
+	}
+	for _, id := range []string{"", "a", "first"} {
+		want, err := tree.ProjectLevel(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := idx.WebProjection(id)
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("projection of %q: got %+v, want %+v, err=%v", id, got, want, err)
+		}
+	}
+	scope, err := tree.TaskScope([]string{"a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	contract, _, _, err := tree.BuildTaskContext([]string{"a"}, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name  string
+		allow bool
+	}{
+		{a, true}, {nested, true}, {DirJSONFile, true}, {DirProbeJSONFile, true}, {LeavesDir + "/a-new.json", true},
+		{b, false}, {LeavesDir + "/unknown.json", false}, {JSONFile, false},
+	} {
+		if scope.Contains(test.name) != test.allow || contract.Scope().Contains(test.name) != test.allow {
+			t.Errorf("unexpected scope for %s", test.name)
+		}
+	}
+	layoutFile(t, root, nested, "parent: a\nnodes:\n  - id: second\n    name: Edited\n")
+	if next := loadIndexForTest(t, &cache, root); next == idx || next.ByID["second"].Name != "Edited" {
+		t.Fatal("shard edit did not invalidate cache")
+	}
+	layoutFile(t, root, JSONFile, `{"nodes":[]}`)
+	layoutFile(t, root, ProbeJSONFile, `{"nodes":{}}`)
+	next := loadIndexForTest(t, &cache, root)
+	if len(next.Tree().sourceDiagnostics) != 2 {
+		t.Fatalf("coexistence: %+v", next.Tree().sourceDiagnostics)
+	}
+	if err := os.Remove(filepath.Join(root, b)); err != nil {
+		t.Fatal(err)
+	}
+	if removed := loadIndexForTest(t, &cache, root); removed == next || removed.ByID["other"] != nil || removed.Stats().ShardCount != 2 {
+		t.Fatal("shard removal did not invalidate cache")
+	}
+}
+
+func TestDirectoryTopologyRejectsInvalidShards(t *testing.T) {
+	for _, test := range []struct{ name, shard, want string }{
+		{"missing skeleton", `{"parent":"a","nodes":[]}`, "without a topology skeleton"},
+		{"missing parent", `{"parent":"missing","nodes":[]}`, "requires a skeleton parent"},
+		{"duplicate ID", `{"parent":"a","nodes":[{"id":"a","name":"duplicate"}]}`, "duplicate node"},
+		{"strict keys", `{"parent":"a","nodes":[],"unknown":true}`, "unknown field"},
+		{"dangling edge", `{"parent":"a","nodes":[],"edges":[{"from":"a","to":"missing"}]}`, "unknown node"},
+		{"line shape", `{"parent":"a","nodes":[{"id":"b","name":"B","code_anchors":[{"path":"b","lines":[[1,2,3]]}]}]}`, "two integer endpoints"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			if test.name != "missing skeleton" {
+				layoutFile(t, root, DirYAMLFile, "nodes:\n  - id: a\n    name: A\n")
+			}
+			layoutFile(t, root, LeavesDir+"/a.json", test.shard)
+			if _, err := Load(root); err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("load: %v", err)
+			}
+		})
+	}
+}
+
+func TestDirectoryTopologyAndProbeRejectSymlink(t *testing.T) {
+	root, target := t.TempDir(), t.TempDir()
+	if err := os.Symlink(target, filepath.Join(root, Dir)); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if _, err := Load(root); err == nil {
+		t.Fatal("loaded a symlink as directory")
+	}
+	if err := SaveProbeDocumentAt(root, DirProbeJSONFile, ProbeDocument{}); err == nil {
+		t.Fatal("wrote through symlink")
+	}
+	root = t.TempDir()
+	layoutFile(t, root, DirJSONFile, `{"nodes":[{"id":"a","name":"A"}]}`)
+	layoutFile(t, target, "external.json", `{"parent":"a","nodes":[]}`)
+	for _, test := range []struct{ target, name string }{
+		{target, LeavesDir + "/nested"},
+		{filepath.Join(target, "external.json"), LeavesDir + "/external.json"},
+	} {
+		name := filepath.Join(root, test.name)
+		if err := os.MkdirAll(filepath.Dir(name), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(test.target, name); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		if _, err := Load(root); err == nil || !strings.Contains(err.Error(), "without symlinks") {
+			t.Fatalf("accepted symlink %s: %v", test.name, err)
+		}
+		if err := os.Remove(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+type layoutTestSource struct {
+	files []string
+	data  map[string][]byte
+}
+
+func (s layoutTestSource) ListDir(string) ([]string, error) { return s.files, nil }
+func (s layoutTestSource) ReadFile(name string) ([]byte, error) {
+	if data, ok := s.data[name]; ok {
+		return data, nil
+	}
+	return nil, os.ErrNotExist
+}
+
+func TestDirectoryTopologyLimits(t *testing.T) {
+	tooMany := layoutTestSource{}
+	for i := 0; i <= MaxShards; i++ {
+		tooMany.files = append(tooMany.files, fmt.Sprintf("%s/%04d.json", LeavesDir, i))
+	}
+	if _, err := ReadSource(tooMany); err == nil || !strings.Contains(err.Error(), "shards") {
+		t.Fatalf("shard count: %v", err)
+	}
+	const a = LeavesDir + "/a.json"
+	const b = LeavesDir + "/b.json"
+	files := []string{DirJSONFile, a, b}
+	large := make([]byte, SizeLimit)
+	s := layoutTestSource{files: files, data: map[string][]byte{
+		DirJSONFile: []byte(`{"nodes":[]}`), a: large, b: large,
+	}}
+	if _, err := ReadSource(s); err == nil || !strings.Contains(err.Error(), "directory topology exceeds") {
+		t.Fatalf("total size: %v", err)
+	}
+	s.data[a] = make([]byte, SizeLimit+1)
+	if _, err := ReadSource(s); err == nil || !strings.Contains(err.Error(), "size limit") {
+		t.Fatalf("per-file size: %v", err)
+	}
+}

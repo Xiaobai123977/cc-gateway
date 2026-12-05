@@ -1,0 +1,68 @@
+{
+  "parent": "service-controller",
+  "nodes": [
+    {
+      "id": "service-controller-controller-lifecycle",
+      "name": "service.go",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "cmd/cc-gateway/service.go",
+          "symbols": [
+            "serviceController",
+            "serviceInstance",
+            "serviceController.Start",
+            "serviceController.Stop",
+            "serviceController.Restart",
+            "serviceController.Serve",
+            "openBrowser"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "service-controller-desktop-supervisor",
+      "name": "runDesktop",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "cmd/cc-gateway/service.go",
+          "symbols": [
+            "runDesktop"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "service-controller-open-browser",
+      "name": "open_other.go",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/tray/open_other.go",
+          "symbols": [
+            "OpenURL"
+          ]
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "service-controller-controller-lifecycle->mcp-mcp-server@control",
+      "from": "service-controller-controller-lifecycle",
+      "to": "mcp-mcp-server",
+      "layer": "control",
+      "direction": "oneway",
+      "label": "注册 MCP HTTP 与 SSE 路由"
+    },
+    {
+      "id": "service-controller-controller-lifecycle->web-server-web-static-shell@control",
+      "from": "service-controller-controller-lifecycle",
+      "to": "web-server-web-static-shell",
+      "layer": "control",
+      "direction": "oneway",
+      "label": "注册仪表盘 HTTP 路由"
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "cc-gateway 实测记录与告警豁免",
+  "description": "Store the ledger at .cc-topology/probe.json or at .cc-probe.json for a legacy single-file topology.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["nodes"],
+  "properties": {
+    "nodes": {
+      "type": "object",
+      "description": "按拓扑节点 ID 记录实测状态和备注。",
+      "additionalProperties": { "$ref": "topology.schema.json#/$defs/probe" }
+    },
+    "warnings": {
+      "type": "object",
+      "propertyNames": { "pattern": "^[0-9a-f]{16}$" },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code", "target", "action", "reason", "actor", "fingerprint", "handled_at"],
+        "properties": {
+          "code": { "const": "topology_quality" },
+          "target": { "type": "string", "minLength": 1 },
+          "action": { "const": "ignore" },
+          "reason": { "type": "string", "minLength": 1 },
+          "actor": { "const": "main_agent" },
+          "fingerprint": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+          "handled_at": { "type": "string", "format": "date-time" }
+        }
+      }
+    }
+  }
+}

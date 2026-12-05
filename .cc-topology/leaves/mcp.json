@@ -1,0 +1,170 @@
+{
+  "parent": "mcp",
+  "nodes": [
+    {
+      "id": "mcp-mcp-server",
+      "name": "server.go MCP 服务装配与传输",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/mcp/server.go",
+          "symbols": [
+            "Version",
+            "Register",
+            "registerTransports",
+            "NewToolServer",
+            "newServer",
+            "add"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mcp-mcp-worker-tool",
+      "name": "worker 工具",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/mcp/server.go",
+          "symbols": [
+            "WorkerArgs",
+            "workerResult",
+            "worker"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mcp-mcp-wait-tool",
+      "name": "wait 工具与缓存保活",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/mcp/server.go",
+          "symbols": [
+            "waitArgs",
+            "waitResult",
+            "keepaliveResult",
+            "wait"
+          ],
+          "lines": [
+            [
+              19,
+              19
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mcp-mcp-review-tools",
+      "name": "verify 与 merge 工具",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/mcp/review.go",
+          "symbols": [
+            "warningsForMCP",
+            "registerReview",
+            "verifyArgs",
+            "verifyResult",
+            "mergeArgs",
+            "mergeResult",
+            "mergeStep",
+            "reusedVerify",
+            "incrementalVerify"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mcp-mcp-topology-tool",
+      "name": "topology 工具",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/mcp/topology.go",
+          "symbols": [
+            "topologyArgs",
+            "registerTopology"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mcp-review-go-reviewwarninglimit",
+      "name": "reviewWarningLimit",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/mcp/review.go",
+          "symbols": [
+            "reviewWarningLimit",
+            "reviewCoverageHint",
+            "warning",
+            "verifyStep"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mcp-server-go-defaultcachekeepalive",
+      "name": "DefaultCacheKeepalive",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/mcp/server.go",
+          "symbols": [
+            "DefaultCacheKeepalive",
+            "maxWaitSeconds",
+            "protocolHeartbeat",
+            "cacheKeepaliveNext"
+          ]
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "main-agent->mcp@data#0",
+      "from": "main-agent",
+      "to": "mcp-mcp-server",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "HTTP 工具调用"
+    },
+    {
+      "id": "mcp->task-manager@data#18",
+      "from": "mcp-mcp-worker-tool",
+      "to": "task-manager-manager-lifecycle",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "派发、续跑或中断任务轮次",
+      "response": "任务状态与提交"
+    },
+    {
+      "id": "mcp->pr-manager@control#19",
+      "from": "mcp-mcp-review-tools",
+      "to": "pr-manager-pr-merge",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "复核、终审合入或清理任务"
+    },
+    {
+      "id": "mcp->topology-query@data",
+      "from": "mcp-mcp-topology-tool",
+      "to": "topology-query-topo-query-entry",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "查询仓库或任务工作树拓扑"
+    },
+    {
+      "id": "mcp-mcp-wait-tool->task-manager-manager-wait@data",
+      "from": "mcp-mcp-wait-tool",
+      "to": "task-manager-manager-wait",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "等待轮次结束、缓存保活或即时巡检"
+    }
+  ]
+}

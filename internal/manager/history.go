@@ -17,17 +17,22 @@ import (
 )
 
 type historyRecord struct {
-	ID             string                             `json:"task_id"`
-	Event          Event                              `json:"event"`
-	Task           *Snapshot                          `json:"task,omitempty"`
-	PermissionMode string                             `json:"permission_mode,omitempty"`
-	MaxTurns       int                                `json:"max_turns,omitempty"`
-	SystemPrompt   string                             `json:"system_prompt,omitempty"`
-	Workspace      *worktree.Workspace                `json:"workspace,omitempty"`
-	Contract       *topology.Contract                 `json:"contract,omitempty"`
-	Report         *gate.Report                       `json:"gate_report,omitempty"`
-	Conflict       *worktree.MergeResult              `json:"conflict,omitempty"`
-	Dispositions   map[string]gate.WarningDisposition `json:"warning_dispositions,omitempty"`
+	ID                string                             `json:"task_id"`
+	Event             Event                              `json:"event"`
+	Task              *Snapshot                          `json:"task,omitempty"`
+	PermissionMode    string                             `json:"permission_mode,omitempty"`
+	MaxTurns          int                                `json:"max_turns,omitempty"`
+	SystemPrompt      string                             `json:"system_prompt,omitempty"`
+	Workspace         *worktree.Workspace                `json:"workspace,omitempty"`
+	Contract          *topology.Contract                 `json:"contract,omitempty"`
+	Report            *gate.Report                       `json:"gate_report,omitempty"`
+	Conflict          *worktree.MergeResult              `json:"conflict,omitempty"`
+	Dispositions      map[string]gate.WarningDisposition `json:"warning_dispositions,omitempty"`
+	ApprovedProbes    map[string]topology.ProbeWarning   `json:"approved_probe_warnings,omitempty"`
+	Explanations      map[string]string                  `json:"worker_explanations,omitempty"`
+	Submission        *Submission                        `json:"worker_submission,omitempty"`
+	SubmissionReceipt *gate.Report                       `json:"worker_receipt,omitempty"`
+	VerifiedSteps     map[string]map[string]bool         `json:"verified_steps,omitempty"`
 }
 
 func (m *Manager) loadHistory(path string) error {
@@ -45,7 +50,14 @@ func (m *Manager) loadHistory(path string) error {
 	}
 	m.history = f
 	for _, t := range m.tasks {
+		if t.contract != nil {
+			contract := t.contract.WithoutProbes()
+			t.contract = &contract
+			t.systemPrompt = topology.StripTaskPromptProbes(t.systemPrompt)
+			t.scope = t.contract.Scope()
+		}
 		if t.Status.Active() {
+			t.invalidateSubmission()
 			t.Status, t.Phase, t.CurrentTool = Failed, "", ""
 			t.FinishedAt = time.Now()
 			t.Error = "Gateway exited before this round finished"
@@ -87,6 +99,13 @@ func (m *Manager) replayHistory(f *os.File) error {
 				t.actions = nil
 			}
 			t.Snapshot = *record.Task
+			if len(t.NodeIDs) == 0 && t.NodeID != "" {
+				t.NodeIDs = []string{t.NodeID}
+			}
+			t.explanations, t.submission = record.Explanations, record.Submission
+			t.approvedProbes = record.ApprovedProbes
+			t.submissionReceipt = record.SubmissionReceipt
+			t.verifiedSteps = record.VerifiedSteps
 			t.permissionMode, t.maxTurns, t.systemPrompt = record.PermissionMode, record.MaxTurns, record.SystemPrompt
 			t.key = workdirKey(t.Workdir)
 			t.workspace, t.contract, t.report, t.conflict = record.Workspace, record.Contract, record.Report, record.Conflict
@@ -118,6 +137,10 @@ func (m *Manager) persist(t *task, event Event, saveSnapshot bool) {
 		record.Task = &s
 		record.PermissionMode, record.MaxTurns, record.SystemPrompt = t.permissionMode, t.maxTurns, t.systemPrompt
 		record.Workspace, record.Contract, record.Report, record.Conflict = t.workspace, t.contract, t.report, t.conflict
+		record.Explanations, record.Submission = t.explanations, t.submission
+		record.ApprovedProbes = t.approvedProbes
+		record.SubmissionReceipt = t.submissionReceipt
+		record.VerifiedSteps = t.verifiedSteps
 	}
 	if err := m.writeHistory(record); err != nil {
 		slog.Error("write history", "error", err)

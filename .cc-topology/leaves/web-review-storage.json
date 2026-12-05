@@ -1,0 +1,25 @@
+{
+  "parent": "web-review-storage",
+  "nodes": [
+    {
+      "id": "web-review-storage-topology-storage",
+      "name": "localStorage 布局与批注读写",
+      "kind": "block",
+      "code_anchors": [
+        {
+          "path": "internal/web/static/topology.js",
+          "lines": [
+            [
+              16,
+              23
+            ],
+            [
+              254,
+              276
+            ]
+          ]
+        }
+      ]
+    }
+  ]
+}

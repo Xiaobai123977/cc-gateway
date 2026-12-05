@@ -7,6 +7,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"os"
 	"time"
 
 	"cc-gateway/internal/manager"
@@ -19,6 +20,7 @@ import (
 // One goroutine owns the controller. HTTP handlers belong to one instance.
 type serviceController struct {
 	addr, claude, history, dataDir string
+	cacheKeepalive                 time.Duration
 	openDashboard                  bool
 	instance                       *serviceInstance
 }
@@ -32,6 +34,7 @@ type serviceInstance struct {
 	tasks  *manager.Manager
 	cancel context.CancelFunc
 	done   chan error
+	worker *http.Server
 }
 
 func (c *serviceController) Start() error {
@@ -53,10 +56,34 @@ func (c *serviceController) Start() error {
 		return err
 	}
 	mux := http.NewServeMux()
-	mcp.Register(mux, tasks)
+	mcp.Register(mux, tasks, c.cacheKeepalive)
 	web.Register(mux, tasks, repos)
 	ctx, cancel := context.WithCancel(context.Background())
 	ip := listener.Addr().(*net.TCPAddr).IP
+	workerListener := listener
+	if !ip.IsLoopback() {
+		workerListener, err = net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			cancel()
+			listener.Close()
+			tasks.Close()
+			return err
+		}
+	}
+	bin, err := os.Executable()
+	if err != nil {
+		cancel()
+		workerListener.Close()
+		listener.Close()
+		tasks.Close()
+		return err
+	}
+	tasks.ConfigureWorker("http://"+workerListener.Addr().String(), bin)
+	workerMux := mux
+	if workerListener != listener {
+		workerMux = http.NewServeMux()
+		web.RegisterWorker(workerMux, tasks)
+	}
 	server := &http.Server{
 		Handler:           localRequests(mux, ip.IsLoopback()),
 		BaseContext:       func(net.Listener) context.Context { return ctx },
@@ -64,7 +91,11 @@ func (c *serviceController) Start() error {
 		ReadTimeout:       15 * time.Second,
 		IdleTimeout:       90 * time.Second,
 	}
-	instance := &serviceInstance{listener.Addr().String(), server, tasks, cancel, make(chan error, 1)}
+	instance := &serviceInstance{addr: listener.Addr().String(), server: server, tasks: tasks, cancel: cancel, done: make(chan error, 1)}
+	if workerListener != listener {
+		instance.worker = &http.Server{Handler: localRequests(workerMux, true), BaseContext: server.BaseContext, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second}
+		go func() { _ = instance.worker.Serve(workerListener) }()
+	}
 	c.instance = instance
 	go func() {
 		err := server.Serve(listener)
@@ -89,6 +120,10 @@ func (c *serviceController) Stop() error {
 	err := instance.server.Shutdown(ctx)
 	if err != nil {
 		err = errors.Join(err, instance.server.Close())
+	}
+	if instance.worker != nil {
+		err = errors.Join(err, instance.worker.Shutdown(ctx))
+		_ = instance.worker.Close()
 	}
 	instance.tasks.Close()
 	<-instance.done
