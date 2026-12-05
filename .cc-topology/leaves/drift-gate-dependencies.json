@@ -1,0 +1,75 @@
+{
+  "parent": "drift-gate",
+  "nodes": [
+    {
+      "id": "drift-gate-dependencies-scan",
+      "name": "gate/dependencies_scan.go 直接依赖扫描",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/gate/dependencies_scan.go",
+          "symbols": [
+            "dependencySourceSizeLimit",
+            "dependencySkippedDirs",
+            "DependencyObservation",
+            "DependencyScan",
+            "ScanDependencies",
+            "dependencyTrackedFile",
+            "dependencyExcluded",
+            "dependencyScanFile",
+            "readDependencySource",
+            "manifestObservation",
+            "dependencyKey",
+            "dependencyCollector",
+            "newDependencyCollector",
+            "dependencyCollector.add",
+            "dependencyCollector.observations",
+            "compareDependencyObservations",
+            "dependencyDLLConstructors",
+            "dependencyDLLImport",
+            "scanGoDLLCalls",
+            "dependencyDLLCall",
+            "dependencyStringLiteral",
+            "dependencyDLLName"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "drift-gate-dependencies-manifest",
+      "name": "gate/dependencies_manifest.go 清单解析",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/gate/dependencies_manifest.go",
+          "symbols": [
+            "parseGoMod",
+            "goModRequire",
+            "parsePackageJSON",
+            "dependencyJSONString",
+            "tomlAssignment",
+            "parseCargoManifest",
+            "tomlInlineVersion",
+            "parsePyproject",
+            "parseRequirements",
+            "dependencyPythonRequirement",
+            "dependencyPythonName",
+            "splitDependencyComment",
+            "dependencyToken",
+            "scanTOMLAssignments",
+            "dependencyTOMLContinues",
+            "stripTOMLComment",
+            "splitTOMLAssignment",
+            "dependencyTOMLParts",
+            "tomlKey",
+            "tomlString",
+            "tomlStringArray",
+            "dependencyTOMLSkipSpace",
+            "dependencyTOMLStringEnd"
+          ]
+        }
+      ]
+    }
+  ],
+  "edges": []
+}
