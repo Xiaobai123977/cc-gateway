@@ -10,8 +10,8 @@
           "path": "internal/web/static/topology.js",
           "lines": [
             [
-              62,
-              164
+              94,
+              197
             ]
           ]
         }
@@ -26,16 +26,16 @@
           "path": "internal/web/static/topology.js",
           "lines": [
             [
-              203,
-              253
+              237,
+              288
             ],
             [
-              277,
-              324
+              313,
+              359
             ],
             [
-              633,
-              665
+              862,
+              923
             ]
           ]
         }
@@ -50,8 +50,8 @@
           "path": "internal/web/static/topology.js",
           "lines": [
             [
-              165,
-              202
+              199,
+              235
             ]
           ]
         }
@@ -66,8 +66,28 @@
           "path": "internal/web/static/topology.js",
           "lines": [
             [
-              325,
-              555
+              361,
+              592
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "web-topology-review-topology-dependencies",
+      "name": "topology.js 外部依赖面板",
+      "kind": "block",
+      "code_anchors": [
+        {
+          "path": "internal/web/static/topology.js",
+          "lines": [
+            [
+              30,
+              93
+            ],
+            [
+              594,
+              812
             ]
           ]
         }
@@ -82,8 +102,8 @@
           "path": "internal/web/static/topology.js",
           "lines": [
             [
-              556,
-              632
+              814,
+              860
             ]
           ]
         }
@@ -103,11 +123,11 @@
             ],
             [
               24,
-              61
+              29
             ],
             [
-              666,
-              730
+              924,
+              1025
             ]
           ]
         }
@@ -122,6 +142,15 @@
       "layer": "data",
       "direction": "roundtrip",
       "label": "查询拓扑层级与管理历史"
+    },
+    {
+      "id": "web-topology-review-topology-dependencies->web-topology-api-web-topology-http@data",
+      "from": "web-topology-review-topology-dependencies",
+      "to": "web-topology-api-web-topology-http",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "分页加载外部依赖并按类别与关键词筛选",
+      "response": "依赖条目、类别计数与消费者节点"
     },
     {
       "id": "web-topology-review->web-topology-canvas@data#27",
