@@ -15,12 +15,11 @@ import (
 //go:embed static
 var static embed.FS
 
-func Register(mux *http.ServeMux, tasks *manager.Manager, repos *RecentRepos) {
-	RegisterWorker(mux, tasks)
+func Register(mux *http.ServeMux, tasks *manager.Manager) {
 	assets, _ := fs.Sub(static, "static")
 	files := http.FileServerFS(assets)
-	for _, path := range []string{"GET /{$}", "GET /style.css", "GET /app.js", "GET /topology.css", "GET /topology.js", "GET /topology_canvas.js"} {
-		mux.Handle(path, files)
+	for _, path := range []string{"/{$}", "/style.css", "/app.js", "/topology.css", "/topology.js", "/topology_canvas.js", "/topology_inspector.js", "/topology_storage.js"} {
+		mux.Handle("GET "+path, files)
 	}
 	mux.HandleFunc("GET /api/tasks/{id}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -53,7 +52,7 @@ func Register(mux *http.ServeMux, tasks *manager.Manager, repos *RecentRepos) {
 		w.Header().Set("Cache-Control", "no-store")
 		http.ServeContent(w, r, "verification.log", time.Time{}, log)
 	})
-	registerTopology(mux, tasks, repos)
+	registerTopology(mux, tasks)
 }
 
 func stream(w http.ResponseWriter, r *http.Request, tasks *manager.Manager) {

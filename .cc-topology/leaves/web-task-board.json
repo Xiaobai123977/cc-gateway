@@ -90,6 +90,13 @@
       "to": "web-topology-review-topology-inspector",
       "layer": "data",
       "label": "同步活跃任务"
+    },
+    {
+      "id": "browser-user->web-task-board@data#4",
+      "from": "browser-user",
+      "to": "web-task-board-web-task-list",
+      "layer": "data",
+      "label": "查看任务"
     }
   ]
 }

@@ -2,7 +2,6 @@ package mcp
 
 import (
 	"context"
-	"slices"
 
 	"cc-gateway/internal/gate"
 	"cc-gateway/internal/manager"
@@ -12,7 +11,6 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-const reviewWarningLimit = 20
 const reviewCoverageHint = `Use topology with task_id and mode="coverage" to page coverage gaps. See the dashboard for the full warning report.`
 
 type mergeArgs struct {
@@ -104,21 +102,7 @@ type verifyResult struct {
 }
 
 func warningsForMCP(items []gate.Warning) []warning {
-	if len(items) > reviewWarningLimit {
-		var groups [3][]gate.Warning
-		for _, item := range items {
-			priority := 0
-			if item.Status == "handled" {
-				priority = 2
-			} else if item.Code == "topology_quality" {
-				priority = 1
-			}
-			if len(groups[priority]) < reviewWarningLimit {
-				groups[priority] = append(groups[priority], item)
-			}
-		}
-		items = slices.Concat(groups[:]...)[:reviewWarningLimit]
-	}
+	items = gate.PreviewWarnings(items, false)
 	out := make([]warning, 0, len(items))
 	for _, w := range items {
 		summary := w.Message

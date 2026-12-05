@@ -88,7 +88,7 @@
               "id": "mcp",
               "name": "MCP 服务",
               "kind": "service",
-              "summary": "通过 Streamable HTTP 和 SSE 提供拓扑查询、任务派发、等待、验收和合入。",
+              "summary": "通过 /mcp 的 Streamable HTTP 提供拓扑查询、任务派发、等待、验收和合入。",
               "constraints": [
                 "wait 最长阻塞 600 秒，仅 peek: true 可即时巡检。每 18 秒发送的协议心跳不重置缓存保活倒计时。",
                 "每次 wait 独立计时，默认 220 秒后返回精简 keepalive。任务完成优先，阈值由 --cache-keepalive-sec 配置，0 关闭。",
@@ -100,16 +100,9 @@
               ],
               "meta": {
                 "协议": [
-                  "Streamable HTTP",
-                  "SSE"
+                  "Streamable HTTP"
                 ]
               }
-            },
-            {
-              "id": "stdio",
-              "name": "MCP stdio 桥接",
-              "kind": "service",
-              "summary": "将 stdio 的工具调用、等待进度和保活与网关 HTTP 端点互通。"
             },
             {
               "id": "worker-cli",
@@ -154,13 +147,9 @@
                 },
                 {
                   "id": "web-topology-api",
-                  "name": "拓扑与仓库接口",
+                  "name": "拓扑查询接口",
                   "kind": "service",
-                  "summary": "按层投影拓扑，索引检索代码归属，叠加探测台账并管理最近仓库。",
-                  "constraints": [
-                    "仓库记录只在成功加载合法拓扑时新增或置顶。",
-                    "移除记录只改动历史文件。"
-                  ]
+                  "summary": "按层投影拓扑，索引检索代码归属，叠加探测台账并分页查询依赖。"
                 },
                 {
                   "id": "web-topology-review",
@@ -186,15 +175,12 @@
                   "id": "web-review-storage",
                   "name": "浏览器审阅记录",
                   "kind": "store",
-                  "summary": "在浏览器 localStorage 中按仓库保存批注，按仓库与层级保存布局。"
+                  "summary": "在浏览器 localStorage 中保存最近仓库、按仓库保存批注、按仓库和层级保存布局。",
+                  "constraints": [
+                    "最近仓库只在成功加载合法拓扑时新增或置顶。"
+                  ]
                 }
               ]
-            },
-            {
-              "id": "recent-repos",
-              "name": "最近仓库记录",
-              "kind": "store",
-              "summary": "在网关数据目录记录近期打开的仓库路径、名称与时间。"
             }
           ]
         },
@@ -370,20 +356,6 @@
     }
   ],
   "edges": [
-    {
-      "id": "browser-user->web-task-board@data#4",
-      "from": "browser-user",
-      "to": "web-task-board",
-      "layer": "data",
-      "label": "查看任务"
-    },
-    {
-      "id": "browser-user->web-topology-review@data#5",
-      "from": "browser-user",
-      "to": "web-topology-review",
-      "layer": "data",
-      "label": "审阅拓扑和复制批注"
-    },
     {
       "id": "pr-manager->topology-engine@control#42",
       "from": "pr-manager",

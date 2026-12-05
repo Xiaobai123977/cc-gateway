@@ -94,14 +94,6 @@
       "layer": "control",
       "direction": "roundtrip",
       "label": "执行本地 worker 子命令"
-    },
-    {
-      "id": "entrypoint-cli-dispatch->stdio-stdio-bridge@control",
-      "from": "entrypoint-cli-dispatch",
-      "to": "stdio-stdio-bridge",
-      "layer": "control",
-      "direction": "roundtrip",
-      "label": "启动 MCP stdio 桥接"
     }
   ]
 }

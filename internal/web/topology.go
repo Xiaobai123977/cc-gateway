@@ -2,28 +2,22 @@ package web
 
 import (
 	"encoding/json"
-	"errors"
-	"io"
-	"log"
+	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
-	"strings"
 
 	"cc-gateway/internal/manager"
 	"cc-gateway/internal/topology"
 )
 
-func registerTopology(mux *http.ServeMux, tasks *manager.Manager, repos *RecentRepos) {
+func registerTopology(mux *http.ServeMux, tasks *manager.Manager) {
 	mux.HandleFunc("GET /api/topology", func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
-		depth := 2
-		if value := query.Get("depth"); value != "" {
-			n, err := strconv.Atoi(value)
-			if err != nil || n < 1 || n > 8 {
-				writeTopologyError(w, http.StatusBadRequest, "depth must be between 1 and 8")
-				return
-			}
-			depth = n
+		depth, err := queryInt(query, "depth", 2)
+		if err != nil || depth < 1 || depth > 8 {
+			writeTopologyError(w, http.StatusBadRequest, "depth must be between 1 and 8")
+			return
 		}
 		if query.Get("full") == "1" {
 			depth = topology.MaxDepth
@@ -41,12 +35,6 @@ func registerTopology(mux *http.ServeMux, tasks *manager.Manager, repos *RecentR
 					view.Node.Probe = probe
 				}
 			}
-			if query.Get("node_id") == "" {
-				if err := repos.Remember(view.RepoRoot, view.RootName); err != nil {
-					log.Printf("remember topology repository: %v", err)
-					w.Header().Set("X-CC-Recent-Repos", "unavailable")
-				}
-			}
 		}
 		writeTopologyJSON(w, http.StatusOK, view)
 	})
@@ -57,14 +45,12 @@ func registerTopology(mux *http.ServeMux, tasks *manager.Manager, repos *RecentR
 			name   string
 			target *int
 		}{{"line", &opts.Line}, {"limit", &opts.Limit}, {"offset", &opts.Offset}} {
-			if value := query.Get(option.name); value != "" {
-				number, err := strconv.Atoi(value)
-				if err != nil {
-					writeTopologyError(w, http.StatusBadRequest, option.name+" must be an integer")
-					return
-				}
-				*option.target = number
+			value, err := queryInt(query, option.name, 0)
+			if err != nil {
+				writeTopologyError(w, http.StatusBadRequest, err.Error())
+				return
 			}
+			*option.target = value
 		}
 		result, err := tasks.QueryTopology(r.Context(), opts)
 		if err != nil {
@@ -83,14 +69,12 @@ func registerTopology(mux *http.ServeMux, tasks *manager.Manager, repos *RecentR
 			name   string
 			target *int
 		}{{"limit", &opts.Limit}, {"offset", &opts.Offset}} {
-			if value := query.Get(option.name); value != "" {
-				number, err := strconv.Atoi(value)
-				if err != nil {
-					writeTopologyError(w, http.StatusBadRequest, option.name+" must be an integer")
-					return
-				}
-				*option.target = number
+			value, err := queryInt(query, option.name, 0)
+			if err != nil {
+				writeTopologyError(w, http.StatusBadRequest, err.Error())
+				return
 			}
+			*option.target = value
 		}
 		result, err := tasks.QueryTopology(r.Context(), opts)
 		if err != nil {
@@ -99,35 +83,18 @@ func registerTopology(mux *http.ServeMux, tasks *manager.Manager, repos *RecentR
 		}
 		writeTopologyJSON(w, http.StatusOK, result)
 	})
-	mux.HandleFunc("GET /api/topology/repos", func(w http.ResponseWriter, r *http.Request) {
-		writeTopologyJSON(w, http.StatusOK, repos.List())
-	})
-	mux.HandleFunc("DELETE /api/topology/repos", func(w http.ResponseWriter, r *http.Request) {
-		dir := r.URL.Query().Get("workdir")
-		if dir == "" {
-			var args struct {
-				Workdir string `json:"workdir"`
-			}
-			decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10))
-			var extra any
-			if decoder.Decode(&args) != nil || !errors.Is(decoder.Decode(&extra), io.EOF) {
-				writeTopologyError(w, http.StatusBadRequest, "expected a JSON object with workdir")
-				return
-			}
-			dir = args.Workdir
-		}
-		if strings.TrimSpace(dir) == "" || strings.ContainsRune(dir, 0) {
-			writeTopologyError(w, http.StatusBadRequest, "workdir is required")
-			return
-		}
-		if err := repos.Forget(dir); err != nil {
-			log.Printf("forget topology repository: %v", err)
-			writeTopologyError(w, http.StatusInternalServerError, "could not update recent repositories")
-			return
-		}
-		w.Header().Set("Cache-Control", "no-store")
-		w.WriteHeader(http.StatusNoContent)
-	})
+}
+
+func queryInt(query url.Values, name string, fallback int) (int, error) {
+	value := query.Get(name)
+	if value == "" {
+		return fallback, nil
+	}
+	number, err := strconv.Atoi(value)
+	if err != nil {
+		return 0, fmt.Errorf("%s must be an integer", name)
+	}
+	return number, nil
 }
 
 func readProbeNotes(repo string) map[string]*topology.ProbeSpec {

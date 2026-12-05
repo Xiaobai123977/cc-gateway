@@ -15,7 +15,7 @@ import (
 
 	"cc-gateway/internal/gate"
 	"cc-gateway/internal/manager"
-	"cc-gateway/internal/web"
+	"cc-gateway/internal/workerapi"
 )
 
 func TestMCPTopologyToolAndWorkerCLI(t *testing.T) {
@@ -80,7 +80,7 @@ func TestWorkerTopologyRejectsUnsafeArgumentsAndCredentials(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
 		w.WriteHeader(http.StatusForbidden)
-		_ = json.NewEncoder(w).Encode(web.WorkerResponse{Error: "invalid token " + secret + "\x1b[31m"})
+		_ = json.NewEncoder(w).Encode(workerapi.WorkerResponse{Error: "invalid token " + secret + "\x1b[31m"})
 	}))
 	t.Cleanup(server.Close)
 	t.Setenv("CC_GATEWAY_URL", server.URL)
@@ -121,9 +121,9 @@ func TestWorkerSubmitPrintsInlineDiagnostics(t *testing.T) {
 			t.Errorf("unexpected worker request: %s", r.URL.Path)
 		}
 		_ = json.NewEncoder(w).Encode(struct {
-			web.WorkerResponse
+			workerapi.WorkerResponse
 			LegacyLogs map[string]string `json:"logs"`
-		}{web.WorkerResponse{
+		}{workerapi.WorkerResponse{
 			Submission: &manager.Submission{VerifyStatus: "failed"},
 			Warnings: []gate.Warning{
 				{Code: "verify_failed", Message: "Verification step tests failed.", Evidence: []string{strings.Repeat("fixture progress\n", 60) + "FAIL TestReview: missing code anchor", "Command: go test ./..."}},
@@ -169,7 +169,7 @@ func TestWorkerSubmitBoundsWarningPreview(t *testing.T) {
 			Target: fmt.Sprintf("unowned_file:fixture-%03d.txt", index), Message: "Needs an owner."})
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(web.WorkerResponse{Warnings: warnings, OpenWarningCount: count + 1})
+		_ = json.NewEncoder(w).Encode(workerapi.WorkerResponse{Warnings: warnings, OpenWarningCount: count + 1})
 	}))
 	t.Cleanup(server.Close)
 	t.Setenv("CC_GATEWAY_URL", server.URL)
@@ -180,7 +180,7 @@ func TestWorkerSubmitBoundsWarningPreview(t *testing.T) {
 		t.Fatal("expected an unsuccessful submission")
 	}
 	text := out.String()
-	if strings.Count(text, "unowned_file:") != web.WorkerWarningLimit || !strings.Contains(text, "open_warning_count: 501") ||
+	if strings.Count(text, "unowned_file:") != gate.WarningPreviewLimit || !strings.Contains(text, "open_warning_count: 501") ||
 		!strings.Contains(text, "Warning preview truncated") || !strings.Contains(text, "worker topology --mode coverage") ||
 		strings.Contains(text, "handled-warning") || strings.Contains(text, "explained-warning") {
 		t.Fatalf("unbounded or uninformative warning preview: %s", text)

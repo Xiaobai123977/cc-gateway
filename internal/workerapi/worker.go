@@ -1,4 +1,4 @@
-package web
+package workerapi
 
 import (
 	"encoding/json"
@@ -12,8 +12,6 @@ import (
 	"cc-gateway/internal/manager"
 	"cc-gateway/internal/topology"
 )
-
-const WorkerWarningLimit = 20
 
 type WorkerInput struct {
 	File    string            `json:"file,omitempty"`
@@ -33,7 +31,7 @@ type WorkerResponse struct {
 	WarningsTruncated bool                `json:"warnings_truncated,omitempty"`
 }
 
-func RegisterWorker(mux *http.ServeMux, tasks *manager.Manager) {
+func Register(mux *http.ServeMux, tasks *manager.Manager) {
 	mux.HandleFunc("POST /api/worker/{id}/{operation}", func(w http.ResponseWriter, r *http.Request) {
 		host, _, _ := net.SplitHostPort(r.RemoteAddr)
 		if !net.ParseIP(host).IsLoopback() || r.Header.Get("Origin") != "" {
@@ -78,7 +76,7 @@ func RegisterWorker(mux *http.ServeMux, tasks *manager.Manager) {
 			for _, finding := range report.HardErrors {
 				out.HardErrors = append(out.HardErrors, tasks.WorkerDiagnostic(finding))
 			}
-			preview := workerWarningPreview(report.Warnings)
+			preview := gate.PreviewWarnings(report.Warnings, true)
 			out.OpenWarningCount = report.OpenWarningCount
 			out.WarningsTruncated = len(preview) < len(report.Warnings)
 			for _, warning := range preview {
@@ -110,27 +108,4 @@ func RegisterWorker(mux *http.ServeMux, tasks *manager.Manager) {
 		}
 		_ = json.NewEncoder(w).Encode(body)
 	})
-}
-
-func workerWarningPreview(warnings []gate.Warning) []gate.Warning {
-	if len(warnings) <= WorkerWarningLimit {
-		return warnings
-	}
-	var groups [3][]gate.Warning
-	for _, warning := range warnings {
-		priority := 0
-		if warning.Status == "handled" || warning.WorkerReason != "" {
-			priority = 2
-		} else if warning.Code == "topology_quality" {
-			priority = 1
-		}
-		if len(groups[priority]) < WorkerWarningLimit {
-			groups[priority] = append(groups[priority], warning)
-		}
-	}
-	preview := make([]gate.Warning, 0, WorkerWarningLimit)
-	for _, group := range groups {
-		preview = append(preview, group[:min(len(group), WorkerWarningLimit-len(preview))]...)
-	}
-	return preview
 }

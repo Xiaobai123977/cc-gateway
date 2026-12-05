@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -15,6 +14,7 @@ import (
 	"cc-gateway/internal/runner"
 	"cc-gateway/internal/tray"
 	"cc-gateway/internal/web"
+	"cc-gateway/internal/workerapi"
 )
 
 type serviceOptions struct {
@@ -40,10 +40,6 @@ func serve(ctx context.Context, options serviceOptions) error {
 	if err != nil {
 		return err
 	}
-	repos, err := web.OpenRecentRepos(options.dataDir)
-	if err != nil {
-		return fmt.Errorf("open recent repositories: %w", err)
-	}
 	tasks, err := manager.NewWithData(runner.CLI{Path: options.claude}, options.history, options.dataDir)
 	if err != nil {
 		return err
@@ -64,7 +60,8 @@ func serve(ctx context.Context, options serviceOptions) error {
 
 	mux := http.NewServeMux()
 	mcp.Register(mux, tasks, options.cacheKeepalive)
-	web.Register(mux, tasks, repos)
+	workerapi.Register(mux, tasks)
+	web.Register(mux, tasks)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	server := &http.Server{

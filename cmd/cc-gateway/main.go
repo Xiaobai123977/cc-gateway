@@ -40,17 +40,6 @@ func run(ctx context.Context, args []string) error {
 	if len(args) > 0 && args[0] == "worker" {
 		return workerCLI(ctx, args[1:], os.Stdin, os.Stdout)
 	}
-	if len(args) > 0 && args[0] == "mcp-stdio" {
-		flags := flag.NewFlagSet("cc-gateway mcp-stdio", flag.ContinueOnError)
-		addr := flags.String("addr", defaultAddr, "daemon address")
-		if err := flags.Parse(args[1:]); err != nil {
-			return err
-		}
-		if flags.NArg() != 0 {
-			return errors.New("unexpected argument to mcp-stdio")
-		}
-		return bridge(ctx, *addr)
-	}
 	flags := flag.NewFlagSet("cc-gateway", flag.ContinueOnError)
 	addr := flags.String("addr", defaultAddr, "HTTP listen address")
 	claude := flags.String("claude", "", "path to the Claude Code executable")

@@ -2,116 +2,8 @@
   "parent": "web-topology-review",
   "nodes": [
     {
-      "id": "web-topology-review-topology-graph",
-      "name": "topology.js 图模型与层级投影",
-      "kind": "block",
-      "code_anchors": [
-        {
-          "path": "internal/web/static/topology.js",
-          "lines": [
-            [
-              94,
-              197
-            ]
-          ]
-        }
-      ]
-    },
-    {
       "id": "web-topology-review-topology-nav",
-      "name": "topology.js 层级加载与导航",
-      "kind": "block",
-      "code_anchors": [
-        {
-          "path": "internal/web/static/topology.js",
-          "lines": [
-            [
-              237,
-              288
-            ],
-            [
-              313,
-              359
-            ],
-            [
-              862,
-              923
-            ]
-          ]
-        }
-      ]
-    },
-    {
-      "id": "web-topology-review-topology-repos",
-      "name": "topology.js 最近仓库界面",
-      "kind": "block",
-      "code_anchors": [
-        {
-          "path": "internal/web/static/topology.js",
-          "lines": [
-            [
-              199,
-              235
-            ]
-          ]
-        }
-      ]
-    },
-    {
-      "id": "web-topology-review-topology-inspector",
-      "name": "topology.js 详情、契约与绑定任务",
-      "kind": "block",
-      "code_anchors": [
-        {
-          "path": "internal/web/static/topology.js",
-          "lines": [
-            [
-              361,
-              592
-            ]
-          ]
-        }
-      ]
-    },
-    {
-      "id": "web-topology-review-topology-dependencies",
-      "name": "topology.js 外部依赖面板",
-      "kind": "block",
-      "code_anchors": [
-        {
-          "path": "internal/web/static/topology.js",
-          "lines": [
-            [
-              30,
-              93
-            ],
-            [
-              594,
-              812
-            ]
-          ]
-        }
-      ]
-    },
-    {
-      "id": "web-topology-review-topology-notes",
-      "name": "topology.js 坐标与批注篮",
-      "kind": "block",
-      "code_anchors": [
-        {
-          "path": "internal/web/static/topology.js",
-          "lines": [
-            [
-              814,
-              860
-            ]
-          ]
-        }
-      ]
-    },
-    {
-      "id": "web-topology-review-topology-wiring",
-      "name": "topology.js 页面事件绑定",
+      "name": "topology.js",
       "kind": "block",
       "code_anchors": [
         {
@@ -119,15 +11,39 @@
           "lines": [
             [
               1,
-              15
-            ],
+              417
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "web-topology-review-topology-inspector",
+      "name": "createTopologyInspector",
+      "kind": "block",
+      "code_anchors": [
+        {
+          "path": "internal/web/static/topology_inspector.js",
+          "lines": [
             [
-              24,
-              29
-            ],
+              1,
+              234
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "web-topology-review-topology-dependencies",
+      "name": "topology_inspector.js:235+",
+      "kind": "block",
+      "code_anchors": [
+        {
+          "path": "internal/web/static/topology_inspector.js",
+          "lines": [
             [
-              924,
-              1025
+              235,
+              492
             ]
           ]
         }
@@ -141,7 +57,7 @@
       "to": "web-topology-api-web-topology-http",
       "layer": "data",
       "direction": "roundtrip",
-      "label": "查询拓扑层级与管理历史"
+      "label": "查询层级视图与搜索索引"
     },
     {
       "id": "web-topology-review-topology-dependencies->web-topology-api-web-topology-http@data",
@@ -154,7 +70,7 @@
     },
     {
       "id": "web-topology-review->web-topology-canvas@data#27",
-      "from": "web-topology-review-topology-graph",
+      "from": "web-topology-review-topology-nav",
       "to": "web-topology-canvas-canvas-render",
       "layer": "data",
       "direction": "roundtrip",
@@ -163,11 +79,18 @@
     },
     {
       "id": "web-topology-review->web-review-storage@data#28",
-      "from": "web-topology-review-topology-notes",
+      "from": "web-topology-review-topology-nav",
       "to": "web-review-storage-topology-storage",
       "layer": "data",
       "direction": "roundtrip",
-      "label": "保存布局和批注"
+      "label": "保存最近仓库、布局和批注"
+    },
+    {
+      "id": "browser-user->web-topology-review@data#5",
+      "from": "browser-user",
+      "to": "web-topology-review-topology-nav",
+      "layer": "data",
+      "label": "审阅拓扑和复制批注"
     }
   ]
 }

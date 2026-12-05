@@ -16,11 +16,9 @@ import (
 
 var Version = "0.9.0"
 
-const (
-	DefaultCacheKeepalive = 220 * time.Second
-	maxWaitSeconds        = 600
-	protocolHeartbeat     = 18 * time.Second
-)
+const DefaultCacheKeepalive = 220 * time.Second
+const maxWaitSeconds = 600
+const protocolHeartbeat = 18 * time.Second
 
 type WorkerArgs struct {
 	ID             string   `json:"task_id,omitempty"`
@@ -208,18 +206,16 @@ func wait(ctx context.Context, tasks *manager.Manager, req *sdk.CallToolRequest,
 }
 
 func Register(mux *http.ServeMux, tasks *manager.Manager, cacheKeepalive time.Duration) {
-	registerTransports(mux, newServer(tasks, protocolHeartbeat, cacheKeepalive))
+	registerHTTP(mux, newServer(tasks, protocolHeartbeat, cacheKeepalive))
 }
 
-func registerTransports(mux *http.ServeMux, server *sdk.Server) {
+func registerHTTP(mux *http.ServeMux, server *sdk.Server) {
 	get := func(*http.Request) *sdk.Server { return server }
 	mux.Handle("/mcp", sdk.NewStreamableHTTPHandler(get, &sdk.StreamableHTTPOptions{SessionTimeout: time.Hour, MaxRequestBodyBytes: 2 << 20}))
-	mux.Handle("/sse", sdk.NewSSEHandler(get, &sdk.SSEOptions{MaxRequestBodyBytes: 2 << 20}))
 }
 
-// NewToolServer orders the gateway tools after the SDK's name-sorted lookup.
-// Both daemon and stdio serve these five tools on one page.
-func NewToolServer() *sdk.Server {
+// newToolServer orders the gateway tools after the SDK's name-sorted lookup.
+func newToolServer() *sdk.Server {
 	s := sdk.NewServer(&sdk.Implementation{Name: "cc-gateway", Version: Version}, nil)
 	order := []string{"topology", "worker", "wait", "verify", "merge"}
 	s.AddReceivingMiddleware(func(next sdk.MethodHandler) sdk.MethodHandler {
@@ -240,7 +236,7 @@ func NewToolServer() *sdk.Server {
 }
 
 func newServer(tasks *manager.Manager, heartbeat, cacheKeepalive time.Duration) *sdk.Server {
-	s := NewToolServer()
+	s := newToolServer()
 	registerTopology(s, tasks)
 	add(s, "worker", "cc-gateway: Start or resume a task. An active round requires interrupt: true to stop or redirect.", func(ctx context.Context, _ *sdk.CallToolRequest, in WorkerArgs) (workerResult, error) {
 		return worker(ctx, tasks, in)

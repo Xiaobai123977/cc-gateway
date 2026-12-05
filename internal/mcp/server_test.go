@@ -22,7 +22,7 @@ import (
 	"cc-gateway/internal/manager"
 	"cc-gateway/internal/runner"
 	"cc-gateway/internal/topology"
-	"cc-gateway/internal/web"
+	"cc-gateway/internal/workerapi"
 	"cc-gateway/internal/worktree"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -35,7 +35,7 @@ func (mockClaude) Run(_ context.Context, _ runner.Request, emit func(runner.Even
 	return nil
 }
 
-func TestTransports(t *testing.T) {
+func TestStreamableHTTP(t *testing.T) {
 	tasks, err := manager.New(mockClaude{}, "")
 	if err != nil {
 		t.Fatal(err)
@@ -45,89 +45,83 @@ func TestTransports(t *testing.T) {
 	Register(mux, tasks, DefaultCacheKeepalive)
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
-	for name, transport := range map[string]sdk.Transport{
-		"streamable": &sdk.StreamableClientTransport{Endpoint: server.URL + "/mcp"},
-		"legacy":     &sdk.SSEClientTransport{Endpoint: server.URL + "/sse"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			client, err := sdk.NewClient(&sdk.Implementation{Name: "test", Version: "1"}, nil).Connect(ctx, transport, nil)
-			if err != nil {
-				t.Fatal(err)
+	transport := &sdk.StreamableClientTransport{Endpoint: server.URL + "/mcp"}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	client, err := sdk.NewClient(&sdk.Implementation{Name: "test", Version: "1"}, nil).Connect(ctx, transport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if got := client.InitializeResult().ServerInfo.Version; got != "0.9.0" {
+		t.Fatalf("server version = %q", got)
+	}
+	var previous []byte
+	for range 2 {
+		tools, err := client.ListTools(ctx, nil)
+		if err != nil || len(tools.Tools) != 5 || tools.NextCursor != "" {
+			t.Fatalf("tools: %+v, %v", tools, err)
+		}
+		for i, name := range []string{"topology", "worker", "wait", "verify", "merge"} {
+			if tool := tools.Tools[i]; tool.Name != name || !strings.Contains(tool.Description, "cc-gateway") {
+				t.Fatalf("tool %d: %+v", i, tool)
 			}
-			defer client.Close()
-			if got := client.InitializeResult().ServerInfo.Version; got != "0.9.0" {
-				t.Fatalf("server version = %q", got)
-			}
-			var previous []byte
-			for range 2 {
-				tools, err := client.ListTools(ctx, nil)
-				if err != nil || len(tools.Tools) != 5 || tools.NextCursor != "" {
-					t.Fatalf("tools: %+v, %v", tools, err)
-				}
-				for i, name := range []string{"topology", "worker", "wait", "verify", "merge"} {
-					if tool := tools.Tools[i]; tool.Name != name || !strings.Contains(tool.Description, "cc-gateway") {
-						t.Fatalf("tool %d: %+v", i, tool)
-					}
-				}
-				waitSchema, err := json.Marshal(tools.Tools[2].InputSchema)
-				if err != nil || !bytes.Contains(waitSchema, []byte(`"peek"`)) || bytes.Contains(waitSchema, []byte(`"timeout_sec"`)) {
-					t.Fatalf("wait input: %s, %v", waitSchema, err)
-				}
-				data, err := json.Marshal(tools)
-				if err != nil || previous != nil && !bytes.Equal(previous, data) {
-					t.Fatalf("unstable tools/list: %s vs %s, %v", previous, data, err)
-				}
-				previous = data
-			}
-			call := func(name string, args map[string]any) *sdk.CallToolResult {
-				t.Helper()
-				out, err := client.CallTool(ctx, &sdk.CallToolParams{Name: name, Arguments: args})
-				if err != nil {
-					t.Fatal(err)
-				}
-				return out
-			}
-			decode := func(res *sdk.CallToolResult, target any) {
-				t.Helper()
-				body, err := json.Marshal(res.StructuredContent)
-				if res.IsError || err != nil {
-					t.Fatalf("call failed: %s, %v", body, err)
-				}
-				if err := json.Unmarshal(body, target); err != nil {
-					t.Fatal(err)
-				}
-			}
-			var start workerResult
-			decode(call("worker", map[string]any{"workdir": t.TempDir(), "prompt": "mock"}), &start)
-			for _, key := range []string{"timeout_sec", "unknown"} {
-				if result := call("wait", map[string]any{"task_id": start.ID, key: 30}); !result.IsError {
-					t.Fatalf("wait accepted unknown parameter %q: %+v", key, result)
-				}
-			}
-			var wait waitResult
-			decode(call("wait", map[string]any{"task_id": start.ID}), &wait)
-			if wait.Status != manager.Idle || wait.ID != start.ID || wait.Summary != "verified" {
-				t.Fatalf("wait: %+v", wait)
-			}
-			var peer workerResult
-			decode(call("worker", map[string]any{"workdir": t.TempDir(), "prompt": "peer"}), &peer)
-			decode(call("wait", map[string]any{"task_ids": []string{peer.ID, start.ID}}), &wait)
-			if wait.ID != start.ID || len(wait.OtherTasks) != 1 || wait.OtherTasks[0].ID != peer.ID {
-				t.Fatalf("batch wait: %+v", wait)
-			}
-			var resumed workerResult
-			decode(call("worker", map[string]any{"task_id": start.ID, "prompt": "finish"}), &resumed)
-			if resumed.ID != start.ID || resumed.Status != manager.Running {
-				t.Fatalf("continue: %+v", resumed)
-			}
-			errorResult := call("worker", map[string]any{"task_id": "missing", "interrupt": true})
-			body, _ := json.Marshal(errorResult.StructuredContent)
-			if !errorResult.IsError || string(body) != `{"error":"task not found"}` {
-				t.Fatalf("tool error: %s", body)
-			}
-		})
+		}
+		waitSchema, err := json.Marshal(tools.Tools[2].InputSchema)
+		if err != nil || !bytes.Contains(waitSchema, []byte(`"peek"`)) || bytes.Contains(waitSchema, []byte(`"timeout_sec"`)) {
+			t.Fatalf("wait input: %s, %v", waitSchema, err)
+		}
+		data, err := json.Marshal(tools)
+		if err != nil || previous != nil && !bytes.Equal(previous, data) {
+			t.Fatalf("unstable tools/list: %s vs %s, %v", previous, data, err)
+		}
+		previous = data
+	}
+	call := func(name string, args map[string]any) *sdk.CallToolResult {
+		t.Helper()
+		out, err := client.CallTool(ctx, &sdk.CallToolParams{Name: name, Arguments: args})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	decode := func(res *sdk.CallToolResult, target any) {
+		t.Helper()
+		body, err := json.Marshal(res.StructuredContent)
+		if res.IsError || err != nil {
+			t.Fatalf("call failed: %s, %v", body, err)
+		}
+		if err := json.Unmarshal(body, target); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var start workerResult
+	decode(call("worker", map[string]any{"workdir": t.TempDir(), "prompt": "mock"}), &start)
+	for _, key := range []string{"timeout_sec", "unknown"} {
+		if result := call("wait", map[string]any{"task_id": start.ID, key: 30}); !result.IsError {
+			t.Fatalf("wait accepted unknown parameter %q: %+v", key, result)
+		}
+	}
+	var wait waitResult
+	decode(call("wait", map[string]any{"task_id": start.ID}), &wait)
+	if wait.Status != manager.Idle || wait.ID != start.ID || wait.Summary != "verified" {
+		t.Fatalf("wait: %+v", wait)
+	}
+	var peer workerResult
+	decode(call("worker", map[string]any{"workdir": t.TempDir(), "prompt": "peer"}), &peer)
+	decode(call("wait", map[string]any{"task_ids": []string{peer.ID, start.ID}}), &wait)
+	if wait.ID != start.ID || len(wait.OtherTasks) != 1 || wait.OtherTasks[0].ID != peer.ID {
+		t.Fatalf("batch wait: %+v", wait)
+	}
+	var resumed workerResult
+	decode(call("worker", map[string]any{"task_id": start.ID, "prompt": "finish"}), &resumed)
+	if resumed.ID != start.ID || resumed.Status != manager.Running {
+		t.Fatalf("continue: %+v", resumed)
+	}
+	errorResult := call("worker", map[string]any{"task_id": "missing", "interrupt": true})
+	body, _ := json.Marshal(errorResult.StructuredContent)
+	if !errorResult.IsError || string(body) != `{"error":"task not found"}` {
+		t.Fatalf("tool error: %s", body)
 	}
 }
 
@@ -237,7 +231,7 @@ func TestLocalPRThroughMCP(t *testing.T) {
 	defer tasks.Close()
 	mux := http.NewServeMux()
 	Register(mux, tasks, 150*time.Millisecond)
-	web.RegisterWorker(mux, tasks)
+	workerapi.Register(mux, tasks)
 	server := httptest.NewServer(mux)
 	defer server.Close()
 	tasks.ConfigureWorker(server.URL, exe)
@@ -291,7 +285,7 @@ func TestLocalPRThroughMCP(t *testing.T) {
 	if status := git(start.WorktreePath, "status", "--porcelain", "--untracked-files=all"); status != "" {
 		t.Fatalf("worker settings polluted status: %s", status)
 	}
-	workerCall := func(op string, input web.WorkerInput, want int) web.WorkerResponse {
+	workerCall := func(op string, input workerapi.WorkerInput, want int) workerapi.WorkerResponse {
 		t.Helper()
 		body, err := json.Marshal(input)
 		if err != nil {
@@ -307,7 +301,7 @@ func TestLocalPRThroughMCP(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer res.Body.Close()
-		var out web.WorkerResponse
+		var out workerapi.WorkerResponse
 		if err := json.NewDecoder(res.Body).Decode(&out); err != nil || res.StatusCode != want {
 			t.Fatalf("%s: status=%d response=%+v err=%v", op, res.StatusCode, out, err)
 		}
@@ -315,7 +309,7 @@ func TestLocalPRThroughMCP(t *testing.T) {
 	}
 	check := func(file, outside string) {
 		t.Helper()
-		out := workerCall("check", web.WorkerInput{File: file, Cwd: req.Workdir}, http.StatusOK)
+		out := workerCall("check", workerapi.WorkerInput{File: file, Cwd: req.Workdir}, http.StatusOK)
 		if out.OutsideScope != outside {
 			t.Fatalf("hook %s: %+v", file, out)
 		}
@@ -337,7 +331,7 @@ func TestLocalPRThroughMCP(t *testing.T) {
 		t.Fatalf("topology did not read the candidate worktree: %+v", candidate)
 	}
 	put(start.WorktreePath, "external.md", "break\n")
-	failed := workerCall("submit", web.WorkerInput{}, http.StatusOK)
+	failed := workerCall("submit", workerapi.WorkerInput{}, http.StatusOK)
 	if failed.Submission == nil || failed.Submission.Submitted || failed.Submission.VerifyStatus != "failed" ||
 		len(failed.Warnings) != 2 {
 		t.Fatalf("failed submission: %+v", failed)
@@ -360,10 +354,10 @@ func TestLocalPRThroughMCP(t *testing.T) {
 		t.Fatalf("original log: %q, %v", data, err)
 	}
 	const reason = "The fixture documents the new test behavior."
-	workerCall("explain", web.WorkerInput{File: "external.md", Reason: reason}, http.StatusOK)
+	workerCall("explain", workerapi.WorkerInput{File: "external.md", Reason: reason}, http.StatusOK)
 	check("external.md", "")
 	put(start.WorktreePath, "external.md", "updated\n")
-	submit := workerCall("submit", web.WorkerInput{}, http.StatusOK)
+	submit := workerCall("submit", workerapi.WorkerInput{}, http.StatusOK)
 	if submit.Submission == nil || !submit.Submission.Submitted || len(submit.Warnings) != 1 ||
 		submit.Warnings[0].Status != "open" || submit.Warnings[0].WorkerReason != reason {
 		t.Fatalf("submission: %+v", submit)
@@ -389,7 +383,7 @@ func TestLocalPRThroughMCP(t *testing.T) {
 		strings.Contains(ready.DiffStat, worktree.WorkerSettingsPath) {
 		t.Fatalf("wait: %+v", ready)
 	}
-	workerCall("explain", web.WorkerInput{File: "external.md", Reason: reason}, http.StatusForbidden)
+	workerCall("explain", workerapi.WorkerInput{File: "external.md", Reason: reason}, http.StatusForbidden)
 	var verified verifyResult
 	call("verify", id, &verified)
 	if !verified.Cached || len(verified.Steps) != 1 || verified.VerifyStatus != "passed" ||
@@ -452,7 +446,7 @@ func TestNonIsolatedTaskWorkerProtocolAndFullAnchorGate(t *testing.T) {
 	defer tasks.Close()
 	mux := http.NewServeMux()
 	Register(mux, tasks, time.Second)
-	web.RegisterWorker(mux, tasks)
+	workerapi.Register(mux, tasks)
 	server := httptest.NewServer(mux)
 	defer server.Close()
 	const bin = "cc-gateway-test-bin"
@@ -501,7 +495,7 @@ func TestNonIsolatedTaskWorkerProtocolAndFullAnchorGate(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, ".claude")); !os.IsNotExist(err) {
 		t.Fatalf("non-isolated settings polluted repository: %v", err)
 	}
-	workerCall := func(operation string, input web.WorkerInput, want int) web.WorkerResponse {
+	workerCall := func(operation string, input workerapi.WorkerInput, want int) workerapi.WorkerResponse {
 		t.Helper()
 		body, err := json.Marshal(input)
 		if err != nil {
@@ -517,7 +511,7 @@ func TestNonIsolatedTaskWorkerProtocolAndFullAnchorGate(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer response.Body.Close()
-		var result web.WorkerResponse
+		var result workerapi.WorkerResponse
 		if err := json.NewDecoder(response.Body).Decode(&result); err != nil || response.StatusCode != want {
 			t.Fatalf("%s: HTTP %d, %+v, %v", operation, response.StatusCode, result, err)
 		}
@@ -531,8 +525,8 @@ func TestNonIsolatedTaskWorkerProtocolAndFullAnchorGate(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	workerCall("explain", web.WorkerInput{File: "fixture.go", Reason: "Not a scoped edit"}, http.StatusBadRequest)
-	before := workerCall("submit", web.WorkerInput{}, http.StatusOK)
+	workerCall("explain", workerapi.WorkerInput{File: "fixture.go", Reason: "Not a scoped edit"}, http.StatusBadRequest)
+	before := workerCall("submit", workerapi.WorkerInput{}, http.StatusOK)
 	if before.Submission == nil || before.Submission.Submitted || before.Submission.VerifyStatus != "skipped" ||
 		len(before.HardErrors) != 0 || len(before.Warnings) != 1 ||
 		before.Warnings[0].Target != "anchor:main:fixture.go#Deferred" || before.Warnings[0].Fingerprint == "" {
@@ -540,8 +534,8 @@ func TestNonIsolatedTaskWorkerProtocolAndFullAnchorGate(t *testing.T) {
 	}
 	warn := before.Warnings[0]
 	const reason = "The optional build is unavailable in the fixture."
-	workerCall("explain", web.WorkerInput{Warning: warn.ID, Reason: reason}, http.StatusOK)
-	submitted := workerCall("submit", web.WorkerInput{}, http.StatusOK)
+	workerCall("explain", workerapi.WorkerInput{Warning: warn.ID, Reason: reason}, http.StatusOK)
+	submitted := workerCall("submit", workerapi.WorkerInput{}, http.StatusOK)
 	if submitted.Submission == nil || !submitted.Submission.Submitted || len(submitted.Submission.Reasons) != 1 {
 		t.Fatalf("explained submit: %+v", submitted)
 	}
@@ -699,77 +693,71 @@ func TestWaitCacheKeepalive(t *testing.T) {
 	}
 	defer tasks.Close()
 	mux := http.NewServeMux()
-	registerTransports(mux, newServer(tasks, 20*time.Millisecond, 350*time.Millisecond))
+	registerHTTP(mux, newServer(tasks, 20*time.Millisecond, 350*time.Millisecond))
 	server := httptest.NewServer(mux)
 	defer server.Close()
-	for name, transport := range map[string]sdk.Transport{
-		"streamable": &sdk.StreamableClientTransport{Endpoint: server.URL + "/mcp", DisableStandaloneSSE: true},
-		"legacy":     &sdk.SSEClientTransport{Endpoint: server.URL + "/sse"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-			defer cancel()
-			progress := make(chan any, 100)
-			client, err := sdk.NewClient(&sdk.Implementation{Name: "test", Version: "1"}, &sdk.ClientOptions{
-				ProgressNotificationHandler: func(_ context.Context, req *sdk.ProgressNotificationClientRequest) {
-					select {
-					case progress <- req.Params.ProgressToken:
-					default:
-					}
-				},
-			}).Connect(ctx, transport, nil)
-			if err != nil {
-				t.Fatal(err)
+	transport := &sdk.StreamableClientTransport{Endpoint: server.URL + "/mcp", DisableStandaloneSSE: true}
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	progress := make(chan any, 100)
+	client, err := sdk.NewClient(&sdk.Implementation{Name: "test", Version: "1"}, &sdk.ClientOptions{
+		ProgressNotificationHandler: func(_ context.Context, req *sdk.ProgressNotificationClientRequest) {
+			select {
+			case progress <- req.Params.ProgressToken:
+			default:
 			}
-			defer client.Close()
-			start := func() string {
-				t.Helper()
-				s, err := tasks.Start(manager.StartRequest{Workdir: t.TempDir(), Prompt: "held"})
-				if err != nil {
-					t.Fatal(err)
-				}
-				return s.ID
-			}
-			ids := []string{start(), start()}
-			for _, token := range []string{"first", "second"} {
-				params := &sdk.CallToolParams{Name: "wait", Arguments: map[string]any{"task_ids": ids}}
-				params.SetProgressToken(token)
-				result, err := client.CallTool(ctx, params)
-				if err != nil || result.IsError {
-					t.Fatalf("wait %s: %+v, %v", token, result, err)
-				}
-				got, err := json.Marshal(result.StructuredContent)
-				want, _ := json.Marshal(map[string]any{
-					"status": "keepalive", "running_count": 2, "task_ids": ids, "next": cacheKeepaliveNext,
-				})
-				if err != nil || !bytes.Equal(got, want) {
-					t.Fatalf("keepalive %s: %s, %v", token, got, err)
-				}
-				beats := 0
-				for len(progress) > 0 {
-					if <-progress == token {
-						beats++
-					}
-				}
-				if beats < 2 {
-					t.Fatalf("wait %s returned after %d heartbeats, expected a full new keepalive interval", token, beats)
-				}
-			}
-			for _, id := range ids {
-				if _, err := tasks.Interrupt(ctx, id, ""); err != nil {
-					t.Fatal(err)
-				}
-			}
-			result, err := client.CallTool(ctx, &sdk.CallToolParams{Name: "wait", Arguments: map[string]any{"task_ids": ids}})
-			if err != nil || result.IsError {
-				t.Fatalf("completed wait: %+v, %v", result, err)
-			}
-			data, _ := json.Marshal(result.StructuredContent)
-			var done waitResult
-			if err := json.Unmarshal(data, &done); err != nil || done.Status != manager.Aborted || done.TimedOut || done.ID != ids[0] {
-				t.Fatalf("entry with completed tasks: %s, %v", data, err)
-			}
+		},
+	}).Connect(ctx, transport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	start := func() string {
+		t.Helper()
+		s, err := tasks.Start(manager.StartRequest{Workdir: t.TempDir(), Prompt: "held"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.ID
+	}
+	ids := []string{start(), start()}
+	for _, token := range []string{"first", "second"} {
+		params := &sdk.CallToolParams{Name: "wait", Arguments: map[string]any{"task_ids": ids}}
+		params.SetProgressToken(token)
+		result, err := client.CallTool(ctx, params)
+		if err != nil || result.IsError {
+			t.Fatalf("wait %s: %+v, %v", token, result, err)
+		}
+		got, err := json.Marshal(result.StructuredContent)
+		want, _ := json.Marshal(map[string]any{
+			"status": "keepalive", "running_count": 2, "task_ids": ids, "next": cacheKeepaliveNext,
 		})
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("keepalive %s: %s, %v", token, got, err)
+		}
+		beats := 0
+		for len(progress) > 0 {
+			if <-progress == token {
+				beats++
+			}
+		}
+		if beats < 2 {
+			t.Fatalf("wait %s returned after %d heartbeats, expected a full new keepalive interval", token, beats)
+		}
+	}
+	for _, id := range ids {
+		if _, err := tasks.Interrupt(ctx, id, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	result, err := client.CallTool(ctx, &sdk.CallToolParams{Name: "wait", Arguments: map[string]any{"task_ids": ids}})
+	if err != nil || result.IsError {
+		t.Fatalf("completed wait: %+v, %v", result, err)
+	}
+	data, _ := json.Marshal(result.StructuredContent)
+	var done waitResult
+	if err := json.Unmarshal(data, &done); err != nil || done.Status != manager.Aborted || done.TimedOut || done.ID != ids[0] {
+		t.Fatalf("entry with completed tasks: %s, %v", data, err)
 	}
 }
 

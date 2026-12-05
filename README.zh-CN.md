@@ -88,7 +88,7 @@ go build -trimpath -o bin/cc-gateway ./cmd/cc-gateway
 - `--open` 启动成功后用系统默认浏览器打开仪表盘：Linux 调 `xdg-open`，macOS 调 `open`，Windows 走 Shell 打开。没有桌面环境时只记一条失败日志，服务照常运行。
 - `--claude <路径>` 指定 Claude 原生可执行文件。Windows 会自动在 npm 包里找 `claude.exe`；Linux/macOS 默认从 `PATH` 找 `claude`，用 mise、asdf 或其他包装脚本安装时可以直接指定原生可执行文件。
 - `--history ./history.jsonl` 把任务元数据、会话 ID 和事件摘要存到本地。默认只放在内存里。启用后，重启会恢复每个任务最近 200 条事件，并把意外退出时还没跑完的轮次标成 `failed`。一个历史文件只给一个守护进程用，里面可能有工作目录、工具参数、输出片段和追加的系统提示。历史文件所在的目录要事先建好。
-- `--data-dir <目录>` 换掉最近仓库记录、验收日志和托盘日志用的数据目录。Linux 默认是 `$XDG_CONFIG_HOME/cc-gateway`，通常是 `~/.config/cc-gateway`；macOS 用系统用户配置目录。一个数据目录只给一个守护进程用。
+- `--data-dir <目录>` 换掉验收日志和托盘日志用的数据目录。Linux 默认是 `$XDG_CONFIG_HOME/cc-gateway`，通常是 `~/.config/cc-gateway`；macOS 用系统用户配置目录。一个数据目录只给一个守护进程用。
 - 用 Ctrl+C、`SIGTERM` 或关掉终端（`SIGHUP`）停服务。Unix 会给子进程组发 SIGINT，宽限期（默认 3 秒）过了还没退出的 Claude 进程会被强制结束。Windows 通过 Claude 的流式输入发中断请求。
 
 ## Windows 绿色版
@@ -97,7 +97,7 @@ go build -trimpath -o bin/cc-gateway ./cmd/cc-gateway
 
 托盘把数据写在 EXE 同级的 `cc-gateway-data`，目录不可写时改用 `%LOCALAPPDATA%\cc-gateway`。启动时，达到 2 MiB 的 `cc-gateway.log` 会轮转为一份备份。本次运行继续追加日志，直到下次启动再检查大小。退出会中断正在运行的 Claude Code 任务。使用 `--history` 可让任务列表和事件在下次启动时恢复。
 
-在 PowerShell 里用 `.\cc-gateway.exe --no-tray` 从终端运行。主 Agent 的 Streamable HTTP MCP 地址默认为 `http://127.0.0.1:8765/mcp`。只支持 stdio 的客户端可以用 `cc-gateway.exe mcp-stdio`。
+在 PowerShell 里用 `.\cc-gateway.exe --no-tray` 从终端运行。主 Agent 的 Streamable HTTP MCP 地址默认为 `http://127.0.0.1:8765/mcp`。
 
 Windows 上用 `powershell -File scripts/build-windows.ps1` 打包，Linux 和 macOS 上用 `sh scripts/build-windows.sh` 交叉编译，两个脚本都会生成 `dist/cc-gateway.exe` 并打印大小。换了 `internal/tray/icon.ico` 之后，用 `-RefreshIcon` 或 `--refresh-icon` 同步 EXE 里的内嵌资源。
 
@@ -153,7 +153,7 @@ systemctl --user enable --now cc-gateway
 
 服务默认执行 `~/.local/bin/cc-gateway --no-tray`，unit 里已经把 `~/.local/bin` 加进了服务的 `PATH`。装到别的位置，或者 `claude` 由 mise、asdf 这类版本管理器提供时，改 unit 的 `Environment` 和 `ExecStart`。mise 管理的真实二进制在 `~/.local/share/mise/installs/claude/*/claude`，直接用它补 `--claude` 最省事。看日志用 `journalctl --user -u cc-gateway -f`；想注销后继续跑，执行 `loginctl enable-linger "$USER"`。
 
-数据目录是 `~/.config/cc-gateway`，放最近仓库记录和 `verify-logs`。要在重启后保留任务，先建好目录，再把 unit 里的 `ExecStart` 换成下面这行：
+数据目录是 `~/.config/cc-gateway`，用于保存 `verify-logs`。要在重启后保留任务，先建好目录，再把 unit 里的 `ExecStart` 换成下面这行：
 
 ```sh
 mkdir -p ~/.local/share/cc-gateway
@@ -164,32 +164,11 @@ mkdir -p ~/.local/share/cc-gateway
 
 ## MCP 接入
 
-| 传输 | 入口 |
-| --- | --- |
-| Streamable HTTP | `http://127.0.0.1:8765/mcp` |
-| 旧版 HTTP + SSE | `http://127.0.0.1:8765/sse` |
-| stdio | 同一个二进制的 `mcp-stdio` 子命令，守护进程需先启动 |
-
-Claude Code 接入 Streamable HTTP：
+使用 Streamable HTTP 连接 `http://127.0.0.1:8765/mcp`。
 
 ```sh
 claude mcp add --transport http cc-gateway http://127.0.0.1:8765/mcp
 ```
-
-支持 `mcpServers` 配置的 stdio 客户端：
-
-```json
-{
-  "mcpServers": {
-    "cc-gateway": {
-      "command": "/home/you/.local/bin/cc-gateway",
-      "args": ["mcp-stdio", "--addr", "127.0.0.1:8765"]
-    }
-  }
-}
-```
-
-Windows 客户端把 `command` 换成 `cc-gateway.exe` 的绝对路径，比如 `D:/CC/bin/cc-gateway.exe`。
 
 ## 工具与状态
 
@@ -215,7 +194,7 @@ Windows 客户端把 `command` 换成 `cc-gateway.exe` 的绝对路径，比如 
 
 把架构骨架提交到 `.cc-topology/topology.json`，模块分片放进 `.cc-topology/leaves/`，用 `parent` 指向骨架节点。旧仓库仍可使用根目录的 `.cc-topology.json` 或 `.cc-topology.yaml`。锚点以仓库为根，用斜杠分隔。`*` 和 `?` 匹配一个路径段，`**` 可跨目录。 [骨架 Schema](schemas/topology.schema.json) · [分片 Schema](schemas/topology-shard.schema.json) · [单文件示例](examples/topology.example.json)
 
-在仪表盘点「拓扑」并输入仓库目录。加载成功的合法拓扑会记进 `recent_repos.json`。点快捷仓库标签会重新读硬盘上的文件，点 × 从历史里移除。对应接口是 `GET /api/topology/repos` 和 `DELETE /api/topology/repos?workdir=...`，删除也支持 JSON 请求体 `{"workdir":"..."}`。
+在仪表盘点「拓扑」并输入仓库目录。只有合法拓扑加载成功时，当前浏览器才会在 localStorage 中新增或置顶仓库记录。点击最近仓库标签可重新加载，点击 × 可移除记录。
 
 拓扑以 `nodes` 声明卡片，以顶层 `edges` 记录核心运行时连线。仪表盘提供默认图例，旧仓库可通过已有的 `legend` 覆盖样式。用 `auxiliary_paths` 登记仓库外围文件。网关读取旧版文件时会在内存中转换节点类型与连线。
 

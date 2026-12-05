@@ -17,9 +17,10 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"cc-gateway/internal/gate"
 	"cc-gateway/internal/runner"
 	"cc-gateway/internal/topology"
-	"cc-gateway/internal/web"
+	"cc-gateway/internal/workerapi"
 )
 
 type workerHookError struct{ error }
@@ -29,7 +30,7 @@ func workerCLI(ctx context.Context, args []string, stdin io.Reader, stdout io.Wr
 		return errors.New("usage: cc-gateway worker <explain|submit|topology|check-hook>")
 	}
 	operation := args[0]
-	var in web.WorkerInput
+	var in workerapi.WorkerInput
 	switch operation {
 	case "topology":
 		return workerTopology(ctx, args[1:], stdout)
@@ -81,7 +82,7 @@ func workerCLI(ctx context.Context, args []string, stdin io.Reader, stdout io.Wr
 	default:
 		return fmt.Errorf("unknown worker command %q", operation)
 	}
-	var out web.WorkerResponse
+	var out workerapi.WorkerResponse
 	err := callWorker(ctx, operation, in, &out)
 	if operation == "check" {
 		if err != nil {
@@ -108,7 +109,7 @@ func workerCLI(ctx context.Context, args []string, stdin io.Reader, stdout io.Wr
 		if warning.Status == "handled" || warning.WorkerReason != "" {
 			continue
 		}
-		if shown == web.WorkerWarningLimit {
+		if shown == gate.WarningPreviewLimit {
 			truncated = true
 			break
 		}
@@ -249,7 +250,7 @@ func callWorker(ctx context.Context, operation string, in, out any) error {
 	defer response.Body.Close()
 	d := json.NewDecoder(io.LimitReader(response.Body, 8<<20))
 	if response.StatusCode != http.StatusOK {
-		var failure web.WorkerResponse
+		var failure workerapi.WorkerResponse
 		status := fmt.Sprintf("%d %s", response.StatusCode, http.StatusText(response.StatusCode))
 		if err := d.Decode(&failure); err == nil && failure.Error != "" {
 			if operation == "topology" {

@@ -3,7 +3,7 @@
   "nodes": [
     {
       "id": "web-topology-api-web-topology-http",
-      "name": "topology.go 拓扑视图、搜索与仓库接口",
+      "name": "topology.go",
       "kind": "symbol",
       "code_anchors": [
         {
@@ -11,7 +11,8 @@
           "symbols": [
             "registerTopology",
             "writeTopologyJSON",
-            "writeTopologyError"
+            "writeTopologyError",
+            "queryInt"
           ]
         }
       ]
@@ -48,14 +49,6 @@
       "direction": "roundtrip",
       "label": "搜索与依赖接口分页查询索引",
       "response": "匹配叶子、祖先链、依赖与来源分片"
-    },
-    {
-      "id": "web-topology-api->recent-repos@data#26",
-      "from": "web-topology-api-web-topology-http",
-      "to": "recent-repos-recent-repos-store",
-      "layer": "data",
-      "direction": "roundtrip",
-      "label": "读取或更新历史"
     },
     {
       "from": "web-topology-api-web-probe-overlay",

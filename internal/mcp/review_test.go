@@ -15,7 +15,7 @@ func TestReviewWarningPreview(t *testing.T) {
 	}
 	items = append(items, gate.Warning{ID: "failed", Code: "verify_failed", Status: "open", Message: strings.Repeat("failure ", 200)})
 	preview := warningsForMCP(items)
-	if len(preview) != reviewWarningLimit || preview[0].ID != "failed" || len(preview[0].Summary) > 350 || preview[1].ID != "0" {
+	if len(preview) != gate.WarningPreviewLimit || preview[0].ID != "failed" || len(preview[0].Summary) > 350 || preview[1].ID != "0" {
 		t.Fatalf("unbounded or unprioritized preview: %+v", preview)
 	}
 	if items[0].ID != "handled" || items[len(items)-1].ID != "failed" {

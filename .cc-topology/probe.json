@@ -10,15 +10,11 @@
     },
     "portable-data": {
       "status": "probed",
-      "note": "用 --data-dir 指向临时目录启动网关，在浏览器打开拓扑后核对该目录中生成了 recent_repos.json。"
+      "note": "Windows 临时绿色版启动后，在 EXE 同级 cc-gateway-data 生成托盘日志，仪表盘返回 HTTP 200。"
     },
     "mcp": {
       "status": "probed",
-      "note": "Windows v0.9.0 独立回环实例 /mcp 的 tools/list 按 topology、worker、wait、verify、merge 返回。此前 v0.8 验收阻塞超过 60 秒时，HTTP 收到 4 次进度通知，完成后返回提交摘要。"
-    },
-    "stdio": {
-      "status": "probed",
-      "note": "Windows 真实验收阻塞超过 60 秒时，未传进度令牌的 stdio 客户端收到 4 次 ping，完成后收到有效提交。"
+      "note": "Windows 临时回环网关通过 Streamable HTTP 握手，tools/list 依次返回 topology、worker、wait、verify、merge。"
     },
     "worker-cli": {
       "status": "probed",
@@ -26,7 +22,7 @@
     },
     "web-server": {
       "status": "probed",
-      "note": "Chromium 经本机回环加载真实内嵌网页并打开拓扑，GET /api/events 返回 text/event-stream 和 tasks 事件。"
+      "note": "Chromium 通过临时回环网关加载内嵌页面和拆分后的拓扑脚本。任务看板此前已实测 GET /api/events 返回 text/event-stream 和 tasks 事件。"
     },
     "web-task-board": {
       "status": "probed",
@@ -38,7 +34,11 @@
     },
     "web-topology-review": {
       "status": "probed",
-      "note": "用 Chromium 打开临时 Git 仓库，实测已实测与未实测状态、缺少声明告警、窄屏换行和最近仓库移除。"
+      "note": "Chromium 在临时网关加载仓库拓扑，并按系统动态库筛选依赖，显示 kernel32.dll。"
+    },
+    "web-review-storage": {
+      "status": "probed",
+      "note": "Chromium 实测合法仓库写入 localStorage，重开置顶并更新时间，无效拓扑不入列，刷新后保留，移除后刷新仍生效。"
     },
     "claude-runner": {
       "status": "probed",

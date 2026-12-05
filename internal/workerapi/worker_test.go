@@ -1,4 +1,4 @@
-package web
+package workerapi
 
 import (
 	"bytes"
@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"cc-gateway/internal/gate"
 	"cc-gateway/internal/manager"
 	"cc-gateway/internal/runner"
 	"cc-gateway/internal/topology"
@@ -49,7 +50,7 @@ func TestWorkerTopologyEndpoint(t *testing.T) {
 	}
 	t.Cleanup(tasks.Close)
 	mux := http.NewServeMux()
-	RegisterWorker(mux, tasks)
+	Register(mux, tasks)
 	tasks.ConfigureWorker("http://127.0.0.1:8765", "test-cc-gateway")
 	task, err := tasks.StartContext(ctx, manager.StartRequest{Workdir: dir, Prompt: "Query the fixture"})
 	if err != nil {
@@ -109,7 +110,7 @@ func TestWorkerTopologyEndpoint(t *testing.T) {
 	submit := request("submit", `{}`, local, "", "Bearer "+token)
 	var preview WorkerResponse
 	if err := json.Unmarshal(submit.Body.Bytes(), &preview); err != nil || submit.Code != http.StatusOK || !preview.WarningsTruncated ||
-		len(preview.Warnings) != WorkerWarningLimit || preview.OpenWarningCount != gapCount || preview.Submission == nil || preview.Submission.Submitted {
+		len(preview.Warnings) != gate.WarningPreviewLimit || preview.OpenWarningCount != gapCount || preview.Submission == nil || preview.Submission.Submitted {
 		t.Fatalf("submit: HTTP %d, %s, %v", submit.Code, submit.Body, err)
 	}
 	inspection, err := tasks.Inspect(task.ID, 0)

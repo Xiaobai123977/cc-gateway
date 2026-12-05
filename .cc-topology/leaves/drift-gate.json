@@ -199,6 +199,20 @@
           ]
         }
       ]
+    },
+    {
+      "id": "drift-gate-warning-preview",
+      "name": "PreviewWarnings",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/gate/warning_preview.go",
+          "symbols": [
+            "WarningPreviewLimit",
+            "PreviewWarnings"
+          ]
+        }
+      ]
     }
   ],
   "edges": [

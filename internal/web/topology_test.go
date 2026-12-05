@@ -16,7 +16,7 @@ import (
 	"cc-gateway/internal/topology"
 )
 
-func TestRecentReposHTTP(t *testing.T) {
+func TestTopologyHTTPDepthAndValidation(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is required")
 	}
@@ -25,19 +25,8 @@ func TestRecentReposHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(tasks.Close)
-	dataDir := t.TempDir()
-	newMux := func() *http.ServeMux {
-		t.Helper()
-		repos, err := OpenRecentRepos(dataDir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		mux := http.NewServeMux()
-		Register(mux, tasks, repos)
-		return mux
-	}
-	mux := newMux()
-	const reposPath = "/api/topology/repos"
+	mux := http.NewServeMux()
+	Register(mux, tasks)
 	request := func(method, path, body string, code int) *httptest.ResponseRecorder {
 		t.Helper()
 		res := httptest.NewRecorder()
@@ -46,15 +35,6 @@ func TestRecentReposHTTP(t *testing.T) {
 			t.Fatalf("%s %s: HTTP %d, want %d: %s", method, path, res.Code, code, res.Body)
 		}
 		return res
-	}
-	list := func() []RecentRepo {
-		t.Helper()
-		res := request(http.MethodGet, reposPath, "", http.StatusOK)
-		var result []RecentRepo
-		if err := json.Unmarshal(res.Body.Bytes(), &result); err != nil || result == nil {
-			t.Fatalf("expected repository array: %v, %s", err, res.Body)
-		}
-		return result
 	}
 	topologyURL := func(dir, query string) string {
 		return "/api/topology?workdir=" + url.QueryEscape(dir) + query
@@ -90,17 +70,11 @@ func TestRecentReposHTTP(t *testing.T) {
 	load(invalid, "&full=1", false)
 	request(http.MethodGet, topologyURL(a, "&node_id=unknown"), "", http.StatusBadRequest)
 	request(http.MethodGet, topologyURL(a, "&depth=9"), "", http.StatusBadRequest)
-	if len(list()) != 0 {
-		t.Fatal("failed requests were added to recent repositories")
-	}
 	shallow := load(a, "", true)
 	if len(shallow.Nodes[0].Children) != 1 || len(shallow.Nodes[0].Children[0].Children) != 0 {
 		t.Fatal("existing default depth changed")
 	}
-	rootB := load(b, "", true).RepoRoot
-	if got := list(); len(got) != 2 || got[0].Workdir != rootB || got[0].Name != filepath.Base(rootB) {
-		t.Fatalf("unexpected ordering or fallback name: %+v", got)
-	}
+	load(b, "", true)
 	full := load(a, "&full=1", true)
 	last, levels := full.Nodes[0], 1
 	for len(last.Children) > 0 {
@@ -109,27 +83,6 @@ func TestRecentReposHTTP(t *testing.T) {
 	}
 	if levels != topology.MaxDepth || last.ID != "leaf" {
 		t.Fatalf("full topology was truncated after %d levels", levels)
-	}
-	mux = newMux()
-	if got := list(); len(got) != 2 || got[0].Workdir != full.RepoRoot || got[0].Name != "Review tree" {
-		t.Fatalf("reopened API returned %+v", got)
-	}
-	deleteA := reposPath + "?workdir=" + url.QueryEscape(full.RepoRoot)
-	request(http.MethodDelete, deleteA, "", http.StatusNoContent)
-	request(http.MethodDelete, deleteA, "", http.StatusNoContent)
-	request(http.MethodDelete, reposPath, `{"workdir":""} {}`, http.StatusBadRequest)
-	request(http.MethodDelete, reposPath, `{}`, http.StatusBadRequest)
-	if got := list(); len(got) != 1 || got[0].Workdir != rootB {
-		t.Fatalf("unexpected list after idempotent query delete: %+v", got)
-	}
-	body, err := json.Marshal(map[string]string{"workdir": rootB})
-	if err != nil {
-		t.Fatal(err)
-	}
-	request(http.MethodDelete, reposPath, string(body), http.StatusNoContent)
-	mux = newMux()
-	if got := list(); len(got) != 0 {
-		t.Fatalf("deletion failed to persist: %+v", got)
 	}
 }
 
@@ -173,12 +126,8 @@ func TestTopologyHTTPProbeOverlayAndDefaultLegend(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(tasks.Close)
-	repos, err := OpenRecentRepos(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
 	mux := http.NewServeMux()
-	Register(mux, tasks, repos)
+	Register(mux, tasks)
 	load := func(node string) manager.TopologyView {
 		t.Helper()
 		path := "/api/topology?workdir=" + url.QueryEscape(dir) + "&node_id=" + node
@@ -263,12 +212,8 @@ func TestTopologyHTTPProjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(tasks.Close)
-	repos, err := OpenRecentRepos(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
 	mux := http.NewServeMux()
-	Register(mux, tasks, repos)
+	Register(mux, tasks)
 	get := func(query string) manager.TopologyView {
 		t.Helper()
 		res := httptest.NewRecorder()
@@ -320,12 +265,8 @@ func TestDirectoryTopologyHTTPNavigationAndSearch(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(tasks.Close)
-	repos, err := OpenRecentRepos(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
 	mux := http.NewServeMux()
-	Register(mux, tasks, repos)
+	Register(mux, tasks)
 	get := func(endpoint, query string, value any) {
 		t.Helper()
 		res := httptest.NewRecorder()

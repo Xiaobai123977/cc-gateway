@@ -11,8 +11,8 @@
           "symbols": [
             "Version",
             "Register",
-            "registerTransports",
-            "NewToolServer",
+            "registerHTTP",
+            "newToolServer",
             "newServer",
             "add"
           ]
@@ -45,13 +45,11 @@
             "waitArgs",
             "waitResult",
             "keepaliveResult",
-            "wait"
-          ],
-          "lines": [
-            [
-              19,
-              19
-            ]
+            "wait",
+            "DefaultCacheKeepalive",
+            "maxWaitSeconds",
+            "protocolHeartbeat",
+            "cacheKeepaliveNext"
           ]
         }
       ]
@@ -72,7 +70,10 @@
             "mergeResult",
             "mergeStep",
             "reusedVerify",
-            "incrementalVerify"
+            "incrementalVerify",
+            "reviewCoverageHint",
+            "warning",
+            "verifyStep"
           ]
         }
       ]
@@ -87,38 +88,6 @@
           "symbols": [
             "topologyArgs",
             "registerTopology"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "mcp-review-go-reviewwarninglimit",
-      "name": "reviewWarningLimit",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/mcp/review.go",
-          "symbols": [
-            "reviewWarningLimit",
-            "reviewCoverageHint",
-            "warning",
-            "verifyStep"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "mcp-server-go-defaultcachekeepalive",
-      "name": "DefaultCacheKeepalive",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/mcp/server.go",
-          "symbols": [
-            "DefaultCacheKeepalive",
-            "maxWaitSeconds",
-            "protocolHeartbeat",
-            "cacheKeepaliveNext"
           ]
         }
       ]
@@ -165,6 +134,22 @@
       "layer": "data",
       "direction": "roundtrip",
       "label": "等待轮次结束、缓存保活或即时巡检"
+    },
+    {
+      "id": "mcp-mcp-review-tools->pr-manager-pr-verify@control",
+      "from": "mcp-mcp-review-tools",
+      "to": "pr-manager-pr-verify",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "执行验收并返回步骤与告警摘要"
+    },
+    {
+      "id": "mcp-mcp-review-tools->drift-gate-warning-preview@data",
+      "from": "mcp-mcp-review-tools",
+      "to": "drift-gate-warning-preview",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "选择有界告警预览"
     }
   ]
 }

@@ -3,29 +3,15 @@
   "nodes": [
     {
       "id": "worker-api-worker-api-route",
-      "name": "worker.go 回环 API 路由",
+      "name": "worker.go",
       "kind": "symbol",
       "code_anchors": [
         {
-          "path": "internal/web/worker.go",
+          "path": "internal/workerapi/worker.go",
           "symbols": [
             "WorkerInput",
             "WorkerResponse",
-            "RegisterWorker"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "worker-api-worker-api-preview",
-      "name": "有界告警预览",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/web/worker.go",
-          "symbols": [
-            "WorkerWarningLimit",
-            "workerWarningPreview"
+            "Register"
           ]
         }
       ]
@@ -48,6 +34,14 @@
       "layer": "control",
       "direction": "roundtrip",
       "label": "凭轮次令牌查询任务拓扑与外部依赖"
+    },
+    {
+      "id": "worker-api-worker-api-route->drift-gate-warning-preview@data",
+      "from": "worker-api-worker-api-route",
+      "to": "drift-gate-warning-preview",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "选择内联诊断预览"
     }
   ]
 }

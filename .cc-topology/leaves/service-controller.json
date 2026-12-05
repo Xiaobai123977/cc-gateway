@@ -51,7 +51,7 @@
       "to": "mcp-mcp-server",
       "layer": "control",
       "direction": "oneway",
-      "label": "注册 MCP HTTP 与 SSE 路由"
+      "label": "注册 Streamable HTTP /mcp"
     },
     {
       "id": "service-controller-controller-lifecycle->web-server-web-static-shell@control",

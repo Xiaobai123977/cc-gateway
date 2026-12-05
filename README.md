@@ -72,34 +72,17 @@ go build -trimpath -o bin/cc-gateway.exe ./cmd/cc-gateway
 .\bin\cc-gateway.exe --no-tray
 ```
 
-Use `--addr 127.0.0.1:9000` to change the listening address, `--claude <path>` to point to the native Claude executable, and `--data-dir <path>` to set the directory for recent repositories and verification logs. To persist task metadata and recent events across restarts, create the parent directory and pass `--history ./history.jsonl`. Release binaries are built with `CGO_ENABLED=0` and static; `go build` alone may link dynamically. [Windows packaging](./README.zh-CN.md#windows-绿色版) · [Linux systemd setup](./README.zh-CN.md#linux-服务与后台运行)
+Use `--addr 127.0.0.1:9000` to change the listening address, `--claude <path>` to point to the native Claude executable, and `--data-dir <path>` to set the directory for verification and tray logs. To persist task metadata and recent events across restarts, create the parent directory and pass `--history ./history.jsonl`. Release binaries are built with `CGO_ENABLED=0` and static; `go build` alone may link dynamically. [Windows packaging](./README.zh-CN.md#windows-绿色版) · [Linux systemd setup](./README.zh-CN.md#linux-服务与后台运行)
 
 ## MCP Setup
 
 Keep the gateway running while registering it with your client.
 
-| Transport | Endpoint or command |
-| --- | --- |
-| Streamable HTTP | `http://127.0.0.1:8765/mcp` |
-| Legacy HTTP + SSE | `http://127.0.0.1:8765/sse` |
-| stdio | Run the gateway binary with `mcp-stdio` while the daemon is running |
+Connect using Streamable HTTP at `http://127.0.0.1:8765/mcp`.
 
 ```sh
 codex mcp add cc-gateway --url http://127.0.0.1:8765/mcp
 claude mcp add --transport http cc-gateway http://127.0.0.1:8765/mcp
-```
-
-For a stdio client that accepts an `mcpServers` configuration, use the absolute path to the gateway binary. On Windows, set `command` to a path such as `D:/CC/bin/cc-gateway.exe`.
-
-```json
-{
-  "mcpServers": {
-    "cc-gateway": {
-      "command": "/home/you/.local/bin/cc-gateway",
-      "args": ["mcp-stdio", "--addr", "127.0.0.1:8765"]
-    }
-  }
-}
 ```
 
 To install the optional `cc-orchestrator` skill for Codex on Linux or macOS, run the following.
@@ -147,7 +130,7 @@ Set `"granularity": "leaf"` to check ownership of repository files and substanti
 
 Workers can run `"$CC_GATEWAY_BIN" worker topology --mode lookup --path internal/topology/index.go --line 59` or `worker topology --mode coverage` with `--limit` and `--offset`. The query uses the current round's worktree. `verify`, `merge`, and `worker submit` report an open warning count and bound their warning previews; page coverage findings via `topology` or inspect the full warning report in the dashboard.
 
-Open the dashboard's topology view and select a repository to browse one level at a time. Drill down, use search to jump to a node, or inspect a rolled-up edge to see its underlying connections. Node positions and review annotations are saved per repository in the browser. Store observations and probe limitations in `.cc-topology/probe.json` or in `.cc-probe.json` for the single-file layout. The dashboard overlays entries keyed by node ID under `nodes` and falls back to existing inline notes. [Probe schema](./schemas/probe.schema.json)
+Open the dashboard's topology view and select a repository to browse one level at a time. Drill down, use search to jump to a node, or inspect a rolled-up edge to see its underlying connections. The browser saves recent repositories after a valid topology loads. Select a recent repository to reopen it or click × to remove it. Node positions and review annotations are saved per repository in the browser. Store observations and probe limitations in `.cc-topology/probe.json` or in `.cc-probe.json` for the single-file layout. The dashboard overlays entries keyed by node ID under `nodes` and falls back to existing inline notes. [Probe schema](./schemas/probe.schema.json)
 
 Keep the target checkout clean for merges. Git preflight highlights conflicts in code and topology, and an actual merge conflict rolls back the target checkout. Use `--history` to recover isolated task records and warning dispositions across daemon restarts.
 

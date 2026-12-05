@@ -123,3 +123,28 @@ func TestServeReturnsBindFailure(t *testing.T) {
 		t.Fatal("gateway started on an occupied port")
 	}
 }
+
+func TestLocalOrigin(t *testing.T) {
+	handler := localRequests(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}), &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	for _, test := range []struct {
+		host, origin string
+		code         int
+	}{
+		{"127.0.0.1:8765", "", 204},
+		{"localhost:8765", "http://localhost:8765", 204},
+		{"127.0.0.1:8765", "http://example.com", 403},
+		{"example.com:8765", "", 403},
+	} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "http://"+test.host+"/", nil)
+		if test.origin != "" {
+			req.Header.Set("Origin", test.origin)
+		}
+		handler.ServeHTTP(rec, req)
+		if rec.Code != test.code {
+			t.Errorf("%+v: status %d", test, rec.Code)
+		}
+	}
+}

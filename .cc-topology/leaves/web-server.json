@@ -9,7 +9,8 @@
         {
           "path": "internal/web/web.go",
           "symbols": [
-            "Register"
+            "Register",
+            "static"
           ]
         },
         {
@@ -17,7 +18,7 @@
           "lines": [
             [
               1,
-              281
+              283
             ]
           ]
         },
@@ -41,19 +42,6 @@
           "path": "internal/web/web.go",
           "symbols": [
             "stream"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "web-server-web-go-static",
-      "name": "static",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/web/web.go",
-          "symbols": [
-            "static"
           ]
         }
       ]
@@ -83,6 +71,22 @@
       "layer": "control",
       "direction": "roundtrip",
       "label": "读取验收日志"
+    },
+    {
+      "id": "web-server-web-static-shell->web-topology-api-web-topology-http@control",
+      "from": "web-server-web-static-shell",
+      "to": "web-topology-api-web-topology-http",
+      "layer": "control",
+      "direction": "oneway",
+      "label": "注册拓扑查询路由"
+    },
+    {
+      "id": "web-server-web-static-shell->task-manager-manager-events@data",
+      "from": "web-server-web-static-shell",
+      "to": "task-manager-manager-events",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "查询任务详情与完整告警"
     }
   ]
 }

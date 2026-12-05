@@ -127,7 +127,6 @@ func (m *Manager) prepareWorkspace(ctx context.Context, t *task, req StartReques
 
 type TopologyView struct {
 	RepoRoot        string                      `json:"repo_root"`
-	RootName        string                      `json:"-"`
 	Nodes           []topology.ViewNode         `json:"nodes"`
 	Legend          topology.Legend             `json:"legend"`
 	AuxiliaryPaths  []string                    `json:"auxiliary_paths,omitempty"`
@@ -173,9 +172,6 @@ func (m *Manager) TopologyView(ctx context.Context, dir, id string, depth int, v
 	stats := index.Stats()
 	out.Layout, out.Granularity, out.ShardCount = stats.Layout, stats.Granularity, stats.ShardCount
 	out.DepsFile, out.DependencyCount = stats.DepsFile, stats.DependencyCount
-	if len(tree.Nodes) == 1 {
-		out.RootName = tree.Nodes[0].Name
-	}
 	occupied := m.topologyOccupancy(repo.Root)
 	out.Nodes, out.Node, out.Ancestors, err = index.View(id, depth, func(id string) bool { return occupied[id] })
 	if err != nil {
