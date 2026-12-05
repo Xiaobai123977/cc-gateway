@@ -69,7 +69,65 @@
           ]
         }
       ]
+    },
+    {
+      "id": "drift-gate-dependencies-match",
+      "name": "gate/dependencies.go 依赖漂移匹配与局部指纹",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/gate/dependencies.go",
+          "symbols": [
+            "dependencyKindRuntime",
+            "dependencyKindNative",
+            "dependencyKindLibrary",
+            "dependencyPhaseRuntime",
+            "dependencyPhaseBoth",
+            "dependencyMissingFile",
+            "dependencyDrift",
+            "dependencyIndex",
+            "dependencyFileDigest",
+            "normalizedDependencyEntry",
+            "checkDependencyDrift",
+            "dependencyChecksEnabled",
+            "dependencyDrift.document",
+            "dependencyDrift.buildIndex",
+            "dependencyDrift.candidates",
+            "dependencyDrift.recordObservation",
+            "dependencyDrift.report",
+            "dependencyDrift.reportUntracked",
+            "dependencyDrift.reportVersions",
+            "dependencyDrift.reportStale",
+            "dependencyDrift.reportManifests",
+            "dependencyUntrackedTarget",
+            "dependencyDrift.untrackedFingerprint",
+            "dependencyDrift.untrackedEvidence",
+            "dependencyConsumers",
+            "dependencyIdentityMatches",
+            "dependencyPhaseMatches",
+            "dependencyLibraryKey",
+            "dependencyLibraryName",
+            "dependencyVersionsMatch",
+            "dependencyVersionNumbers",
+            "dependencyVersionPart",
+            "normalizedDependency",
+            "sortedStrings",
+            "dependencyDeclarationFiles",
+            "dependencyDrift.digestsFor",
+            "dependencyDrift.manifestExists"
+          ]
+        }
+      ]
     }
   ],
-  "edges": []
+  "edges": [
+    {
+      "id": "drift-gate-dependencies-match->drift-gate-dependencies-scan@data",
+      "from": "drift-gate-dependencies-match",
+      "to": "drift-gate-dependencies-scan",
+      "layer": "data",
+      "direction": "oneway",
+      "label": "消费确定性依赖观测"
+    }
+  ]
 }

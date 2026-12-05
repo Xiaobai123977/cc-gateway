@@ -53,6 +53,9 @@ func inspectTopology(ctx context.Context, report *Report, root string, original 
 	}
 
 	report.addDiagnostics(candidate, root)
+	if err := checkDependencyDrift(ctx, report, root, candidate, files); err != nil {
+		return nil, err
+	}
 	start = time.Now()
 	failures, err := checkAnchors(ctx, root, candidate, files)
 	var coverage CoverageResult
