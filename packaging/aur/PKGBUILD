@@ -1,6 +1,6 @@
 # Maintainer: ethandong16 <https://github.com/Xiaobai123977/cc-gateway>
 pkgname=cc-gateway-bin
-pkgver=0.8.1
+pkgver=0.8.2
 pkgrel=1
 pkgdesc='Topology-driven dispatch and gated local merges for local coding agents'
 arch=('x86_64' 'aarch64')
@@ -18,11 +18,11 @@ source_aarch64=("${url}/releases/download/v${pkgver}/cc-gateway-linux-arm64"
                 "cc-gateway.service"
                 "LICENSE"
                 "NOTICE")
-sha256sums_x86_64=('fca8752d88e2d6a04a509db1ab06d4c10b06db9647f776a188996b2acc3e7701'
+sha256sums_x86_64=('d4d4cb5729bfc9e4d08b678ea42c3092f324a78bddfa0ea9f1a974db080ef543'
                    'SKIP'
                    'cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30'
                    'a51e6104409b2536a6e95eea1b6f04e1b7ce3710e451facb38ea3609a1470d7c')
-sha256sums_aarch64=('405cdb52fce6c5407c2a664154099e282352f66e8760e531fd955384707b0ee0'
+sha256sums_aarch64=('c4bf62b6252570eff860719c98ad910f73717b1d1952d1344e2cc2f9069013fe'
                     'SKIP'
                     'cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30'
                     'a51e6104409b2536a6e95eea1b6f04e1b7ce3710e451facb38ea3609a1470d7c')
