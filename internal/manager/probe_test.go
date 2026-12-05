@@ -17,6 +17,7 @@ const probeWarningTarget = "anchor:alpha:a.go#Missing"
 const probeReason = "Alpha is provided by an optional build that is absent in this fixture."
 
 func TestDirectoryProbeApprovalMergesAndStaysLocal(t *testing.T) {
+	t.Parallel()
 	m, executor, ctx := fixture(t, "")
 	repo := repoFixture(t, false)
 	if err := os.MkdirAll(filepath.Join(repo, topology.LeavesDir), 0700); err != nil {
@@ -108,6 +109,7 @@ func probeMergeFixture(t *testing.T) (*Manager, mockRunner, context.Context, str
 }
 
 func TestProbeWarningWaiverPersistsAndReusesAcrossTasks(t *testing.T) {
+	t.Parallel()
 	m, executor, ctx, dir, original := probeMergeFixture(t)
 	m.ConfigureWorker("http://127.0.0.1:8000", "cc-gateway")
 	snapshot := isolated(t, m, ctx, dir, "beta")
@@ -128,6 +130,7 @@ func TestProbeWarningWaiverPersistsAndReusesAcrossTasks(t *testing.T) {
 }
 
 func TestProbeWarningWaiverExpiresOnLocalChange(t *testing.T) {
+	t.Parallel()
 	m, executor, ctx, dir, original := probeMergeFixture(t)
 	snapshot := isolated(t, m, ctx, dir, "alpha")
 	doneRound(t, m, ctx, snapshot, nextRun(t, ctx, executor))
@@ -155,6 +158,7 @@ func TestProbeWarningWaiverExpiresOnLocalChange(t *testing.T) {
 }
 
 func TestLeafCoverageWaiverPersistsAndExpiresOnFileEdit(t *testing.T) {
+	t.Parallel()
 	m, executor, ctx := fixture(t, "")
 	m.ConfigureWorker("http://127.0.0.1:8000", "cc-gateway")
 	dir := repoFixture(t, true)
