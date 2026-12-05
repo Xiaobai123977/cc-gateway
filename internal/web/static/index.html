@@ -155,6 +155,7 @@
           </div>
           <button type="button" id="topology-fit" class="icon-button" aria-label="自适应居中" title="自适应居中"><svg class="icon" aria-hidden="true"><use href="#maximize"/></svg></button>
           <button type="button" id="topology-reset" class="icon-button" aria-label="重置布局" title="重置布局"><svg class="icon" aria-hidden="true"><use href="#rotate"/></svg></button>
+          <button type="button" id="topology-deps-toggle" class="control-button topo-action" aria-expanded="false" aria-controls="topology-dependencies" hidden><svg class="icon" aria-hidden="true"><use href="#database"/></svg><span>外部依赖 (0)</span></button>
           <button type="button" id="topology-basket-toggle" class="control-button topo-action" aria-expanded="false" aria-controls="topology-basket"><svg class="icon" aria-hidden="true"><use href="#sticky-note"/></svg><span>批注篮 (0)</span></button>
         </div>
       </div>
@@ -198,6 +199,27 @@
             <footer class="topology-basket-actions">
               <button type="button" id="topology-copy-all" class="control-button topo-action"><svg class="icon" aria-hidden="true"><use href="#copy-icon"/></svg><span>一键复制全部批注</span></button>
               <button type="button" id="topology-clear-notes" class="control-button">清空批注篮</button>
+            </footer>
+          </section>
+          <section id="topology-dependencies" aria-label="外部依赖与运行环境" hidden>
+            <header class="topology-panel-head">
+              <h2>外部依赖与运行环境</h2>
+              <button type="button" id="topology-deps-close" class="icon-button" aria-label="关闭外部依赖" title="关闭外部依赖"><svg class="icon" aria-hidden="true"><use href="#close"/></svg></button>
+            </header>
+            <div class="topology-dependency-filters">
+              <div id="topology-deps-kinds" class="topology-deps-kinds" role="group" aria-label="按依赖类别筛选"></div>
+              <label for="topology-deps-query" class="sr-only">按关键词过滤外部依赖</label>
+              <input id="topology-deps-query" type="search" maxlength="128" autocomplete="off" spellcheck="false" placeholder="按名称、版本或说明过滤">
+            </div>
+            <p id="topology-deps-source" class="topology-deps-source mono" hidden></p>
+            <div id="topology-deps-status" class="topology-deps-status" role="status" aria-live="polite" hidden></div>
+            <div class="topology-deps-body">
+              <ol id="topology-deps-list" class="topology-deps-list" aria-label="外部依赖列表"></ol>
+              <p id="topology-deps-empty" class="topology-panel-empty" hidden>暂无外部依赖</p>
+            </div>
+            <footer class="topology-deps-footer">
+              <button type="button" id="topology-deps-more" class="control-button" hidden>加载更多</button>
+              <span id="topology-deps-progress" class="mono" aria-live="polite"></span>
             </footer>
           </section>
           <p id="topology-feedback" role="status"></p>

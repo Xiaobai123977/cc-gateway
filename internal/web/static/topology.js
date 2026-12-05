@@ -28,6 +28,23 @@ const topologyPage = (() => {
   const feedback = id("feedback");
   const lineageToggle = id("lineage");
   const labelForStatus = { queued: "排队", running: "运行中" };
+  const dependencyKinds = [
+    ["runtime", "运行时"],
+    ["native_lib", "系统动态库"],
+    ["library", "第三方库"],
+    ["cli", "外部命令"],
+    ["service", "外部服务"],
+    ["env", "环境变量"],
+  ];
+  const dependencyKindLabels = Object.fromEntries(dependencyKinds);
+  const probeabilityLabels = {
+    local: "可本机实测",
+    platform_only: "仅特定平台",
+    external_required: "需外部环境",
+    mock_only: "仅 Mock",
+  };
+  const phaseLabels = { build: "构建阶段", dev: "开发阶段", both: "运行时与构建" };
+  const dependencyLimit = 50;
   const diagnosticLabels = {
     flow_dead_end: "链路断头",
     unclaimed_sibling_file: "配套文件漏管",
@@ -40,7 +57,13 @@ const topologyPage = (() => {
     coarse_leaf_file: "叶子粒度过粗",
     multiple_topology_files: "存在多份拓扑文件",
     legacy_probe_file: "存在旧版台账文件",
+    untracked_dependency: "未登记外部依赖",
+    dependency_version_drift: "依赖版本漂移",
+    stale_dependency: "已失效依赖声明",
+    missing_dependency_manifest: "依赖清单文件缺失",
+    multiple_dependencies_files: "存在多份依赖清单",
   };
+  const emptyDependencies = () => ({ items: [], total: 0, byKind: {}, offset: 0, loaded: false, loading: false, hasMore: false, error: "" });
   let graph;
   let navigation = 0;
   let visibleLayers = new Set();
@@ -57,6 +80,16 @@ const topologyPage = (() => {
   let inspectorRequest;
   let searchRequest;
   let searchTimer;
+  let dependencies = emptyDependencies();
+  let dependencyKind = "";
+  let dependencyQuery = "";
+  let dependencyCount = null;
+  let depsFile = "";
+  let depsRequest = 0;
+  let depsController;
+  let depsTimer;
+  const depsPanel = id("dependencies");
+  const depsToggle = id("deps-toggle");
   const canvas = new TopologyCanvas(id("canvas"), id("zoom"), { select, drill, save: savePositions });
 
   function buildGraph(data) {
@@ -67,6 +100,7 @@ const topologyPage = (() => {
   }
 
   function rememberLevel(model, key, data) {
+    applyDependencySummary(data);
     model.levels.set(key, data);
     let parent = "";
     for (const ancestor of data.ancestors || []) {
@@ -205,6 +239,7 @@ const topologyPage = (() => {
     currentRequest?.abort();
     searchRequest?.abort();
     inspectorRequest?.abort();
+    showDependencies(false);
     clearTimeout(searchTimer);
     id("search").value = "";
     id("search-results").hidden = true;
@@ -220,6 +255,7 @@ const topologyPage = (() => {
       if (!response.ok || !data.valid) throw new Error(data.error || data.validation_errors?.join(" · ") || "无法读取拓扑");
       const sameRepo = repoKey(workdir) === repoKey(data.repo_root);
       const priorLevel = level;
+      resetDependencyPanel();
       graph = buildGraph(data);
       visibleLayers = new Set(Object.entries(graph.legend.edge_layers || {})
         .filter(([, style]) => style.default_visible !== false).map(([key]) => key));
@@ -326,6 +362,7 @@ const topologyPage = (() => {
     inspectorRequest?.abort();
     selected = kind ? { kind, key } : null;
     showBasket(false);
+    closeDependencies();
     id("annotation").value = "";
     if (kind === "node" && !graph.details.has(key)) {
       const request = new AbortController();
@@ -444,6 +481,7 @@ const topologyPage = (() => {
     const diagnostics = diagnosticItems([node.id]);
     return [
       contractSection("说明", [...new Set([node.summary, node.description].filter(Boolean))].map(contractText)),
+      dependencySection(detail?.dependencies),
       probeSection(node.probe),
       contractSection("约束", (node.constraints || []).map(contractText)),
       metaSection(node.meta),
@@ -553,6 +591,226 @@ const topologyPage = (() => {
     }
   }
 
+  function applyDependencySummary(data) {
+    if (typeof data?.dependency_count === "number" && Number.isFinite(data.dependency_count)) {
+      dependencyCount = data.dependency_count;
+      depsToggle.hidden = false;
+    }
+    if (typeof data?.deps_file === "string" && data.deps_file) depsFile = data.deps_file;
+    renderDependencySummary();
+  }
+
+  function renderDependencySummary() {
+    depsToggle.lastElementChild.textContent = `外部依赖 (${dependencyCount === null ? 0 : dependencyCount})`;
+    const source = id("deps-source");
+    source.textContent = depsFile ? "来源 · " + depsFile : "";
+    source.hidden = !depsFile;
+  }
+
+  function resetDependencyPanel() {
+    abortDependencies();
+    dependencies = emptyDependencies();
+    dependencyKind = "";
+    dependencyQuery = "";
+    dependencyCount = null;
+    depsFile = "";
+    depsToggle.hidden = true;
+    id("deps-query").value = "";
+    id("deps-list").replaceChildren();
+    id("deps-empty").hidden = true;
+    id("deps-more").hidden = true;
+    id("deps-progress").textContent = "";
+    setDependenciesStatus("");
+    renderDependencyFilters();
+    renderDependencySummary();
+  }
+
+  function abortDependencies() {
+    depsController?.abort();
+    depsController = undefined;
+    depsRequest++;
+    dependencies.loading = false;
+    clearTimeout(depsTimer);
+  }
+
+  function dependencyList(list, consumers = false) {
+    const group = element("ul", undefined, "topology-deps-list");
+    group.append(...list.filter((dependency) => dependency && typeof dependency === "object")
+      .map((dependency) => dependencyCard(dependency, consumers)));
+    return group;
+  }
+
+  function dependencyTag(text, probeability) {
+    const tag = element("span", text, "topology-dependency-tag");
+    if (probeability) tag.dataset.probeability = probeability;
+    return tag;
+  }
+
+  function dependencyCard(dependency, consumers = false) {
+    const item = element("li", undefined, "topology-dependency");
+    if (typeof dependency.kind === "string" && dependency.kind) item.dataset.kind = dependency.kind;
+    const head = element("div", undefined, "topology-dependency-head");
+    head.append(element("span", dependencyKindLabels[dependency.kind] || dependency.kind || "其他", "topology-dependency-kind"));
+    const title = element("div", undefined, "topology-dependency-title");
+    title.append(element("strong", typeof dependency.name === "string" && dependency.name ? dependency.name : dependency.id || "未命名依赖", "topology-dependency-name mono"));
+    if (dependency.version) title.append(element("code", String(dependency.version), "topology-dependency-version mono"));
+    head.append(title);
+    item.append(head);
+    const tags = [];
+    if (dependency.probeability) tags.push(dependencyTag(probeabilityLabels[dependency.probeability] || String(dependency.probeability), dependency.probeability));
+    for (const platform of Array.isArray(dependency.platforms) ? dependency.platforms : []) {
+      if (typeof platform === "string" && platform) tags.push(dependencyTag(platform));
+    }
+    if (dependency.optional) tags.push(dependencyTag("可选"));
+    if (dependency.phase && phaseLabels[dependency.phase]) tags.push(dependencyTag(phaseLabels[dependency.phase]));
+    if (tags.length) {
+      const meta = element("div", undefined, "topology-dependency-meta");
+      meta.append(...tags);
+      item.append(meta);
+    }
+    if (typeof dependency.note === "string" && dependency.note.trim()) item.append(element("p", dependency.note, "topology-dependency-note"));
+    if (typeof dependency.manifest === "string" && dependency.manifest) item.append(element("p", "清单 · " + dependency.manifest, "topology-dependency-manifest mono"));
+    if (!consumers || !Array.isArray(dependency.consumer_nodes)) return item;
+    const row = element("div", undefined, "topology-dependency-consumers");
+    row.append(element("span", "消费者", "topology-dependency-consumer-label"));
+    for (const consumer of dependency.consumer_nodes) {
+      if (!consumer || typeof consumer.id !== "string" || !consumer.id) continue;
+      const chip = button(typeof consumer.name === "string" && consumer.name ? consumer.name : consumer.id, "topology-dependency-consumer");
+      chip.title = consumer.kind ? consumer.id + " · " + consumer.kind : consumer.id;
+      chip.addEventListener("click", () => {
+        closeDependencies();
+        locate({ kind: "node", key: consumer.id });
+      });
+      row.append(chip);
+    }
+    if (row.childElementCount > 1) item.append(row);
+    return item;
+  }
+
+  function dependencySection(list) {
+    if (!Array.isArray(list)) return null;
+    return contractSection("外部依赖与运行环境", list.length ? [dependencyList(list)] : [contractText("暂无外部依赖")]);
+  }
+
+  function setDependenciesStatus(message, error = false) {
+    const line = id("deps-status");
+    line.textContent = message;
+    line.hidden = !message;
+    line.classList.toggle("is-error", error);
+  }
+
+  function renderDependencyFilters() {
+    const container = id("deps-kinds");
+    if (!container.childElementCount) {
+      container.append(...[["", "全部"], ...dependencyKinds].map(([key]) => {
+        const pill = button("", "topology-deps-kind");
+        pill.dataset.kind = key;
+        pill.addEventListener("click", () => {
+          if (key === dependencyKind) return;
+          dependencyKind = key;
+          renderDependencyFilters();
+          loadDependencies(true);
+        });
+        return pill;
+      }));
+    }
+    const counts = dependencies.byKind || {};
+    const known = dependencyKinds.map(([key]) => counts[key]).filter((value) => typeof value === "number");
+    const all = known.length ? known.reduce((sum, value) => sum + value, 0) : dependencies.total;
+    for (const pill of container.children) {
+      const key = pill.dataset.kind;
+      const count = key ? (typeof counts[key] === "number" ? counts[key] : 0) : all;
+      pill.textContent = `${key ? dependencyKindLabels[key] : "全部"} (${count})`;
+      pill.setAttribute("aria-pressed", String(key === dependencyKind));
+    }
+  }
+
+  function renderDependencies() {
+    renderDependencyFilters();
+    id("deps-list").replaceChildren(...dependencies.items.filter((dependency) => dependency && typeof dependency === "object")
+      .map((dependency) => dependencyCard(dependency, true)));
+    const empty = id("deps-empty");
+    empty.textContent = dependencyKind || dependencyQuery ? "没有符合条件的依赖" : "暂无外部依赖";
+    empty.hidden = dependencies.loading || Boolean(dependencies.error) || dependencies.items.length > 0;
+    setDependenciesStatus(dependencies.error || (dependencies.loading
+      ? (dependencies.items.length ? "正在加载更多…" : "正在加载外部依赖…") : ""), Boolean(dependencies.error));
+    const more = id("deps-more");
+    more.hidden = !dependencies.hasMore || dependencies.loading;
+    more.disabled = dependencies.loading;
+    id("deps-progress").textContent = dependencies.items.length ? `已加载 ${dependencies.items.length} / ${dependencies.total}` : "";
+    depsPanel.setAttribute("aria-busy", String(dependencies.loading));
+  }
+
+  async function loadDependencies(reset) {
+    if (!workdir || depsPanel.hidden) return;
+    if (!reset && (dependencies.loading || !dependencies.hasMore)) return;
+    depsController?.abort();
+    clearTimeout(depsTimer);
+    const request = ++depsRequest;
+    const controller = new AbortController();
+    depsController = controller;
+    const offset = reset ? 0 : dependencies.offset;
+    const repo = workdir;
+    if (reset) dependencies.items = [];
+    dependencies.loading = true;
+    dependencies.error = "";
+    renderDependencies();
+    const params = new URLSearchParams({ workdir: repo, limit: String(dependencyLimit), offset: String(offset) });
+    if (dependencyKind) params.set("kind", dependencyKind);
+    if (dependencyQuery) params.set("q", dependencyQuery);
+    try {
+      const response = await fetch("/api/topology/dependencies?" + params, { signal: controller.signal, cache: "no-store" });
+      let data = {};
+      try {
+        data = await response.json();
+      } catch {
+        if (response.ok) throw new Error("外部依赖响应格式无效");
+      }
+      if (request !== depsRequest || controller.signal.aborted || repoKey(workdir) !== repoKey(repo)) return;
+      if (!response.ok) throw new Error(typeof data?.error === "string" && data.error ? data.error : "无法读取外部依赖");
+      const raw = data?.dependencies;
+      if (raw !== undefined && raw !== null && !Array.isArray(raw)) throw new Error("外部依赖响应格式无效");
+      const received = Array.isArray(raw) ? raw : [];
+      dependencies.items = reset ? received : [...dependencies.items, ...received];
+      dependencies.total = typeof data.total === "number" ? data.total : dependencies.items.length;
+      dependencies.offset = (typeof data.offset === "number" ? data.offset : offset) + received.length;
+      if (data.deps_by_kind && typeof data.deps_by_kind === "object" && !Array.isArray(data.deps_by_kind)) dependencies.byKind = data.deps_by_kind;
+      dependencies.hasMore = received.length > 0 && dependencies.offset < dependencies.total;
+      dependencies.loaded = true;
+    } catch (error) {
+      if (request !== depsRequest || controller.signal.aborted) return;
+      dependencies.error = error?.message || "无法读取外部依赖";
+      dependencies.hasMore = false;
+    } finally {
+      if (request === depsRequest) {
+        dependencies.loading = false;
+        depsController = undefined;
+        renderDependencies();
+      }
+    }
+  }
+
+  function closeDependencies() {
+    depsPanel.hidden = true;
+    depsToggle.setAttribute("aria-expanded", "false");
+    abortDependencies();
+  }
+
+  function showDependencies(open) {
+    if (!open) {
+      closeDependencies();
+      id("inspector").hidden = false;
+      return;
+    }
+    basket.hidden = true;
+    basketToggle.setAttribute("aria-expanded", "false");
+    id("inspector").hidden = true;
+    depsPanel.hidden = false;
+    depsToggle.setAttribute("aria-expanded", "true");
+    if (!dependencies.loaded && !dependencies.loading) loadDependencies(true);
+    id("deps-query").focus({ preventScroll: true });
+  }
+
   function coordinate(target) {
     if (target.kind === "node") {
       const name = graph.nodes.get(target.key)?.name;
@@ -595,6 +853,7 @@ const topologyPage = (() => {
   }
 
   function showBasket(open) {
+    if (open) closeDependencies();
     basket.hidden = !open;
     basketToggle.setAttribute("aria-expanded", String(open));
     id("inspector").hidden = open;
@@ -705,6 +964,42 @@ const topologyPage = (() => {
   });
   lineageToggle.addEventListener("change", mark);
   id("copy").addEventListener("click", () => copy(coordinate(selected)));
+  depsToggle.addEventListener("click", () => showDependencies(depsPanel.hidden));
+  id("deps-close").addEventListener("click", () => {
+    showDependencies(false);
+    depsToggle.focus();
+  });
+  id("deps-more").addEventListener("click", () => loadDependencies(false));
+  id("deps-query").addEventListener("input", (event) => {
+    dependencyQuery = event.target.value.trim();
+    clearTimeout(depsTimer);
+    depsTimer = setTimeout(() => {
+      if (!depsPanel.hidden) loadDependencies(true);
+    }, 180);
+  });
+  id("deps-kinds").addEventListener("keydown", (event) => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    const pills = [...event.currentTarget.querySelectorAll("button")];
+    const index = pills.indexOf(document.activeElement);
+    if (index === -1) return;
+    event.preventDefault();
+    const next = event.key === "Home" ? 0
+      : event.key === "End" ? pills.length - 1
+      : (index + (event.key === "ArrowRight" ? 1 : -1) + pills.length) % pills.length;
+    pills[next].focus();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || depsPanel.hidden) return;
+    if (event.target === id("deps-query") && event.target.value) {
+      event.target.value = "";
+      dependencyQuery = "";
+      loadDependencies(true);
+      return;
+    }
+    if (!depsPanel.contains(event.target) && event.target !== depsToggle) return;
+    showDependencies(false);
+    depsToggle.focus();
+  });
   basketToggle.addEventListener("click", () => showBasket(basket.hidden));
   id("basket-close").addEventListener("click", () => {
     showBasket(false);
