@@ -2,7 +2,7 @@
 
 [English](./README.md) | 简体中文
 
-[![Software DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24718047.svg)](https://doi.org/10.5281/zenodo.24718047)
+[![Software DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24788429.svg)](https://doi.org/10.5281/zenodo.24788429)
 [![Whitepaper DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24719357.svg)](https://doi.org/10.5281/zenodo.24719357)
 
 用 Go 编写的本地 Claude Code 任务网关。主 Agent 通过 MCP 异步派发 Claude Code CLI 任务，内嵌仪表盘用来查看任务、审阅仓库拓扑和记录批注。Windows 版带托盘，Linux 版提供静态二进制、安装脚本和 systemd 用户服务。
@@ -238,7 +238,7 @@ claude mcp add --transport http cc-gateway http://127.0.0.1:8765/mcp
 
 ## Architecture Whitepaper & Citation
 
-使用 cc-gateway v0.8.1 的研究，请引用[软件归档（10.5281/zenodo.24718047）](https://doi.org/10.5281/zenodo.24718047)。讨论拓扑驱动的派发方法、工作树隔离或本地 PR 门禁设计时，请引用[技术架构白皮书（10.5281/zenodo.24719357）](https://doi.org/10.5281/zenodo.24719357)。
+使用 cc-gateway v0.8.2 的研究，请引用[软件归档（10.5281/zenodo.24788429）](https://doi.org/10.5281/zenodo.24788429)。讨论拓扑驱动的派发方法、工作树隔离或本地 PR 门禁设计时，请引用[技术架构白皮书（10.5281/zenodo.24719357）](https://doi.org/10.5281/zenodo.24719357)。
 
 ```bibtex
 @software{ccgateway_software,
@@ -246,9 +246,9 @@ claude mcp add --transport http cc-gateway http://127.0.0.1:8765/mcp
   title     = {{cc-gateway}: Topology-Driven Dispatch and Gated Local Merges for Stateless Coding Agents},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {v0.8.1},
-  doi       = {10.5281/zenodo.24718047},
-  url       = {https://doi.org/10.5281/zenodo.24718047}
+  version   = {v0.8.2},
+  doi       = {10.5281/zenodo.24788429},
+  url       = {https://doi.org/10.5281/zenodo.24788429}
 }
 
 @techreport{ccgateway_whitepaper,

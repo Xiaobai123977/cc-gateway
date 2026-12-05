@@ -16,6 +16,7 @@
   "auxiliary_paths": [
     "go.mod",
     "go.sum",
+    "mise.toml",
     ".gitattributes",
     ".gitignore",
     ".zenodo.json",

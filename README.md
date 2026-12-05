@@ -2,7 +2,7 @@
 
 English | [简体中文](./README.zh-CN.md)
 
-[![Software DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24718047.svg)](https://doi.org/10.5281/zenodo.24718047)
+[![Software DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24788429.svg)](https://doi.org/10.5281/zenodo.24788429)
 [![Whitepaper DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24719357.svg)](https://doi.org/10.5281/zenodo.24719357)
 
 cc-gateway lets a coding agent start work in a large repository without inheriting another agent's conversation. It projects a bounded contract from the repository's recursive (fractal) topology, giving a fresh agent the relevant files, interfaces, and write scope. Git worktrees keep concurrent edits isolated. A deterministic local pull request gate checks scope and verification results before changes reach the base branch.
@@ -160,7 +160,7 @@ Each topology issue has its own warning ID. Main-agent dispositions apply to the
 
 ## Architecture Whitepaper & Citation
 
-Cite the software archive when referencing cc-gateway v0.8.1. Cite the whitepaper when discussing topology-driven dispatch, worktree isolation, or the local PR gate. [Software archive (10.5281/zenodo.24718047)](https://doi.org/10.5281/zenodo.24718047) · [Architecture whitepaper (10.5281/zenodo.24719357)](https://doi.org/10.5281/zenodo.24719357)
+Cite the software archive when referencing cc-gateway v0.8.2. Cite the whitepaper when discussing topology-driven dispatch, worktree isolation, or the local PR gate. [Software archive (10.5281/zenodo.24788429)](https://doi.org/10.5281/zenodo.24788429) · [Architecture whitepaper (10.5281/zenodo.24719357)](https://doi.org/10.5281/zenodo.24719357)
 
 ```bibtex
 @software{ccgateway_software,
@@ -168,9 +168,9 @@ Cite the software archive when referencing cc-gateway v0.8.1. Cite the whitepape
   title     = {{cc-gateway}: Topology-Driven Dispatch and Gated Local Merges for Stateless Coding Agents},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {v0.8.1},
-  doi       = {10.5281/zenodo.24718047},
-  url       = {https://doi.org/10.5281/zenodo.24718047}
+  version   = {v0.8.2},
+  doi       = {10.5281/zenodo.24788429},
+  url       = {https://doi.org/10.5281/zenodo.24788429}
 }
 
 @techreport{ccgateway_whitepaper,
