@@ -28,8 +28,12 @@ func IsShardFile(name string) bool {
 	return true
 }
 
+func IsDepsFile(name string) bool {
+	return name == DirDepsJSONFile || name == DirDepsYAMLFile
+}
+
 func IsFile(name string) bool {
-	return name == JSONFile || name == YAMLFile || name == DirJSONFile || name == DirYAMLFile || IsShardFile(name)
+	return name == JSONFile || name == YAMLFile || name == DirJSONFile || name == DirYAMLFile || IsDepsFile(name) || IsShardFile(name)
 }
 
 func IsProbeFile(name string) bool {
@@ -62,6 +66,21 @@ func (t *Topology) SourceFile(id string) string {
 func (t *Topology) SubtreeShards(id string) []string { return slices.Clone(t.subtreeShards[id]) }
 
 func (t *Topology) ShardParent(file string) string { return t.shardParents[file] }
+
+// dependencyPath is the dependency document a directory layout writes, using
+// the loaded file when present and otherwise following the skeleton format.
+func (t *Topology) dependencyPath() string {
+	if t == nil || !t.IsDirectoryLayout() {
+		return ""
+	}
+	if t.depsFile != "" {
+		return t.depsFile
+	}
+	if t.rootFile == DirYAMLFile {
+		return DirDepsYAMLFile
+	}
+	return DirDepsJSONFile
+}
 
 type FileSource interface {
 	ReadFile(name string) ([]byte, error)
@@ -145,7 +164,7 @@ func snapshotTopology(src FileSource) (topologyDocuments, error) {
 		switch {
 		case IsShardFile(name):
 			docs.shards = append(docs.shards, name)
-		case name == DirJSONFile || name == DirYAMLFile:
+		case name == DirJSONFile || name == DirYAMLFile || IsDepsFile(name):
 			names = append(names, name)
 		case name == LeavesDir || strings.HasPrefix(name, LeavesDir+"/"):
 			return docs, fmt.Errorf("unrecognized topology shard %s", name)
@@ -190,6 +209,45 @@ func snapshotTopology(src FileSource) (topologyDocuments, error) {
 	return docs, nil
 }
 
+// loadDependencies merges a directory dependency document into the skeleton.
+// An explicitly empty inline list is still a declaration, so double writing
+// either form is rejected instead of silently drifting.
+func (t *Topology) loadDependencies(docs topologyDocuments) error {
+	inline := t.Dependencies != nil
+	name := ""
+	if _, exists := docs.data[DirDepsJSONFile]; exists {
+		name = DirDepsJSONFile
+	}
+	if _, exists := docs.data[DirDepsYAMLFile]; exists {
+		if name != "" {
+			t.sourceDiagnostics = append(t.sourceDiagnostics, Diagnostic{
+				Code: "multiple_dependencies_files", Target: DirDepsYAMLFile,
+				Message: "Both dependency files exist. The JSON dependency list is in use.",
+				Paths:   []string{DirDepsJSONFile, DirDepsYAMLFile},
+			})
+		} else {
+			name = DirDepsYAMLFile
+		}
+	}
+	if name == "" {
+		t.depsDeclared = inline
+		return nil
+	}
+	if inline {
+		return fmt.Errorf("%s cannot be combined with inline dependencies in %s", name, t.rootFile)
+	}
+	var doc DependencyDocument
+	if err := decodeFile(name, docs.data[name], &doc); err != nil {
+		return fmt.Errorf("parse %s: %w", name, err)
+	}
+	if doc.Dependencies == nil {
+		return fmt.Errorf("parse %s: dependencies must be an array", name)
+	}
+	t.Dependencies, t.depsFile = doc.Dependencies, name
+	t.sourceFiles = append(t.sourceFiles, name)
+	return nil
+}
+
 func ReadSource(src FileSource) (*Topology, error) {
 	docs, err := snapshotTopology(src)
 	if err != nil {
@@ -223,7 +281,10 @@ func (docs topologyDocuments) assemble() (*Topology, error) {
 	if err := validateAnchorLineShape(root, data); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", root, err)
 	}
-	if err := t.Validate(); err != nil {
+	if err := t.loadDependencies(docs); err != nil {
+		return nil, err
+	}
+	if err := t.validateStructure(); err != nil {
 		return nil, err
 	}
 	// Group shards before modifying any skeleton slice.

@@ -8,24 +8,64 @@ const (
 	Dir              = ".cc-topology"
 	DirJSONFile      = Dir + "/topology.json"
 	DirYAMLFile      = Dir + "/topology.yaml"
+	DirDepsJSONFile  = Dir + "/dependencies.json"
+	DirDepsYAMLFile  = Dir + "/dependencies.yaml"
 	LeavesDir        = Dir + "/leaves"
 	DirProbeJSONFile = Dir + "/probe.json"
 	DirProbeYAMLFile = Dir + "/probe.yaml"
 )
 
 type Topology struct {
-	Granularity       string      `json:"granularity,omitempty" yaml:"granularity,omitempty"`
-	Legend            Legend      `json:"legend,omitzero" yaml:"legend,omitempty"`
-	Nodes             []Node      `json:"nodes" yaml:"nodes"`
-	Edges             []Edge      `json:"edges,omitempty" yaml:"edges,omitempty"`
-	Verify            *VerifySpec `json:"verify,omitempty" yaml:"verify,omitempty"`
-	AuxiliaryPaths    []string    `json:"auxiliary_paths,omitempty" yaml:"auxiliary_paths,omitempty"`
+	Granularity       string       `json:"granularity,omitempty" yaml:"granularity,omitempty"`
+	Legend            Legend       `json:"legend,omitzero" yaml:"legend,omitempty"`
+	Nodes             []Node       `json:"nodes" yaml:"nodes"`
+	Edges             []Edge       `json:"edges,omitempty" yaml:"edges,omitempty"`
+	Verify            *VerifySpec  `json:"verify,omitempty" yaml:"verify,omitempty"`
+	AuxiliaryPaths    []string     `json:"auxiliary_paths,omitempty" yaml:"auxiliary_paths,omitempty"`
+	Dependencies      []Dependency `json:"dependencies,omitempty" yaml:"dependencies,omitempty"`
 	sourceDiagnostics []Diagnostic
 	rootFile          string
 	sourceFiles       []string
 	nodeSources       map[string]string
 	subtreeShards     map[string][]string
 	shardParents      map[string]string
+	depsFile          string
+	depsDeclared      bool
+}
+
+// DependencyDocument is the strict schema of .cc-topology/dependencies.json.
+type DependencyDocument struct {
+	Dependencies []Dependency `json:"dependencies" yaml:"dependencies"`
+}
+
+// Dependency records one direct runtime or external dependency of the project.
+type Dependency struct {
+	ID           string   `json:"id" yaml:"id"`
+	Kind         string   `json:"kind" yaml:"kind"`
+	Name         string   `json:"name" yaml:"name"`
+	Version      string   `json:"version,omitempty" yaml:"version,omitempty"`
+	Phase        string   `json:"phase,omitempty" yaml:"phase,omitempty"`
+	Platforms    []string `json:"platforms,omitempty" yaml:"platforms,omitempty"`
+	Optional     bool     `json:"optional,omitempty" yaml:"optional,omitempty"`
+	Manifest     string   `json:"manifest,omitempty" yaml:"manifest,omitempty"`
+	Consumers    []string `json:"consumers,omitempty" yaml:"consumers,omitempty"`
+	Probeability string   `json:"probeability,omitempty" yaml:"probeability,omitempty"`
+	Note         string   `json:"note,omitempty" yaml:"note,omitempty"`
+}
+
+// DepsFile reports where dependencies were loaded from, or "" for an inline list.
+func (t *Topology) DepsFile() string {
+	if t == nil {
+		return ""
+	}
+	return t.depsFile
+}
+
+// DependenciesDeclared distinguishes an absent declaration from an explicitly
+// empty one, so dependency checks can skip legacy repositories without
+// treating an empty list as missing.
+func (t *Topology) DependenciesDeclared() bool {
+	return t != nil && (t.depsFile != "" || t.depsDeclared)
 }
 
 type LeafShard struct {
@@ -117,13 +157,14 @@ type ViewNode struct {
 }
 
 type Contract struct {
-	Node           Node     `json:"node"`
-	Nodes          []Node   `json:"nodes,omitempty"`
-	Neighbors      []Node   `json:"neighbors,omitempty"`
-	Edges          []Edge   `json:"edges,omitempty"`
-	AllowedPaths   []string `json:"allowed_paths"`
-	TopologyShards []string `json:"topology_shards,omitempty"`
-	TopologyLayout string   `json:"topology_layout,omitempty"`
-	TopologyPaths  []string `json:"topology_paths,omitempty"`
-	OtherShards    []string `json:"other_shards,omitempty"`
+	Node           Node         `json:"node"`
+	Nodes          []Node       `json:"nodes,omitempty"`
+	Neighbors      []Node       `json:"neighbors,omitempty"`
+	Edges          []Edge       `json:"edges,omitempty"`
+	AllowedPaths   []string     `json:"allowed_paths"`
+	TopologyShards []string     `json:"topology_shards,omitempty"`
+	TopologyLayout string       `json:"topology_layout,omitempty"`
+	TopologyPaths  []string     `json:"topology_paths,omitempty"`
+	OtherShards    []string     `json:"other_shards,omitempty"`
+	Dependencies   []Dependency `json:"dependencies,omitempty"`
 }

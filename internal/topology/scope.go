@@ -110,7 +110,7 @@ func (s *Scope) allowTopology(paths, blocked []string) {
 		s.otherShards[strings.ToLower(file)] = true
 	}
 	for _, name := range paths {
-		if name == DirJSONFile || name == DirYAMLFile || IsShardFile(strings.ReplaceAll(name, "*", "placeholder")) {
+		if name == DirJSONFile || name == DirYAMLFile || IsDepsFile(name) || IsShardFile(strings.ReplaceAll(name, "*", "placeholder")) {
 			if re, err := CompilePath(name); err == nil {
 				s.topologyPaths = append(s.topologyPaths, re)
 			}
@@ -136,6 +136,9 @@ func (t *Topology) otherShards(paths, shards []string) []string {
 
 func (t *Topology) taskTopologyPaths(ids []string) (paths, shards []string) {
 	paths = []string{t.RootFile()}
+	if deps := t.dependencyPath(); deps != "" {
+		paths = append(paths, deps)
+	}
 	for _, id := range ids {
 		shards = append(shards, t.SubtreeShards(id)...)
 		if file := t.SourceFile(id); IsShardFile(file) {

@@ -1,0 +1,118 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "cc-gateway dependencies",
+  "description": "Direct runtime and external dependencies for a repository. Store the document at .cc-topology/dependencies.json (or .cc-topology/dependencies.yaml). Only direct dependencies, system native libraries, external commands/services, and environment variables belong here.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "dependencies"
+  ],
+  "properties": {
+    "dependencies": {
+      "type": "array",
+      "maxItems": 4096,
+      "items": {
+        "$ref": "#/$defs/dependency"
+      }
+    }
+  },
+  "$defs": {
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    },
+    "dependency_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+    },
+    "dependency": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "name"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/dependency_id",
+          "description": "清单内唯一的稳定标识。"
+        },
+        "kind": {
+          "enum": [
+            "runtime",
+            "native_lib",
+            "library",
+            "cli",
+            "service",
+            "env"
+          ],
+          "description": "runtime 运行时、native_lib 系统动态库、library 第三方库、cli 外部命令、service 外部服务、env 环境变量。"
+        },
+        "name": {
+          "$ref": "#/$defs/text",
+          "description": "精确包名、DLL 名、命令名或环境变量名。"
+        },
+        "version": {
+          "type": "string",
+          "maxLength": 256,
+          "description": "精确版本或受支持的版本约束，如 1.25.0、v1.8.0、>=20。"
+        },
+        "phase": {
+          "enum": [
+            "runtime",
+            "build",
+            "dev",
+            "both"
+          ],
+          "description": "生效阶段，省略时视为 runtime。"
+        },
+        "platforms": {
+          "type": "array",
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "maxLength": 32,
+            "pattern": "^[a-z][a-z0-9_.-]*$"
+          },
+          "description": "规范小写平台名，如 windows、linux、darwin、unix；省略表示全平台。"
+        },
+        "optional": {
+          "type": "boolean",
+          "default": false
+        },
+        "manifest": {
+          "type": "string",
+          "maxLength": 512,
+          "pattern": "^(?!.*(?:^|/)(?:\\.{1,2}|\\.[gG][iI][tT])(?:/|$))[^/\\\\:\\r\\n]+(?:/[^/\\\\:\\r\\n]+)*$",
+          "description": "声明来源清单的相对路径，如 go.mod、package.json。"
+        },
+        "consumers": {
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "$ref": "#/$defs/dependency_id"
+          },
+          "description": "消费该依赖的拓扑节点 ID，必须存在于装配后的完整节点树中。"
+        },
+        "probeability": {
+          "enum": [
+            "local",
+            "platform_only",
+            "external_required",
+            "mock_only"
+          ],
+          "description": "本机可实测、仅特定平台、需要外部环境或只能 Mock 验证。"
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 2048
+        }
+      }
+    }
+  }
+}

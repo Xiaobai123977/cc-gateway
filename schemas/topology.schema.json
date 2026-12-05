@@ -37,6 +37,14 @@
       "items": {
         "$ref": "#/$defs/text"
       }
+    },
+    "dependencies": {
+      "description": "可选的运行环境与外部依赖清单。目录布局建议放在 .cc-topology/dependencies.json，单文件布局可内联；两种声明不能同时出现。",
+      "type": "array",
+      "maxItems": 4096,
+      "items": {
+        "$ref": "#/$defs/dependency"
+      }
     }
   },
   "$defs": {
@@ -249,6 +257,68 @@
         },
         "note": {
           "type": "string"
+        }
+      }
+    },
+    "dependency": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "name"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/text",
+          "maxLength": 512,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+        },
+        "kind": {
+          "enum": ["runtime", "native_lib", "library", "cli", "service", "env"]
+        },
+        "name": {
+          "$ref": "#/$defs/text"
+        },
+        "version": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "phase": {
+          "enum": ["runtime", "build", "dev", "both"]
+        },
+        "platforms": {
+          "type": "array",
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "maxLength": 32,
+            "pattern": "^[a-z][a-z0-9_.-]*$"
+          }
+        },
+        "optional": {
+          "type": "boolean",
+          "default": false
+        },
+        "manifest": {
+          "type": "string",
+          "maxLength": 512,
+          "pattern": "^(?!.*(?:^|/)(?:\\.{1,2}|\\.[gG][iI][tT])(?:/|$))[^/\\\\:\\r\\n]+(?:/[^/\\\\:\\r\\n]+)*$"
+        },
+        "consumers": {
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "$ref": "#/$defs/text"
+          }
+        },
+        "probeability": {
+          "enum": ["local", "platform_only", "external_required", "mock_only"]
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 2048
         }
       }
     },
