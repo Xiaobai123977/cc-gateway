@@ -58,21 +58,14 @@ func worker(ctx context.Context, tasks *manager.Manager, args WorkerArgs) (worke
 		if args.Interrupt || args.RedirectPrompt != "" {
 			return workerResult{}, errors.New("interrupt and redirect_prompt require an existing task_id")
 		}
-		task, err = tasks.StartContext(ctx, manager.StartRequest{Workdir: args.Workdir, Prompt: args.Prompt, Title: args.Title,
+		task, err = tasks.Start(ctx, manager.StartRequest{Workdir: args.Workdir, Prompt: args.Prompt, Title: args.Title,
 			PermissionMode: args.PermissionMode, MaxTurns: args.MaxTurns, SystemPrompt: args.SystemPrompt,
 			Isolate: args.Isolate, BaseBranch: args.BaseBranch, SymlinkPaths: args.SymlinkPaths, NodeID: args.NodeID, NodeIDs: args.NodeIDs})
 	case args.Interrupt:
 		if args.Prompt != "" {
 			return workerResult{}, errors.New("use redirect_prompt with interrupt: true")
 		}
-		var interrupted manager.InterruptResult
-		interrupted, err = tasks.Interrupt(ctx, args.ID, args.RedirectPrompt)
-		if err == nil {
-			var detail manager.Inspection
-			detail, err = tasks.Inspect(args.ID, 0)
-			task = detail.Task
-			task.Status = interrupted.Status
-		}
+		task, err = tasks.Interrupt(ctx, args.ID, args.RedirectPrompt)
 	default:
 		if args.RedirectPrompt != "" {
 			return workerResult{}, errors.New("redirect_prompt requires interrupt: true")
@@ -160,11 +153,11 @@ func wait(ctx context.Context, tasks *manager.Manager, req *sdk.CallToolRequest,
 			}
 		}()
 	}
-	result, err := tasks.WaitAny(ctx, ids, timeout)
+	result, err := tasks.Wait(ctx, ids, timeout)
 	if err != nil {
 		return nil, err
 	}
-	// WaitAny checks for completed rounds before delivering a timeout.
+	// Wait checks for completed rounds before delivering a timeout.
 	if result.TimedOut && keepaliveFirst {
 		return keepaliveResult{"keepalive", len(ids), ids, cacheKeepaliveNext}, nil
 	}

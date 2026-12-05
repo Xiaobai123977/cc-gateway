@@ -29,7 +29,7 @@ func TestMCPTopologyToolAndWorkerCLI(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	tasks, err := manager.NewWithData(mockClaude{}, "", t.TempDir())
+	tasks, err := manager.New(mockClaude{}, "", t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -15,7 +15,8 @@
             "arguments",
             "CLI.Run",
             "CLI.run",
-            "limitedText"
+            "limitedText",
+            "limitedText.Write"
           ]
         }
       ]
@@ -46,20 +47,6 @@
           ]
         }
       ]
-    },
-    {
-      "id": "claude-runner-runner-go-limitedtext-write",
-      "name": "limitedText.Write",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/runner/runner.go",
-          "symbols": [
-            "limitedText.Write",
-            "_"
-          ]
-        }
-      ]
     }
   ],
   "edges": [
@@ -78,6 +65,14 @@
       "layer": "data",
       "direction": "roundtrip",
       "label": "解析流式 JSON"
+    },
+    {
+      "id": "claude-runner-runner-cli->claude-runner-runner-process@control",
+      "from": "claude-runner-runner-cli",
+      "to": "claude-runner-runner-process",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "解析 CLI 路径并管理进程退出"
     }
   ]
 }

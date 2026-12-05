@@ -21,6 +21,20 @@ import (
 const workerHookSettings = `{"permissions":{"deny":["mcp__cc-gateway__*"]},"hooks":{"PreToolUse":[{"matcher":"Edit|Write|NotebookEdit","hooks":[{"type":"command","command":"\"$CC_GATEWAY_BIN\" worker check-hook","timeout":10}]}]}}`
 const workerDenySettings = `{"permissions":{"deny":["mcp__cc-gateway__*"]}}`
 
+func nonIsolatedSettings() (string, error) {
+	file, err := os.CreateTemp("", "cc-worker-settings-*.json")
+	if err != nil {
+		return "", err
+	}
+	name := filepath.Clean(file.Name())
+	_, err = file.WriteString(workerDenySettings)
+	if err := errors.Join(err, file.Close()); err != nil {
+		_ = os.Remove(name)
+		return "", err
+	}
+	return name, nil
+}
+
 func workerProtocol() string {
 	bash, ps := runner.WorkerCommands()
 	return "Gateway worker protocol. Use the prefix for your shell:\nBash: " + bash + "\nPowerShell: " + ps +

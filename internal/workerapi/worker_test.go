@@ -44,7 +44,7 @@ func TestWorkerTopologyEndpoint(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	executor := topologyWorker{requests: make(chan runner.Request, 1)}
-	tasks, err := manager.NewWithData(executor, "", t.TempDir())
+	tasks, err := manager.New(executor, "", t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestWorkerTopologyEndpoint(t *testing.T) {
 	mux := http.NewServeMux()
 	Register(mux, tasks)
 	tasks.ConfigureWorker("http://127.0.0.1:8765", "test-cc-gateway")
-	task, err := tasks.StartContext(ctx, manager.StartRequest{Workdir: dir, Prompt: "Query the fixture"})
+	task, err := tasks.Start(ctx, manager.StartRequest{Workdir: dir, Prompt: "Query the fixture"})
 	if err != nil {
 		t.Fatal(err)
 	}

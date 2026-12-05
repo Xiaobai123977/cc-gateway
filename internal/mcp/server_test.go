@@ -36,7 +36,7 @@ func (mockClaude) Run(_ context.Context, _ runner.Request, emit func(runner.Even
 }
 
 func TestStreamableHTTP(t *testing.T) {
-	tasks, err := manager.New(mockClaude{}, "")
+	tasks, err := manager.New(mockClaude{}, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +224,7 @@ func TestLocalPRThroughMCP(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 55*time.Second)
 	defer cancel()
 	executor := heldWorker{requests: make(chan runner.Request, 1), finish: make(chan error)}
-	tasks, err := manager.NewWithData(executor, "", dataDir)
+	tasks, err := manager.New(executor, "", dataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -369,7 +369,7 @@ func TestLocalPRThroughMCP(t *testing.T) {
 		t.Fatalf("wait before round exit: %+v", ping)
 	}
 	executor.finish <- nil
-	if completed, err := tasks.Wait(ctx, start.ID, 10*time.Second); err != nil || completed.Status != manager.Idle {
+	if completed, err := tasks.Wait(ctx, []string{start.ID}, 10*time.Second); err != nil || completed.Status != manager.Idle {
 		t.Fatalf("round did not finish: %+v, %v", completed, err)
 	}
 	var ready waitResult
@@ -439,7 +439,7 @@ func TestNonIsolatedTaskWorkerProtocolAndFullAnchorGate(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
 	executor := heldWorker{requests: make(chan runner.Request, 1), finish: make(chan error)}
-	tasks, err := manager.NewWithData(executor, "", t.TempDir())
+	tasks, err := manager.New(executor, "", t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -544,7 +544,7 @@ func TestNonIsolatedTaskWorkerProtocolAndFullAnchorGate(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
-	wait, err := tasks.Wait(ctx, started.ID, 5*time.Second)
+	wait, err := tasks.Wait(ctx, []string{started.ID}, 5*time.Second)
 	if err != nil || wait.Status != manager.Idle {
 		t.Fatalf("wait: %+v, %v", wait, err)
 	}
@@ -590,7 +590,7 @@ func TestWaitReturnsSummaryForUnsubmittedWorktree(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("create base commit: %v\n%s", err, out)
 	}
-	tasks, err := manager.New(mockClaude{}, "")
+	tasks, err := manager.New(mockClaude{}, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -616,7 +616,7 @@ func TestWaitSendsHeartbeatsAndReturnsOnFailure(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	executor := heldWorker{requests: make(chan runner.Request, 1), finish: make(chan error)}
-	tasks, err := manager.New(executor, "")
+	tasks, err := manager.New(executor, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -637,7 +637,7 @@ func TestWaitSendsHeartbeatsAndReturnsOnFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer client.Close()
-	task, err := tasks.Start(manager.StartRequest{Workdir: t.TempDir(), Prompt: "held"})
+	task, err := tasks.Start(ctx, manager.StartRequest{Workdir: t.TempDir(), Prompt: "held"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -687,7 +687,7 @@ func TestWaitSendsHeartbeatsAndReturnsOnFailure(t *testing.T) {
 
 func TestWaitCacheKeepalive(t *testing.T) {
 	executor := heldWorker{requests: make(chan runner.Request, 4), finish: make(chan error)}
-	tasks, err := manager.New(executor, "")
+	tasks, err := manager.New(executor, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -714,7 +714,7 @@ func TestWaitCacheKeepalive(t *testing.T) {
 	defer client.Close()
 	start := func() string {
 		t.Helper()
-		s, err := tasks.Start(manager.StartRequest{Workdir: t.TempDir(), Prompt: "held"})
+		s, err := tasks.Start(ctx, manager.StartRequest{Workdir: t.TempDir(), Prompt: "held"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -763,21 +763,21 @@ func TestWaitCacheKeepalive(t *testing.T) {
 
 func TestWaitPeekAndDisabledCacheKeepalive(t *testing.T) {
 	executor := heldWorker{requests: make(chan runner.Request, 2), finish: make(chan error)}
-	tasks, err := manager.New(executor, "")
+	tasks, err := manager.New(executor, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer tasks.Close()
-	task, err := tasks.Start(manager.StartRequest{Workdir: t.TempDir(), Prompt: "held"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	peer, err := tasks.Start(manager.StartRequest{Workdir: t.TempDir(), Prompt: "peer"})
-	if err != nil {
-		t.Fatal(err)
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	task, err := tasks.Start(ctx, manager.StartRequest{Workdir: t.TempDir(), Prompt: "held"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer, err := tasks.Start(ctx, manager.StartRequest{Workdir: t.TempDir(), Prompt: "peer"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for range 2 {
 		select {
 		case <-executor.requests:

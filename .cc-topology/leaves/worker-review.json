@@ -17,7 +17,8 @@
             "Manager.ConfigureWorker",
             "workerPathMask",
             "maskWorkerPath",
-            "Manager.WorkerDiagnostic"
+            "Manager.WorkerDiagnostic",
+            "nonIsolatedSettings"
           ]
         }
       ]

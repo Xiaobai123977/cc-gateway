@@ -95,9 +95,6 @@ func (m *Manager) replayHistory(f *os.File) error {
 			m.tasks[record.ID] = t
 		}
 		if record.Task != nil {
-			if t.Round != record.Task.Round {
-				t.actions = nil
-			}
 			t.Snapshot = *record.Task
 			if len(t.NodeIDs) == 0 && t.NodeID != "" {
 				t.NodeIDs = []string{t.NodeID}

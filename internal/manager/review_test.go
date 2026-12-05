@@ -81,7 +81,7 @@ func mergeAcknowledged(t *testing.T, m *Manager, ctx context.Context, id string,
 
 func isolated(t *testing.T, m *Manager, ctx context.Context, dir, id string) Snapshot {
 	t.Helper()
-	task, err := m.StartContext(ctx, StartRequest{Workdir: dir, Prompt: "Bound text", Isolate: id == "", NodeID: id})
+	task, err := m.Start(ctx, StartRequest{Workdir: dir, Prompt: "Bound text", Isolate: id == "", NodeID: id})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func doneRound(t *testing.T, m *Manager, ctx context.Context, task Snapshot, run
 	emitEvents(t, ctx, run, runner.Event{Kind: runner.Session, SessionID: "saved"},
 		runner.Event{Kind: runner.Result, Summary: "done"})
 	run.exit <- nil
-	result, err := m.Wait(ctx, task.ID, 2*time.Second)
+	result, err := m.Wait(ctx, []string{task.ID}, 2*time.Second)
 	if err != nil || result.Status != Idle {
 		t.Fatalf("wait: %+v %v", result, err)
 	}
@@ -192,7 +192,7 @@ func TestEmptyReasonRejected(t *testing.T) {
 func TestHandledInvalidatedOnTreeChange(t *testing.T) {
 	history := filepath.Join(t.TempDir(), "tasks.jsonl")
 	m, executor, ctx := fixture(t, history)
-	task, err := m.StartContext(ctx, StartRequest{Workdir: repoFixture(t, true), Prompt: "Test warning replay", NodeID: "alpha"})
+	task, err := m.Start(ctx, StartRequest{Workdir: repoFixture(t, true), Prompt: "Test warning replay", NodeID: "alpha"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +216,7 @@ func TestHandledInvalidatedOnTreeChange(t *testing.T) {
 		t.Fatalf("handled: %+v, %v", handled.WarningSummary, err)
 	}
 	m.Close()
-	reopened, err := New(executor, history)
+	reopened, err := New(executor, history, "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -64,7 +64,7 @@ func stream(w http.ResponseWriter, r *http.Request, tasks *manager.Manager) {
 	defer heartbeat.Stop()
 	for {
 		changed := tasks.Changes()
-		list := tasks.List("all")
+		list := tasks.List()
 		for i := range list {
 			list[i].FinalResult = ""
 		}

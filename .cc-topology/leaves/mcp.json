@@ -108,7 +108,7 @@
       "to": "task-manager-manager-lifecycle",
       "layer": "data",
       "direction": "roundtrip",
-      "label": "派发、续跑或中断任务轮次",
+      "label": "派发、续跑、中断或重定向任务轮次",
       "response": "任务状态与提交"
     },
     {

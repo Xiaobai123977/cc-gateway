@@ -25,7 +25,7 @@ func TestDirectoryShardWorkerScope(t *testing.T) {
 	put(t, repo, other, otherDoc)
 	gitTest(t, repo, "add", "-A")
 	gitTest(t, repo, "commit", "-m", "sharded topology")
-	task, err := m.StartContext(ctx, StartRequest{Workdir: repo, Prompt: "Scope fixture", NodeID: "alpha"})
+	task, err := m.Start(ctx, StartRequest{Workdir: repo, Prompt: "Scope fixture", NodeID: "alpha"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestWorkerHistoryRestoresScopeAndRejectsStaleSubmission(t *testing.T) {
 	}
 	m.ConfigureWorker("http://127.0.0.1:8000", bin)
 	repo := repoFixture(t, true)
-	task, err := m.StartContext(ctx, StartRequest{Workdir: repo, Prompt: "Bound text", NodeID: "alpha"})
+	task, err := m.Start(ctx, StartRequest{Workdir: repo, Prompt: "Bound text", NodeID: "alpha"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestWorkerHistoryRestoresScopeAndRejectsStaleSubmission(t *testing.T) {
 	}
 	put(t, task.WorktreePath, "a_test.go", "package example\n")
 	doneRound(t, reopened, ctx, task, second)
-	wait, err := reopened.Wait(ctx, task.ID, 0)
+	wait, err := reopened.Wait(ctx, []string{task.ID}, 0)
 	if err != nil || wait.Submitted || wait.Submission != nil || wait.PRStatus == "submitted" {
 		t.Fatalf("stale submission still visible: %+v, %v", wait, err)
 	}
@@ -133,7 +133,7 @@ func TestNonIsolatedSubmissionBecomesStaleAfterEdit(t *testing.T) {
 	}
 	put(t, dir, "main.go", "package fixture\n\nfunc Changed() {}\n")
 	doneRound(t, m, ctx, snapshot, run)
-	result, err := m.Wait(ctx, snapshot.ID, 0)
+	result, err := m.Wait(ctx, []string{snapshot.ID}, 0)
 	if err != nil || result.Submitted || result.Submission != nil || result.PRStatus == "submitted" {
 		t.Fatalf("stale non-isolated submission still visible: %+v, %v", result, err)
 	}

@@ -1,6 +1,7 @@
 package manager
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -11,7 +12,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -24,13 +24,11 @@ import (
 
 type Status string
 
-const (
-	Queued  Status = "queued"
-	Running Status = "running"
-	Idle    Status = "idle"
-	Aborted Status = "aborted"
-	Failed  Status = "failed"
-)
+const Queued Status = "queued"
+const Running Status = "running"
+const Idle Status = "idle"
+const Aborted Status = "aborted"
+const Failed Status = "failed"
 
 func (s Status) Active() bool { return s == Queued || s == Running }
 
@@ -82,7 +80,6 @@ type WaitResult struct {
 	Snapshot
 	RecentActions []string    `json:"recent_actions"`
 	TimedOut      bool        `json:"timed_out"`
-	Hint          string      `json:"hint,omitempty"`
 	OtherTasks    []WaitTask  `json:"other_tasks,omitempty"`
 	Submission    *Submission `json:"submission,omitempty"`
 	workspace     *worktree.Workspace
@@ -151,7 +148,7 @@ type round struct {
 	done         chan struct{}
 	final        WaitResult
 	redirect     string
-	redirected   *bool
+	redirected   *Snapshot
 	interrupted  bool
 	resultSeen   bool
 	resultFailed bool
@@ -208,11 +205,10 @@ type Manager struct {
 	topologySources sourceCache
 }
 
-func New(executor Executor, historyPath string) (*Manager, error) {
-	return NewWithData(executor, historyPath, filepath.Join(os.TempDir(), "cc-gateway"))
-}
-
-func NewWithData(executor Executor, historyPath, dataDir string) (*Manager, error) {
+func New(executor Executor, historyPath, dataDir string) (*Manager, error) {
+	if dataDir == "" {
+		dataDir = filepath.Join(os.TempDir(), "cc-gateway")
+	}
 	m := &Manager{executor: executor, tasks: make(map[string]*task),
 		workdirs: make(map[string]map[*task]struct{}), changed: make(chan struct{}),
 		verifyLogs: filepath.Join(dataDir, "verify-logs")}
@@ -248,11 +244,7 @@ func validatePrompt(prompt string) error {
 	return nil
 }
 
-func (m *Manager) Start(req StartRequest) (Snapshot, error) {
-	return m.StartContext(context.Background(), req)
-}
-
-func (m *Manager) StartContext(ctx context.Context, req StartRequest) (Snapshot, error) {
+func (m *Manager) Start(ctx context.Context, req StartRequest) (Snapshot, error) {
 	if err := validatePrompt(req.Prompt); err != nil {
 		return Snapshot{}, err
 	}
@@ -517,13 +509,13 @@ func (m *Manager) execute(ctx context.Context, t *task, r *round, req runner.Req
 	r.final = t.waitResult(false)
 	m.completed++
 	r.finished = m.completed
-	close(r.done)
 	if r.redirect != "" && t.SessionID != "" && !m.closing {
 		t.maxTurns = 0
 		m.begin(t, r.redirect, Running)
-		warning := t.Concurrent
-		r.redirected = &warning
+		started := t.snapshot()
+		r.redirected = &started
 	}
+	close(r.done)
 }
 
 func (m *Manager) onEvent(t *task, r *round, e runner.Event) {
@@ -593,21 +585,25 @@ func (m *Manager) broadcast() {
 
 const WaitTaskLimit = 32
 
-func (m *Manager) WaitAny(ctx context.Context, ids []string, timeout time.Duration) (WaitResult, error) {
+func (m *Manager) Wait(ctx context.Context, ids []string, timeout time.Duration) (WaitResult, error) {
 	if len(ids) == 0 || len(ids) > WaitTaskLimit {
 		return WaitResult{}, fmt.Errorf("task_ids must contain 1 to %d task IDs", WaitTaskLimit)
 	}
-	if len(ids) == 1 {
-		return m.Wait(ctx, ids[0], timeout)
-	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	single := len(ids) == 1
 	tasks := make([]*task, 0, len(ids))
 	rounds := make(map[*task]*round, len(ids))
 	for _, id := range ids {
 		t, err := m.find(id)
 		if err != nil {
+			if single {
+				return WaitResult{}, err
+			}
 			return WaitResult{}, fmt.Errorf("task %q: %w", id, err)
+		}
+		if single && !t.Status.Active() {
+			return t.waitResult(false), nil
 		}
 		if _, duplicate := rounds[t]; duplicate {
 			return WaitResult{}, errors.New("task_ids contains a duplicate ID")
@@ -615,9 +611,13 @@ func (m *Manager) WaitAny(ctx context.Context, ids []string, timeout time.Durati
 		tasks = append(tasks, t)
 		rounds[t] = t.current
 	}
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
-	timedOut := false
+	var deadline <-chan time.Time
+	timedOut := timeout <= 0
+	if !timedOut {
+		timer := time.NewTimer(timeout)
+		defer timer.Stop()
+		deadline = timer.C
+	}
 	for {
 		var completed, active WaitResult
 		var first uint64
@@ -628,23 +628,20 @@ func (m *Manager) WaitAny(ctx context.Context, ids []string, timeout time.Durati
 			if r := rounds[t]; r != nil {
 				select {
 				case <-r.done:
-					if r != t.current {
+					if single || r != t.current {
 						view = r.final
 					}
 					finished = r.finished
 				default:
 				}
 			}
-			switch view.Status {
-			case Idle, Failed, Aborted:
+			if !view.Status.Active() {
 				if completed.ID == "" || finished < first ||
 					finished == first && view.FinishedAt.Before(completed.FinishedAt) {
 					completed, first = view, finished
 				}
-			default:
-				if active.ID == "" {
-					active = t.waitResult(true)
-				}
+			} else if timedOut && active.ID == "" {
+				active = t.waitResult(true)
 			}
 			others = append(others, WaitTask{ID: t.ID, Status: view.Status, Phase: view.Phase, CurrentTool: view.CurrentTool})
 		}
@@ -662,7 +659,7 @@ func (m *Manager) WaitAny(ctx context.Context, ids []string, timeout time.Durati
 		case <-ctx.Done():
 			m.mu.Lock()
 			return WaitResult{}, ctx.Err()
-		case <-timer.C:
+		case <-deadline:
 			timedOut = true
 		case <-changed:
 		}
@@ -690,9 +687,6 @@ func (t *task) waitResult(timedOut bool) WaitResult {
 	if !timedOut && !t.Cleaned {
 		result.workspace = t.workspace
 	}
-	if timedOut {
-		result.Hint = "Call wait again, or use worker with interrupt: true to stop or redirect the task."
-	}
 	return result
 }
 
@@ -706,63 +700,21 @@ func (m *Manager) WaitDiffStat(ctx context.Context, result WaitResult) string {
 	return m.git.DiffStat(ctx, *result.workspace)
 }
 
-func (m *Manager) Wait(ctx context.Context, id string, timeout time.Duration) (WaitResult, error) {
-	m.mu.Lock()
-	t, err := m.find(id)
-	if err != nil {
-		m.mu.Unlock()
-		return WaitResult{}, err
-	}
-	if !t.Status.Active() {
-		out := t.waitResult(false)
-		m.mu.Unlock()
-		return out, nil
-	}
-	r := t.current
-	m.mu.Unlock()
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return WaitResult{}, ctx.Err()
-	case <-r.done:
-		return r.final, nil
-	case <-timer.C:
-		m.mu.Lock()
-		defer m.mu.Unlock()
-		select {
-		case <-r.done:
-			return r.final, nil
-		default:
-			return t.waitResult(true), nil
-		}
-	}
-}
-
-type InterruptResult struct {
-	ID         string `json:"task_id"`
-	SessionID  string `json:"session_id,omitempty"`
-	Status     Status `json:"status"`
-	Redirected bool   `json:"redirected"`
-	Concurrent bool   `json:"concurrent_workdir_warning"`
-	Hint       string `json:"hint,omitempty"`
-}
-
-func (m *Manager) Interrupt(ctx context.Context, id, redirect string) (InterruptResult, error) {
+func (m *Manager) Interrupt(ctx context.Context, id, redirect string) (Snapshot, error) {
 	if redirect != "" {
 		if err := validatePrompt(redirect); err != nil {
-			return InterruptResult{}, err
+			return Snapshot{}, err
 		}
 	}
 	m.mu.Lock()
 	t, err := m.find(id)
 	if err != nil {
 		m.mu.Unlock()
-		return InterruptResult{}, err
+		return Snapshot{}, err
 	}
 	if m.closing || !t.Status.Active() || t.current.interrupted {
 		m.mu.Unlock()
-		return InterruptResult{}, errors.New("task is not available to interrupt")
+		return Snapshot{}, errors.New("task is not available to interrupt")
 	}
 	r := t.current
 	r.interrupted, r.redirect = true, redirect
@@ -771,36 +723,27 @@ func (m *Manager) Interrupt(ctx context.Context, id, redirect string) (Interrupt
 	m.mu.Unlock()
 	select {
 	case <-ctx.Done():
-		return InterruptResult{}, ctx.Err()
+		return Snapshot{}, ctx.Err()
 	case <-r.done:
-		m.mu.Lock()
-		defer m.mu.Unlock()
-		s := r.final.Snapshot
-		out := InterruptResult{ID: s.ID, SessionID: s.SessionID, Status: Aborted, Concurrent: s.Concurrent}
 		if r.redirected != nil {
-			out.Redirected, out.Status, out.Concurrent = true, Running, *r.redirected
-		} else if redirect != "" && s.SessionID == "" {
-			out.Hint = "Claude did not emit a session_id, so the task could not be redirected."
+			return *r.redirected, nil
 		}
-		return out, nil
+		return r.final.Snapshot, nil
 	}
 }
 
-func (m *Manager) List(filter string) []Snapshot {
+func (m *Manager) List() []Snapshot {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out := make([]Snapshot, 0, len(m.tasks))
 	for _, t := range m.tasks {
-		if filter == "active" && !t.Status.Active() || filter == "idle" && t.Status != Idle {
-			continue
-		}
 		out = append(out, t.snapshot())
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].CreatedAt.Equal(out[j].CreatedAt) {
-			return out[i].ID < out[j].ID
+	slices.SortFunc(out, func(a, b Snapshot) int {
+		if order := b.CreatedAt.Compare(a.CreatedAt); order != 0 {
+			return order
 		}
-		return out[i].CreatedAt.After(out[j].CreatedAt)
+		return cmp.Compare(a.ID, b.ID)
 	})
 	return out
 }

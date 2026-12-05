@@ -40,7 +40,7 @@ func serve(ctx context.Context, options serviceOptions) error {
 	if err != nil {
 		return err
 	}
-	tasks, err := manager.NewWithData(runner.CLI{Path: options.claude}, options.history, options.dataDir)
+	tasks, err := manager.New(runner.CLI{Path: options.claude}, options.history, options.dataDir)
 	if err != nil {
 		return err
 	}

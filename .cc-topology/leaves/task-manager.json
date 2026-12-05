@@ -3,7 +3,7 @@
   "nodes": [
     {
       "id": "task-manager-manager-model",
-      "name": "manager.go",
+      "name": "Snapshot / Task State",
       "kind": "symbol",
       "code_anchors": [
         {
@@ -18,21 +18,21 @@
             "Inspection",
             "StartRequest",
             "Executor",
-            "ring.add",
-            "ring.tail"
-          ],
-          "lines": [
-            [
-              27,
-              27
-            ]
+            "Queued",
+            "Running",
+            "Idle",
+            "Aborted",
+            "Failed",
+            "action",
+            "round",
+            "task"
           ]
         }
       ]
     },
     {
       "id": "task-manager-manager-lifecycle",
-      "name": "manager.go",
+      "name": "Manager.Start / Continue / Interrupt",
       "kind": "symbol",
       "code_anchors": [
         {
@@ -40,38 +40,40 @@
           "symbols": [
             "Manager",
             "New",
-            "NewWithData",
             "Manager.Start",
-            "Manager.StartContext",
             "Manager.Continue",
             "Manager.begin",
             "Manager.execute",
-            "Manager.Close"
+            "Manager.Close",
+            "Manager.Interrupt",
+            "workdirKey",
+            "turns",
+            "validatePrompt",
+            "Manager.find"
           ]
         }
       ]
     },
     {
       "id": "task-manager-manager-wait",
-      "name": "manager.go",
+      "name": "Manager.Wait / WaitDiffStat",
       "kind": "symbol",
       "code_anchors": [
         {
           "path": "internal/manager/manager.go",
           "symbols": [
             "Manager.Wait",
-            "Manager.WaitAny",
             "Manager.WaitDiffStat",
-            "Manager.Interrupt",
             "task.snapshot",
-            "task.waitResult"
+            "task.waitResult",
+            "WaitTaskLimit"
           ]
         }
       ]
     },
     {
       "id": "task-manager-manager-events",
-      "name": "manager.go",
+      "name": "Manager.onEvent / Inspect / List",
       "kind": "symbol",
       "code_anchors": [
         {
@@ -83,59 +85,11 @@
             "Manager.broadcast",
             "Manager.Changes",
             "Manager.List",
-            "Manager.Inspect"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "task-manager-manager-go-queued",
-      "name": "Queued",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/manager/manager.go",
-          "symbols": [
-            "Queued",
-            "Running",
-            "Idle",
-            "Aborted",
-            "Failed",
-            "EventLimit"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "task-manager-manager-go-ring",
-      "name": "ring",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/manager/manager.go",
-          "symbols": [
+            "Manager.Inspect",
             "ring",
-            "action",
-            "round",
-            "task",
-            "workdirKey",
-            "turns"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "task-manager-manager-go-validateprompt",
-      "name": "validatePrompt",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/manager/manager.go",
-          "symbols": [
-            "validatePrompt",
-            "Manager.find",
-            "WaitTaskLimit",
-            "InterruptResult"
+            "ring.add",
+            "ring.tail",
+            "EventLimit"
           ]
         }
       ]
@@ -156,7 +110,7 @@
       "to": "task-history-history-persist",
       "layer": "data",
       "direction": "roundtrip",
-      "label": "持久化或恢复任务"
+      "label": "追加任务事件与快照"
     },
     {
       "id": "task-manager->pr-manager@control#39",
@@ -165,6 +119,30 @@
       "layer": "control",
       "direction": "roundtrip",
       "label": "准备隔离任务"
+    },
+    {
+      "id": "task-manager-manager-lifecycle->task-history-history-replay@data",
+      "from": "task-manager-manager-lifecycle",
+      "to": "task-history-history-replay",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "启动时回放任务历史"
+    },
+    {
+      "id": "task-manager-manager-lifecycle->worker-review-worker-protocol@control",
+      "from": "task-manager-manager-lifecycle",
+      "to": "worker-review-worker-protocol",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "生成工作协议与临时权限配置"
+    },
+    {
+      "id": "task-manager-manager-wait->git-worktree-worktree-diff@data",
+      "from": "task-manager-manager-wait",
+      "to": "git-worktree-worktree-diff",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "读取完成轮次的工作树差异摘要"
     }
   ]
 }

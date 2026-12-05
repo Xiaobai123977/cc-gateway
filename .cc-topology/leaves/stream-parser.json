@@ -3,7 +3,7 @@
   "nodes": [
     {
       "id": "stream-parser-stream-events",
-      "name": "events.go",
+      "name": "Parse / Event",
       "kind": "symbol",
       "code_anchors": [
         {
@@ -13,12 +13,18 @@
             "Stats",
             "Event",
             "Clip",
-            "Parse"
+            "Parse",
+            "ResultLimit",
+            "block",
+            "message",
+            "message.UnmarshalJSON",
+            "envelope",
+            "emitTool"
           ],
           "lines": [
             [
               15,
-              15
+              25
             ]
           ]
         }
@@ -26,80 +32,37 @@
     },
     {
       "id": "stream-parser-stream-fragments",
-      "name": "events.go",
+      "name": "fragmentBatch / emitFragment",
       "kind": "symbol",
       "code_anchors": [
         {
           "path": "internal/runner/events.go",
           "symbols": [
-            "block",
-            "message.UnmarshalJSON",
-            "envelope",
+            "partialTool",
+            "fragmentBatch",
             "fragmentBatch.add",
             "fragmentBatch.flush",
             "fragmentBatch.flushLocked",
-            "emitFragment",
-            "emitTool"
+            "emitFragment"
           ],
           "lines": [
             [
               113,
-              113
+              116
             ]
           ]
         }
       ]
-    },
+    }
+  ],
+  "edges": [
     {
-      "id": "stream-parser-events-go-session",
-      "name": "Session",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/runner/events.go",
-          "symbols": [
-            "Session",
-            "Turn",
-            "Thinking",
-            "Text",
-            "ToolStart",
-            "ToolUpdate"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "stream-parser-events-go-toolend",
-      "name": "ToolEnd",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/runner/events.go",
-          "symbols": [
-            "ToolEnd",
-            "Result",
-            "Error",
-            "ResultLimit",
-            "message",
-            "partialTool"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "stream-parser-events-go-fragmentlimit",
-      "name": "fragmentLimit",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/runner/events.go",
-          "symbols": [
-            "fragmentLimit",
-            "fragmentDelay",
-            "fragmentBatch"
-          ]
-        }
-      ]
+      "id": "stream-parser-stream-events->stream-parser-stream-fragments@control",
+      "from": "stream-parser-stream-events",
+      "to": "stream-parser-stream-fragments",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "批处理流式文本和工具参数片段"
     }
   ]
 }

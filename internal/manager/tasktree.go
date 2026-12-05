@@ -9,7 +9,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"path/filepath"
 
 	"cc-gateway/internal/topology"
 )
@@ -102,18 +101,4 @@ func scanDirectory(ctx context.Context, name string) (directoryState, error) {
 	state.hash = fmt.Sprintf("sha256:%x", whole.Sum(nil))
 	state.withoutProbe = fmt.Sprintf("sha256:%x", withoutProbe.Sum(nil))
 	return state, err
-}
-
-func nonIsolatedSettings() (string, error) {
-	file, err := os.CreateTemp("", "cc-worker-settings-*.json")
-	if err != nil {
-		return "", err
-	}
-	name := filepath.Clean(file.Name())
-	_, err = file.WriteString(workerDenySettings)
-	if err := errors.Join(err, file.Close()); err != nil {
-		_ = os.Remove(name)
-		return "", err
-	}
-	return name, nil
 }

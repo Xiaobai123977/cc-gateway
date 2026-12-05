@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"strconv"
@@ -211,5 +210,3 @@ func (w *limitedText) Write(p []byte) (int, error) {
 	_, _ = w.Builder.Write(p[:min(len(p), 2048-w.Len())])
 	return len(p), nil
 }
-
-var _ io.Writer = (*limitedText)(nil)

@@ -20,7 +20,7 @@ func TestTopologyHTTPDepthAndValidation(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is required")
 	}
-	tasks, err := manager.New(nil, "")
+	tasks, err := manager.New(nil, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +121,7 @@ func TestTopologyHTTPProbeOverlayAndDefaultLegend(t *testing.T) {
 			{ID: "leaf", Name: "Leaf", Kind: "store", Summary: "Stores values", Probe: inline},
 		}},
 	})
-	tasks, err := manager.New(nil, "")
+	tasks, err := manager.New(nil, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +207,7 @@ func TestTopologyHTTPProjection(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, topology.JSONFile), data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	tasks, err := manager.New(nil, "")
+	tasks, err := manager.New(nil, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,7 +260,7 @@ func TestDirectoryTopologyHTTPNavigationAndSearch(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	tasks, err := manager.New(nil, "")
+	tasks, err := manager.New(nil, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

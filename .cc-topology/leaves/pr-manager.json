@@ -136,8 +136,7 @@
             "Manager.reviewTree",
             "Manager.checkReviewTree",
             "directoryState",
-            "scanDirectory",
-            "nonIsolatedSettings"
+            "scanDirectory"
           ]
         }
       ]

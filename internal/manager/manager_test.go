@@ -50,7 +50,7 @@ func fixture(t *testing.T, history string) (*Manager, mockRunner, context.Contex
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	t.Cleanup(cancel)
 	executor := make(mockRunner, 4)
-	m, err := New(executor, history)
+	m, err := New(executor, history, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func emitEvents(t *testing.T, ctx context.Context, r *mockRun, events ...runner.
 
 func startTask(t *testing.T, m *Manager, dir string) Snapshot {
 	t.Helper()
-	task, err := m.Start(StartRequest{Workdir: dir, Prompt: "Do work"})
+	task, err := m.Start(context.Background(), StartRequest{Workdir: dir, Prompt: "Do work"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,10 +93,10 @@ func startTask(t *testing.T, m *Manager, dir string) Snapshot {
 }
 
 func TestRejectInteractivePermissionMode(t *testing.T) {
-	m, _, _ := fixture(t, "")
-	task, err := m.Start(StartRequest{Workdir: t.TempDir(), Prompt: "Do work", PermissionMode: "default"})
+	m, _, ctx := fixture(t, "")
+	task, err := m.Start(ctx, StartRequest{Workdir: t.TempDir(), Prompt: "Do work", PermissionMode: "default"})
 	const want = `headless workers cannot use interactive permission_mode "default"; omit permission_mode to use "auto"`
-	if err == nil || err.Error() != want || task.ID != "" || len(m.List("all")) != 0 {
+	if err == nil || err.Error() != want || task.ID != "" || len(m.List()) != 0 {
 		t.Fatalf("start with interactive mode: %+v, %v", task, err)
 	}
 }
@@ -132,18 +132,18 @@ func TestLifecycleAndWorkdirWarning(t *testing.T) {
 	}
 	second := startTask(t, m, dir+string(os.PathSeparator)+".")
 	b := nextRun(t, ctx, executor)
-	if !second.Concurrent || len(m.List("active")) != 2 || len(m.List("idle")) != 0 {
+	if listed := m.List(); !second.Concurrent || len(listed) != 2 || listed[0].ID != second.ID || listed[1].ID != first.ID {
 		t.Fatalf("concurrent start: %+v", second)
 	}
 	emitEvents(t, ctx, a, runner.Event{Kind: runner.Session, SessionID: "saved"},
 		runner.Event{Kind: runner.Result, Summary: "done", Stats: runner.Stats{Turns: 2}})
 	a.exit <- nil
 	b.exit <- errors.New("unexpected exit")
-	done, err := m.Wait(ctx, first.ID, time.Second)
+	done, err := m.Wait(ctx, []string{first.ID}, time.Second)
 	if err != nil || done.Status != Idle || done.FinalResult != "done" || done.Turns != 2 || !done.Concurrent {
 		t.Fatalf("success: %+v, %v", done, err)
 	}
-	failed, err := m.Wait(ctx, second.ID, time.Second)
+	failed, err := m.Wait(ctx, []string{second.ID}, time.Second)
 	if err != nil || failed.Status != Failed || failed.Error != "unexpected exit" {
 		t.Fatalf("failure: %+v, %v", failed, err)
 	}
@@ -164,7 +164,7 @@ func TestLifecycleAndWorkdirWarning(t *testing.T) {
 	}
 	emitEvents(t, ctx, c, runner.Event{Kind: runner.Result})
 	c.exit <- nil
-	if wait, err := m.Wait(ctx, first.ID, time.Second); err != nil || wait.Status != Idle {
+	if wait, err := m.Wait(ctx, []string{first.ID}, time.Second); err != nil || wait.Status != Idle {
 		t.Fatalf("finish limited round: %+v, %v", wait, err)
 	}
 	if _, err := m.Continue(first.ID, "unlimited follow-up", nil); err != nil {
@@ -176,7 +176,7 @@ func TestLifecycleAndWorkdirWarning(t *testing.T) {
 	}
 }
 
-func TestTaskWaitAnyReturnsFirstCompleted(t *testing.T) {
+func TestWaitReturnsFirstCompletedTask(t *testing.T) {
 	m, executor, ctx := fixture(t, "")
 	a := startTask(t, m, t.TempDir())
 	ra := nextRun(t, ctx, executor)
@@ -188,7 +188,7 @@ func TestTaskWaitAnyReturnsFirstCompleted(t *testing.T) {
 	}
 	wait := make(chan response, 1)
 	go func() {
-		out, err := m.WaitAny(ctx, []string{a.ID, b.ID}, time.Second)
+		out, err := m.Wait(ctx, []string{a.ID, b.ID}, time.Second)
 		wait <- response{out, err}
 	}()
 	doneRound(t, m, ctx, b, rb)
@@ -202,7 +202,7 @@ func TestTaskWaitAnyReturnsFirstCompleted(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 	doneRound(t, m, ctx, a, ra)
-	ready, err := m.WaitAny(ctx, []string{a.ID, b.ID}, 0)
+	ready, err := m.Wait(ctx, []string{a.ID, b.ID}, 0)
 	if err != nil || ready.ID != b.ID || ready.TimedOut {
 		t.Fatalf("already completed: %+v, %v", ready, err)
 	}
@@ -218,21 +218,27 @@ func TestWaitTimeoutAndWake(t *testing.T) {
 			runner.Event{Kind: runner.ToolUpdate, ToolID: label, Tool: label + " args"})
 	}
 	emitEvents(t, ctx, r, runner.Event{Kind: runner.ToolEnd, ToolID: "Tool 4"})
-	progress, err := m.Wait(ctx, task.ID, 30*time.Millisecond)
+	progress, err := m.Wait(ctx, []string{task.ID}, 30*time.Millisecond)
 	if err != nil || !progress.TimedOut || progress.Status != Running || progress.Phase != "tool_use" ||
 		progress.CurrentTool != "Tool 3 args" || len(progress.RecentActions) != 3 || progress.RecentActions[0] != "Tool 2 args" {
 		t.Fatalf("progress: %+v, %v", progress, err)
 	}
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, err := m.Wait(cancelled, task.ID, time.Minute); err != context.Canceled {
+	for _, timeout := range []time.Duration{0, -time.Second} {
+		peek, err := m.Wait(cancelled, []string{task.ID}, timeout)
+		if err != nil || !peek.TimedOut || peek.ID != task.ID || peek.Status != Running {
+			t.Fatalf("peek with timeout %v: %+v, %v", timeout, peek, err)
+		}
+	}
+	if _, err := m.Wait(cancelled, []string{task.ID}, time.Minute); err != context.Canceled {
 		t.Fatalf("cancel: %v", err)
 	}
 	go func() {
 		r.events <- runner.Event{Kind: runner.Result, Summary: "done"}
 		r.exit <- nil
 	}()
-	done, err := m.Wait(ctx, task.ID, time.Minute)
+	done, err := m.Wait(ctx, []string{task.ID}, time.Minute)
 	if err != nil || done.TimedOut || done.Status != Idle || done.FinalResult != "done" {
 		t.Fatalf("wakeup: %+v, %v", done, err)
 	}
@@ -241,7 +247,7 @@ func TestWaitTimeoutAndWake(t *testing.T) {
 func TestInterruptAndRedirect(t *testing.T) {
 	m, executor, ctx := fixture(t, "")
 	limit := 5
-	task, err := m.Start(StartRequest{Workdir: t.TempDir(), Prompt: "Do work", PermissionMode: "plan", MaxTurns: &limit})
+	task, err := m.Start(ctx, StartRequest{Workdir: t.TempDir(), Prompt: "Do work", PermissionMode: "plan", MaxTurns: &limit})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +256,8 @@ func TestInterruptAndRedirect(t *testing.T) {
 	old := m.tasks[task.ID].current
 	m.mu.Unlock()
 	out, err := m.Interrupt(ctx, task.ID, "new scope")
-	if err != nil || !out.Redirected || out.Status != Running || out.SessionID != "session-on-stop" {
+	if err != nil || out.ID != task.ID || out.Workdir != task.Workdir || out.Round != task.Round+1 ||
+		out.Status != Running || out.SessionID != "session-on-stop" || !out.FinishedAt.IsZero() {
 		t.Fatalf("redirect: %+v, %v", out, err)
 	}
 	select {
@@ -267,7 +274,7 @@ func TestInterruptAndRedirect(t *testing.T) {
 		t.Fatalf("redirect process: %+v", b.req)
 	}
 	out, err = m.Interrupt(ctx, task.ID, "")
-	if err != nil || out.Status != Aborted || out.Redirected {
+	if err != nil || out.Status != Aborted || out.Round != task.Round+1 {
 		t.Fatalf("interrupt: %+v, %v", out, err)
 	}
 	if _, err := m.Interrupt(ctx, task.ID, "again"); err == nil {
@@ -286,7 +293,7 @@ func TestHistoryAndRing(t *testing.T) {
 	}
 	emitEvents(t, ctx, r, runner.Event{Kind: runner.Result, Summary: "terminal", Failed: true})
 	r.exit <- nil
-	wait, err := m.Wait(ctx, task.ID, time.Second)
+	wait, err := m.Wait(ctx, []string{task.ID}, time.Second)
 	if err != nil || wait.Status != Failed || wait.Error != "terminal" {
 		t.Fatalf("result: %+v, %v", wait, err)
 	}

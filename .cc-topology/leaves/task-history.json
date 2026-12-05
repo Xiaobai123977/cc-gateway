@@ -3,7 +3,7 @@
   "nodes": [
     {
       "id": "task-history-history-replay",
-      "name": "history.go",
+      "name": "Manager.loadHistory / replayHistory",
       "kind": "symbol",
       "code_anchors": [
         {
@@ -18,7 +18,7 @@
     },
     {
       "id": "task-history-history-persist",
-      "name": "history.go",
+      "name": "Manager.persist / persistDispositions",
       "kind": "symbol",
       "code_anchors": [
         {
