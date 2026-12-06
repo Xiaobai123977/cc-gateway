@@ -2,68 +2,98 @@
   "parent": "web-task-board",
   "nodes": [
     {
-      "id": "web-task-board-web-task-list",
-      "name": "app.js 任务列表与状态渲染",
-      "kind": "block",
+      "id": "web-task-board-overview",
+      "name": "架构全景与模块详情",
+      "kind": "symbol",
       "code_anchors": [
         {
-          "path": "internal/web/static/app.js"
+          "path": "internal/web/static/app.js",
+          "symbols": [
+            "renderGraph",
+            "drawEdges",
+            "selectModule",
+            "showTab"
+          ]
         }
       ]
     },
     {
-      "id": "web-task-board-web-task-detail",
-      "name": "app.js 任务详情与事件时间线",
-      "kind": "block",
+      "id": "web-task-board-ledger",
+      "name": "四象限账本与分页",
+      "kind": "symbol",
       "code_anchors": [
         {
-          "path": "internal/web/static/app.js"
+          "path": "internal/web/static/app.js",
+          "symbols": [
+            "loadCoverage"
+          ]
         }
       ]
     },
     {
-      "id": "web-task-board-web-task-gate",
-      "name": "app.js 告警与验收渲染",
-      "kind": "block",
+      "id": "web-task-board-task",
+      "name": "SSE 任务列表与验收日志",
+      "kind": "symbol",
       "code_anchors": [
         {
-          "path": "internal/web/static/app.js"
-        }
-      ]
-    },
-    {
-      "id": "web-task-board-web-task-stream",
-      "name": "app.js SSE 订阅与页面联动",
-      "kind": "block",
-      "code_anchors": [
-        {
-          "path": "internal/web/static/app.js"
+          "path": "internal/web/static/app.js",
+          "symbols": [
+            "renderTasks",
+            "renderTaskDetail"
+          ]
         }
       ]
     }
   ],
   "edges": [
     {
-      "id": "web-task-board->web-server@data#20",
-      "from": "web-task-board-web-task-stream",
+      "from": "browser-user",
+      "to": "web-task-board-overview",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "查看全景和模块详情"
+    },
+    {
+      "from": "web-server-web-static-shell",
+      "to": "web-task-board-overview",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "加载仪表盘脚本"
+    },
+    {
+      "from": "web-task-board-overview",
+      "to": "web-topology-api-web-topology-http",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "读取模块和连线"
+    },
+    {
+      "from": "web-task-board-overview",
+      "to": "web-task-board-ledger",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "按仓库切换账本"
+    },
+    {
+      "from": "web-task-board-ledger",
+      "to": "web-topology-api-web-topology-http",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "分页查询四象限"
+    },
+    {
+      "from": "web-task-board-task",
       "to": "web-server-web-sse-stream",
       "layer": "data",
       "direction": "roundtrip",
-      "label": "订阅快照与查询详情"
+      "label": "订阅任务快照"
     },
     {
-      "id": "web-task-board->web-topology-review@data#23",
-      "from": "web-task-board-web-task-stream",
-      "to": "web-topology-review-topology-inspector",
+      "from": "web-task-board-task",
+      "to": "web-server-web-static-shell",
       "layer": "data",
-      "label": "同步活跃任务"
-    },
-    {
-      "id": "browser-user->web-task-board@data#4",
-      "from": "browser-user",
-      "to": "web-task-board-web-task-list",
-      "layer": "data",
-      "label": "查看任务"
+      "direction": "roundtrip",
+      "label": "读取任务详情和验收日志"
     }
   ]
 }

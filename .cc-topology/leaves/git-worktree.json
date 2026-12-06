@@ -167,6 +167,13 @@
       "layer": "control",
       "direction": "roundtrip",
       "label": "使用快照暂存与共享路径排除规则"
+    },
+    {
+      "from": "git-worktree-worktree-create",
+      "to": "subprocess-process-tree",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "配置平台子进程窗口"
     }
   ]
 }

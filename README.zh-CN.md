@@ -5,7 +5,7 @@
 [![Software DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24788429.svg)](https://doi.org/10.5281/zenodo.24788429)
 [![Whitepaper DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24719357.svg)](https://doi.org/10.5281/zenodo.24719357)
 
-用 Go 编写的本地 Claude Code 任务网关。主 Agent 通过 MCP 异步派发 Claude Code CLI 任务，内嵌仪表盘用来查看任务、审阅仓库拓扑和记录批注。Windows 版带托盘，Linux 版提供静态二进制、安装脚本和 systemd 用户服务。
+用 Go 编写的本地 Claude Code 任务网关。主 Agent 通过 MCP 异步派发 Claude Code CLI 任务，内嵌仪表盘用来查看架构全景、四象限债务和任务验收日志。Windows 版带托盘，Linux 版提供静态二进制、安装脚本和 systemd 用户服务。
 
 ## 快速开始
 
@@ -174,7 +174,7 @@ claude mcp add --transport http cc-gateway http://127.0.0.1:8765/mcp
 
 | 工具 | 参数 | 行为 |
 | --- | --- | --- |
-| `topology` | `workdir` 和 `task_id` 任选其一；可选 `mode`、`node_id`、`depth`、`path`、`line`、`symbol`、`query`、`limit`、`offset`。 | 默认返回深度为 1 的浅层骨架（最大 3）。用 `node` 下钻、`lookup` 查归属、`coverage` 分页查缺口。`limit` 默认 20，最大 50。 |
+| `topology` | `workdir` 和 `task_id` 任选其一；可选 `mode`、`node_id`、`depth`、`path`、`line`、`symbol`、`query`、`quadrant`、`limit`、`offset`。 | 默认返回前两层架构骨架（最大 3）。用 `node` 下钻、`lookup` 查归属、`coverage` 分页查缺口。`limit` 默认 20，最大 50。 |
 | `worker` | 新建传 `workdir`、`prompt`，可选 `node_ids`、`isolate`、`base_branch`、`symlink_paths`、`title`、`permission_mode`、`max_turns`、`system_prompt`。 | 省略 `task_id` 或传 `new` 可异步启动。已有任务传 `task_id` 和 `prompt` 续跑，或传 `interrupt: true` 中断。可用 `redirect_prompt` 在中断后续跑。 |
 | `wait` | `task_id` 或最多 32 个 `task_ids`。即时巡检用 `peek: true`。 | 最长等待 600 秒，每 18 秒发送协议心跳。最早结束的轮次返回提交摘要，并按需附带最多 1 KiB 的 `diff_stat`。 |
 | `verify` | `task_id`，可选 `force_rerun`、`extra_commands`、`verify_steps`、`approve_verify_change`。 | 检查当前工作树，返回阻断债务与步骤结果。 |
@@ -194,7 +194,7 @@ claude mcp add --transport http cc-gateway http://127.0.0.1:8765/mcp
 
 把 JSON 架构骨架提交到 `.cc-topology/topology.json`，模块分片放进 `.cc-topology/leaves/`，用 `parent` 指向骨架节点。锚点以仓库为根，用斜杠分隔。`*` 和 `?` 匹配一个路径段，`**` 可跨目录。 [骨架 Schema](schemas/topology.schema.json) · [分片 Schema](schemas/topology-shard.schema.json) · [拓扑示例](examples/topology.example.json)
 
-在仪表盘点「拓扑」并输入仓库目录。只有合法拓扑加载成功时，当前浏览器才会在 localStorage 中新增或置顶仓库记录。点击最近仓库标签可重新加载，点击 × 可移除记录。
+在「架构全景」输入仓库目录，查看一二级模块、依赖关系和归属文件数。点击模块查看职责、约束、实测记录和外部依赖。
 
 拓扑以 `nodes` 声明卡片，在分片的 `edges` 中记录核心运行时连线。用 `auxiliary_paths` 登记仓库外围文件，用 `.cc-topology/dependencies.json` 记录外部依赖。
 
@@ -204,7 +204,7 @@ claude mcp add --transport http cc-gateway http://127.0.0.1:8765/mcp
 
 拓扑诊断提示链路断头、悬空引用和未覆盖的配套文件等问题。实测记录写入 `.cc-topology/probe.json`，在 `nodes` 下按节点 ID 保存状态和备注，仪表盘会叠加展示。 [台账 Schema](./schemas/probe.schema.json)
 
-画布一次展示一层并自动聚合跨子树连线。用「下钻」和面包屑切换层级，点击汇总边查看底层连线。节点血缘高亮沿开启的图层追踪。拖动节点后的坐标和批注分别按仓库保存在当前浏览器，可在批注篮中定位、删除和复制。把导出的语义坐标交给加载了 [cc-orchestrator Skill](skills/cc-orchestrator/SKILL.md) 的主 Agent，即可按拓扑契约定位代码。
+「债务账本」支持按四象限查找不可达或未归属文件，并展示断锚点和断符号。「任务与验收」通过 SSE 更新任务，展示改动模块、读取量和完整验收日志。
 
 `node_ids` 可联合绑定多个节点，兼容原有的 `node_id`。绑定节点和分片用于导航。超过 16 KiB 预算时，网关裁剪上下文并在派发结果中提示。
 

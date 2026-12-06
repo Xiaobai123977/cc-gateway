@@ -23,13 +23,50 @@ type TopologyQueryResult struct {
 }
 
 type CoveragePage struct {
-	UnownedFiles int              `json:"unowned_files"`
-	Total        int              `json:"total"`
-	Gaps         []gate.DebtEntry `json:"gaps"`
-	Quadrants    map[string]int   `json:"quadrants"`
-	Limit        int              `json:"limit"`
-	Offset       int              `json:"offset"`
-	NextOffset   int              `json:"next_offset,omitempty"`
+	Quadrant     string                  `json:"quadrant"`
+	Files        []gate.FileReachability `json:"files,omitempty"`
+	DebtCount    int                     `json:"debt_count"`
+	UnownedFiles int                     `json:"unowned_files"`
+	Total        int                     `json:"total"`
+	Gaps         []gate.DebtEntry        `json:"gaps"`
+	Quadrants    map[string]int          `json:"quadrants"`
+	Limit        int                     `json:"limit"`
+	Offset       int                     `json:"offset"`
+	NextOffset   int                     `json:"next_offset,omitempty"`
+}
+
+func (m *Manager) TopologyOverview(ctx context.Context, dir string) (topology.Overview, error) {
+	dir, err := resolveWorkdir(dir)
+	if err != nil {
+		return topology.Overview{}, err
+	}
+	target := taskTree{root: dir}
+	if root, err := m.git.CheckoutRoot(ctx, dir); err == nil {
+		target = taskTree{root: root, git: true}
+	}
+	index, err := m.topologyIndex.Load(target.root)
+	if err != nil {
+		return topology.Overview{}, err
+	}
+	files, err := m.topologyFiles(ctx, target)
+	if err != nil {
+		return topology.Overview{}, err
+	}
+	root, err := os.OpenRoot(target.root)
+	if err != nil {
+		return topology.Overview{}, err
+	}
+	defer root.Close()
+	regular := files[:0]
+	for _, file := range files {
+		if err := ctx.Err(); err != nil {
+			return topology.Overview{}, err
+		}
+		if info, err := root.Lstat(file); err == nil && info.Mode().IsRegular() {
+			regular = append(regular, file)
+		}
+	}
+	return index.Overview(regular), nil
 }
 
 func (m *Manager) QueryTopology(ctx context.Context, options topology.QueryOptions) (TopologyQueryResult, error) {
@@ -148,7 +185,9 @@ func (m *Manager) topologyOccupancy(root string) map[string]bool {
 }
 
 func (m *Manager) topologyCoverage(ctx context.Context, target taskTree, tree *topology.Topology, options topology.QueryOptions) (*CoveragePage, error) {
-	page := &CoveragePage{Gaps: []gate.DebtEntry{}, Quadrants: make(map[string]int), Limit: options.Limit, Offset: options.Offset}
+	page := &CoveragePage{Quadrant: options.Quadrant, Gaps: []gate.DebtEntry{},
+		Quadrants: map[string]int{"healthy": 0, "dead_unowned": 0, "dead_owned": 0, "unowned_active": 0},
+		Limit:     options.Limit, Offset: options.Offset}
 	files, err := m.topologyFiles(ctx, target)
 	if err != nil {
 		return nil, err
@@ -164,6 +203,46 @@ func (m *Manager) topologyCoverage(ctx context.Context, target taskTree, tree *t
 		if item.Kind == "unowned_file" {
 			page.UnownedFiles++
 		}
+	}
+	page.DebtCount = len(ledger.Entries)
+	if options.Quadrant != "all" {
+		var files []gate.FileReachability
+		for _, item := range ledger.Files {
+			if item.Quadrant == options.Quadrant {
+				files = append(files, item)
+			}
+		}
+		page.Total = len(files)
+		first := min(options.Offset, page.Total)
+		paths := make(map[string]bool)
+		remaining := 12 << 10
+		for _, item := range files[first : first+min(options.Limit, page.Total-first)] {
+			encoded, _ := json.Marshal(item)
+			remaining -= len(encoded) + 1
+			if remaining < 0 {
+				break
+			}
+			page.Files = append(page.Files, item)
+			paths[item.Path] = true
+		}
+		if len(page.Files) == 0 && first != page.Total {
+			return nil, errors.New("coverage file exceeds the query response size limit")
+		}
+		if next := first + len(page.Files); next < page.Total {
+			page.NextOffset = next
+		}
+		remaining = 12 << 10
+		for _, gap := range ledger.Entries {
+			if paths[gap.Path] {
+				encoded, _ := json.Marshal(gap)
+				remaining -= len(encoded) + 1
+				if remaining < 0 {
+					break
+				}
+				page.Gaps = append(page.Gaps, gap)
+			}
+		}
+		return page, nil
 	}
 	result := ledger.Entries
 	page.Total = len(result)

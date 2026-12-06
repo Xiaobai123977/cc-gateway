@@ -18,7 +18,7 @@ var static embed.FS
 func Register(mux *http.ServeMux, tasks *manager.Manager) {
 	assets, _ := fs.Sub(static, "static")
 	files := http.FileServerFS(assets)
-	for _, path := range []string{"/{$}", "/style.css", "/app.js", "/topology.css", "/topology.js", "/topology_canvas.js", "/topology_inspector.js", "/topology_storage.js"} {
+	for _, path := range []string{"/{$}", "/style.css", "/app.js"} {
 		mux.Handle("GET "+path, files)
 	}
 	mux.HandleFunc("GET /api/tasks/{id}", func(w http.ResponseWriter, r *http.Request) {

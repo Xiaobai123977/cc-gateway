@@ -2,14 +2,10 @@ package topology
 
 import (
 	"cmp"
-	"fmt"
-	"io/fs"
-	"os"
 	"regexp"
 	"slices"
 	"sort"
 	"strings"
-	"sync"
 )
 
 type PathBinding struct {
@@ -52,22 +48,18 @@ type Index struct {
 	// DepsByNode maps a consumer node ID to dependency indexes in declaration order.
 	DepsByNode map[string][]int
 
-	tree              *Topology
-	positions         map[string]int
-	nodes             []indexedNode
-	globalDeps        []int
-	levels            [][]int
-	globs             map[string][]*indexGlob
-	stats             IndexStats
-	edges             []indexedEdge
-	edgeStarts        []int
-	edgeNumbers       []int
-	rootProjection    []indexProjectedEdge
-	rootEdgesCapped   bool
-	diagnosticsOnce   sync.Once
-	diagnostics       []Diagnostic
-	legend            Legend
-	rootWebProjection Projection
+	tree            *Topology
+	positions       map[string]int
+	nodes           []indexedNode
+	globalDeps      []int
+	levels          [][]int
+	globs           map[string][]*indexGlob
+	stats           IndexStats
+	edges           []indexedEdge
+	edgeStarts      []int
+	edgeNumbers     []int
+	rootProjection  []indexProjectedEdge
+	rootEdgesCapped bool
 }
 
 func NewIndex(tree *Topology) *Index {
@@ -130,8 +122,6 @@ func NewIndex(tree *Topology) *Index {
 	}
 	idx.indexDependencies()
 	idx.indexEdges()
-	idx.legend = tree.EffectiveLegend()
-	idx.rootWebProjection = idx.webProjection("", -1, 0, len(idx.nodes))
 	idx.rootProjection, idx.rootEdgesCapped = idx.projectEdges(-1, 1, maxQueryLimit)
 	return idx
 }
@@ -203,206 +193,6 @@ func (idx *Index) SubtreeDeps(nodeID string) []Dependency {
 		out = append(out, deps[number])
 	}
 	return out
-}
-
-func (idx *Index) Legend() Legend { return idx.legend }
-
-func (idx *Index) WebProjection(id string) (Projection, error) {
-	if id == "" {
-		return idx.rootWebProjection, nil
-	}
-	parent := idx.position(id)
-	if parent < 0 {
-		return Projection{}, fmt.Errorf("unknown node %q", id)
-	}
-	return idx.webProjection(id, parent, parent+1, idx.nodes[parent].end), nil
-}
-
-func (idx *Index) webProjection(id string, parent, start, end int) Projection {
-	return projectLevel(id, idx.ByID, func(id string) (string, bool) {
-		pos := idx.position(id)
-		if pos < start || pos >= end {
-			return "", false
-		}
-		if parent < 0 {
-			return idx.nodes[idx.nodes[pos].top].node.ID, true
-		}
-		for idx.nodes[pos].parent != parent {
-			pos = idx.nodes[pos].parent
-		}
-		return idx.nodes[pos].node.ID, true
-	}, func(visit func(int, Edge)) {
-		idx.visitEdges(start, end, func(number int) bool {
-			visit(number, idx.tree.Edges[number])
-			return true
-		})
-	})
-}
-
-// ViewDiagnostics retains graph diagnostics for the lifetime of this index.
-// Repository-dependent diagnostics are refreshed separately.
-func (idx *Index) ViewDiagnostics(root, id string, depth int) []Diagnostic {
-	idx.diagnosticsOnce.Do(func() { idx.diagnostics = Diagnose(idx.tree, "") })
-	parent := idx.position(id)
-	start, end, lastDepth := 0, len(idx.nodes), depth
-	if parent >= 0 {
-		start, end, lastDepth = parent, idx.nodes[parent].end, idx.nodes[parent].depth+depth
-	}
-	inView := func(pos int) bool { return start <= pos && pos < end && idx.nodes[pos].depth <= lastDepth }
-	out := make([]Diagnostic, 0, len(idx.diagnostics))
-	for _, diagnostic := range idx.diagnostics {
-		if pos := idx.position(diagnostic.NodeID); depth != MaxDepth && pos >= 0 && !inView(pos) {
-			continue
-		}
-		out = append(out, diagnostic)
-	}
-	var visible []string
-	hasAnchors := false
-	for pos := start; pos < end; {
-		entry := idx.nodes[pos]
-		if idx.ByID[entry.node.ID] != nil {
-			visible = append(visible, entry.node.ID)
-			hasAnchors = hasAnchors || len(entry.node.Anchors) != 0
-		}
-		if entry.depth >= lastDepth {
-			pos = entry.end
-		} else {
-			pos++
-		}
-	}
-	if !hasAnchors {
-		return out
-	}
-	slices.Sort(visible)
-	visible = slices.Compact(visible)
-	out = append(out, siblingDiagnostics(idx.tree, idx.ByID, visible, root)...)
-	dir, err := os.OpenRoot(root)
-	if err != nil {
-		return out
-	}
-	defer dir.Close()
-	for _, id := range visible {
-		node := idx.ByID[id]
-		if node == nil {
-			continue
-		}
-		for _, anchor := range node.Anchors {
-			if strings.ContainsAny(anchor.Path, "*?") || strings.HasSuffix(anchor.Path, "/") || !ValidateRelative(anchor.Path) {
-				continue
-			}
-			if stat, err := fs.Stat(dir.FS(), anchor.Path); err != nil || !stat.Mode().IsRegular() {
-				out = append(out, Diagnostic{Code: "unmatched_anchor", NodeID: node.ID, Target: node.ID, Message: "anchor has no matching regular file", Paths: []string{anchor.Path}})
-			}
-		}
-	}
-	return out
-}
-
-func (idx *Index) View(id string, depth int, occupied func(string) bool) ([]ViewNode, *ViewNode, []NodeRef, error) {
-	var visit func(*Node, int) ViewNode
-	visit = func(node *Node, remaining int) ViewNode {
-		pos := idx.position(node.ID)
-		entry := idx.nodes[pos]
-		view := ViewNode{Node: brief(node), HasChildren: len(node.Children) > 0, ChildCount: len(node.Children),
-			LeafCount: entry.leaves, SourceFile: idx.tree.SourceFile(node.ID), Shards: idx.nodeShards(node.ID),
-			Isolated: idx.edgeStarts[entry.end] == idx.edgeStarts[pos]}
-		view.Upstream, view.Downstream = idx.viewNeighbors(pos)
-		view.Occupied = occupied != nil && occupied(node.ID)
-		if remaining > 1 {
-			for i := range node.Children {
-				if idx.position(node.Children[i].ID) >= 0 {
-					view.Children = append(view.Children, visit(&node.Children[i], remaining-1))
-				}
-			}
-		}
-		return view
-	}
-	list := idx.tree.Nodes
-	var self *ViewNode
-	var ancestors []NodeRef
-	if id != "" {
-		pos := idx.position(id)
-		if pos < 0 {
-			return nil, nil, nil, fmt.Errorf("unknown node %q", id)
-		}
-		node := idx.nodes[pos].node
-		view := visit(node, 1)
-		self = &view
-		ancestors = idx.Ancestors(id)
-		list = node.Children
-	}
-	out := make([]ViewNode, 0, len(list))
-	for i := range list {
-		if idx.position(list[i].ID) >= 0 {
-			out = append(out, visit(&list[i], depth))
-		}
-	}
-	return out, self, ancestors, nil
-}
-
-func (idx *Index) viewNeighbors(pos int) (upstream, downstream []NodeRef) {
-	in, out := make(map[string]NodeRef), make(map[string]NodeRef)
-	node := idx.nodes[pos].node
-	idx.visitEdges(pos, pos+1, func(number int) bool {
-		edge := idx.tree.Edges[number]
-		add := func(refs map[string]NodeRef, id string) {
-			ref := externalRef(id)
-			if peer := idx.ByID[id]; peer != nil {
-				ref = NodeRef{peer.ID, peer.Name, peer.Kind}
-			}
-			refs[id] = ref
-		}
-		if edge.From == node.ID {
-			add(out, edge.To)
-			if edge.Direction == "roundtrip" {
-				add(in, edge.To)
-			}
-		}
-		if edge.To == node.ID {
-			add(in, edge.From)
-			if edge.Direction == "roundtrip" {
-				add(out, edge.From)
-			}
-		}
-		return true
-	})
-	for _, ref := range in {
-		upstream = append(upstream, ref)
-	}
-	for _, ref := range out {
-		downstream = append(downstream, ref)
-	}
-	byID := func(a, b NodeRef) int { return strings.Compare(a.ID, b.ID) }
-	slices.SortFunc(upstream, byID)
-	slices.SortFunc(downstream, byID)
-	return upstream, downstream
-}
-
-func (idx *Index) ViewEdges(id string) ([]Edge, map[string]NodeRef, map[string]bool) {
-	start, end := 0, len(idx.nodes)
-	if pos := idx.position(id); pos >= 0 {
-		start, end = pos, idx.nodes[pos].end
-	}
-	peers := make(map[string]NodeRef)
-	inside := make(map[string]bool)
-	var edges []Edge
-	idx.visitEdges(start, end, func(number int) bool {
-		edge := idx.tree.Edges[number].withDefaults(number)
-		edges = append(edges, edge)
-		for _, endpoint := range []string{edge.From, edge.To} {
-			if pos := idx.position(endpoint); pos >= 0 {
-				node := idx.nodes[pos].node
-				peers[endpoint] = NodeRef{node.ID, node.Name, node.Kind}
-				if start <= pos && pos < end {
-					inside[endpoint] = true
-				}
-			} else {
-				peers[endpoint] = externalRef(endpoint)
-			}
-		}
-		return true
-	})
-	return edges, peers, inside
 }
 
 func (idx *Index) nodeShards(id string) []string {

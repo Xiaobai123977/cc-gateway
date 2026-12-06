@@ -22,23 +22,15 @@
     },
     "web-server": {
       "status": "probed",
-      "note": "Chromium 通过临时回环网关加载内嵌页面和拆分后的拓扑脚本。任务看板此前已实测 GET /api/events 返回 text/event-stream 和 tasks 事件。"
+      "note": "回环服务测试覆盖内嵌页面与 SSE 任务快照。"
     },
     "web-task-board": {
       "status": "probed",
-      "note": "独立实例实测 GET /api/events，首个 SSE 消息为 event: tasks、data: []，对应空任务列表。"
+      "note": "回环 SSE 测试覆盖 tasks 快照，四象限分页与模块详情由 HTTP 集成测试覆盖。"
     },
     "web-topology-api": {
       "status": "probed",
-      "note": "Windows 临时网关实测目录拓扑显示有效，展开 Git 工作树节点返回合入叶子，反查 mergeCandidate 返回 Git 工作树分片。"
-    },
-    "web-topology-review": {
-      "status": "probed",
-      "note": "Chromium 在临时网关加载仓库拓扑，并按系统动态库筛选依赖，显示 kernel32.dll。"
-    },
-    "web-review-storage": {
-      "status": "probed",
-      "note": "Chromium 实测合法仓库写入 localStorage，重开置顶并更新时间，无效拓扑不入列，刷新后保留，移除后刷新仍生效。"
+      "note": "HTTP 测试验证两层全景、归属文件计数、实测和依赖展示、符号定位以及四象限分页。"
     },
     "claude-runner": {
       "status": "probed",
@@ -62,7 +54,11 @@
     },
     "drift-gate": {
       "status": "probed",
-      "note": "本仓库 TestRepositoryTopologyAnchors 通过，结构、锚点、文件和实质代码覆盖检查零告警。Go、JavaScript、Rust 和 Python 的依赖清单由扫描器回归用例验证。"
+      "note": "自举拓扑验收检查结构、文件归属、真实符号和静态引用可达性。回归用例覆盖 Go 版本子目录和分离方法声明。"
+    },
+    "access": {
+      "status": "probed",
+      "note": "本地回环服务覆盖 MCP 五工具、两层仓库全景、四象限查询和 SSE 任务流。"
     }
   }
 }

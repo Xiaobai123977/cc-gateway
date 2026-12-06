@@ -3,30 +3,16 @@
   "nodes": [
     {
       "id": "web-topology-api-web-topology-http",
-      "name": "topology.go",
+      "name": "全景、模块详情与账本路由",
       "kind": "symbol",
       "code_anchors": [
         {
           "path": "internal/web/topology.go",
           "symbols": [
             "registerTopology",
+            "queryInt",
             "writeTopologyJSON",
-            "writeTopologyError",
-            "queryInt"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "web-topology-api-web-probe-overlay",
-      "name": "探测台账叠加",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/web/topology.go",
-          "symbols": [
-            "readProbeNotes",
-            "overlayProbeNotes"
+            "writeTopologyError"
           ]
         }
       ]
@@ -34,29 +20,18 @@
   ],
   "edges": [
     {
-      "id": "web-topology-api->pr-manager@control#25",
-      "from": "web-topology-api-web-topology-http",
-      "to": "pr-manager-pr-topology-view",
-      "layer": "control",
-      "direction": "roundtrip",
-      "label": "按层读取本地拓扑视图"
-    },
-    {
-      "id": "web-topology-api-web-topology-http->topology-query-topo-query-entry@control",
       "from": "web-topology-api-web-topology-http",
       "to": "topology-query-topo-query-entry",
-      "layer": "control",
-      "direction": "roundtrip",
-      "label": "搜索与依赖接口分页查询索引",
-      "response": "匹配叶子、祖先链、依赖与来源分片"
-    },
-    {
-      "from": "web-topology-api-web-probe-overlay",
-      "to": "topology-file-probe-ledger",
       "layer": "data",
       "direction": "roundtrip",
-      "label": "读取仓库探测旁路记录",
-      "id": "web-topology-api-web-probe-overlay->topology-file-probe-ledger@data"
+      "label": "读取架构和详情"
+    },
+    {
+      "from": "web-topology-api-web-topology-http",
+      "to": "topology-query-topo-query-coverage",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "按四象限分页"
     }
   ]
 }

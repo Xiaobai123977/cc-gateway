@@ -53,6 +53,20 @@
           ]
         }
       ]
+    },
+    {
+      "id": "worker-cli-worker-route",
+      "name": "子任务拓扑与交差回环路由",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/workerapi/worker.go",
+          "symbols": [
+            "WorkerResponse",
+            "Register"
+          ]
+        }
+      ]
     }
   ],
   "edges": [
@@ -65,12 +79,33 @@
       "label": "提交工作树进行验收"
     },
     {
-      "id": "worker-cli->worker-api@data#32",
       "from": "worker-cli-worker-loopback-client",
-      "to": "worker-api-worker-api-route",
+      "to": "worker-cli-worker-route",
       "layer": "data",
       "direction": "roundtrip",
       "label": "凭当前轮次令牌查询拓扑与外部依赖或提交"
+    },
+    {
+      "from": "worker-cli-worker-route",
+      "to": "worker-review-worker-submit",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "转交范围检查、理由登记和提交",
+      "response": "诊断与提交摘要"
+    },
+    {
+      "from": "worker-cli-worker-route",
+      "to": "topology-query-topo-query-entry",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "凭轮次令牌查询任务拓扑与外部依赖"
+    },
+    {
+      "from": "worker-cli-worker-route",
+      "to": "drift-gate-warning-preview",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "选择内联诊断预览"
     }
   ]
 }

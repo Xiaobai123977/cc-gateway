@@ -44,7 +44,7 @@ func TestDirectoryTopologyIndexAndContract(t *testing.T) {
 	if loadIndexForTest(t, &cache, root) != idx {
 		t.Fatal("unchanged directory should hit cache")
 	}
-	projection, err := idx.WebProjection("a")
+	projection, err := idx.Query(QueryOptions{NodeID: "a", Depth: 1}, nil, nil, ProbeDocument{})
 	if err != nil || len(projection.Edges) != 1 || projection.Edges[0].From != "first" || projection.Edges[0].To != "second" {
 		t.Fatalf("projection across shards: %+v, %v", projection, err)
 	}

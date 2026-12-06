@@ -47,6 +47,7 @@ type Snapshot struct {
 	StartedAt           time.Time `json:"started_at,omitzero"`
 	FinishedAt          time.Time `json:"finished_at,omitzero"`
 	ElapsedSec          int64     `json:"elapsed_sec"`
+	TouchedModules      []string  `json:"touched_modules,omitempty"`
 	FilesRead           int       `json:"files_read"`
 	Revision            uint64    `json:"revision"`
 	Round               int       `json:"round"`
@@ -656,11 +657,15 @@ func (m *Manager) Wait(ctx context.Context, ids []string, timeout time.Duration)
 func (s Snapshot) clone() Snapshot {
 	s.NodeIDs = slices.Clone(s.NodeIDs)
 	s.ConcurrentNodeTasks = slices.Clone(s.ConcurrentNodeTasks)
+	s.TouchedModules = slices.Clone(s.TouchedModules)
 	return s
 }
 
 func (t *task) snapshot() Snapshot {
 	s := t.Snapshot.clone()
+	if t.report != nil {
+		s.TouchedModules = slices.Clone(t.report.TouchedModules)
+	}
 	if !s.StartedAt.IsZero() {
 		end := s.FinishedAt
 		if end.IsZero() {

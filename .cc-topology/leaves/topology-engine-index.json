@@ -25,13 +25,6 @@
             "indexField",
             "indexedNode",
             "Index.Stats",
-            "Index.Legend",
-            "Index.WebProjection",
-            "Index.webProjection",
-            "Index.ViewDiagnostics",
-            "Index.View",
-            "Index.ViewEdges",
-            "Index.viewNeighbors",
             "Index.nodeShards"
           ]
         },
@@ -44,7 +37,14 @@
             "indexedEdge",
             "indexProjectedEdge",
             "queryEdgeLayer",
-            "queryEdgeDirection"
+            "queryEdgeDirection",
+            "Index.groupEdges",
+            "Index.Overview",
+            "Overview",
+            "OverviewNode",
+            "OverviewEdge",
+            "isArchitectureNode",
+            "Index.architectureEdges"
           ]
         }
       ]

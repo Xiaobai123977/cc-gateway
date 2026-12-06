@@ -64,47 +64,6 @@
       ]
     },
     {
-      "id": "drift-gate-subprocess-tree",
-      "name": "subprocess/tree*.go 进程树托管",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/subprocess/tree.go",
-          "symbols": [
-            "RunTree"
-          ]
-        },
-        {
-          "path": "internal/subprocess/tree_unix.go",
-          "symbols": [
-            "Shell",
-            "startTree"
-          ]
-        },
-        {
-          "path": "internal/subprocess/tree_windows.go",
-          "symbols": [
-            "Shell",
-            "startTree",
-            "attachAndResume",
-            "resumeThread"
-          ]
-        },
-        {
-          "path": "internal/subprocess/window_windows.go",
-          "symbols": [
-            "HideWindow"
-          ]
-        },
-        {
-          "path": "internal/subprocess/window_other.go",
-          "symbols": [
-            "HideWindow"
-          ]
-        }
-      ]
-    },
-    {
       "id": "drift-gate-warning-preview",
       "name": "告警预览上限",
       "kind": "symbol",
@@ -136,9 +95,8 @@
       "label": "校验候选拓扑和代码锚点"
     },
     {
-      "id": "drift-gate-gate-verify->drift-gate-subprocess-tree@control",
       "from": "drift-gate-gate-verify",
-      "to": "drift-gate-subprocess-tree",
+      "to": "subprocess-process-tree",
       "layer": "control",
       "direction": "roundtrip",
       "label": "执行验收步骤并管理子进程树"

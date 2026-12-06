@@ -83,8 +83,7 @@ func queryEdgeDirection(edge Edge) string {
 	return edge.Direction
 }
 
-// projectEdges uses ProjectLevel's endpoint grouping, without constructing underlying edges
-// or walking unconnected nodes. Only groups that can be returned are retained.
+// projectEdges groups edges by their closest visible endpoints.
 func (idx *Index) projectEdges(parent, depth, limit int) ([]indexProjectedEdge, bool) {
 	start, end, level := 0, len(idx.nodes), depth
 	if parent >= 0 {
@@ -103,6 +102,10 @@ func (idx *Index) projectEdges(parent, depth, limit int) ([]indexProjectedEdge, 
 		}
 		return idx.nodes[ordinal].node.ID, true
 	}
+	return idx.groupEdges(start, end, limit, endpoint)
+}
+
+func (idx *Index) groupEdges(start, end, limit int, endpoint func(int, string) (string, bool)) ([]indexProjectedEdge, bool) {
 	groups := make(map[[4]string]int)
 	var result []indexProjectedEdge
 	capped := false
@@ -130,4 +133,83 @@ func (idx *Index) projectEdges(parent, depth, limit int) ([]indexProjectedEdge, 
 		return true
 	})
 	return result, capped
+}
+
+type OverviewNode struct {
+	NodeRef
+	ParentID   string `json:"parent_id,omitempty"`
+	Summary    string `json:"summary,omitempty"`
+	OwnedFiles int    `json:"owned_files"`
+}
+
+type OverviewEdge struct {
+	From      string `json:"from"`
+	To        string `json:"to"`
+	Layer     string `json:"layer"`
+	Direction string `json:"direction"`
+	Count     int    `json:"count"`
+}
+
+type Overview struct {
+	Nodes []OverviewNode `json:"nodes"`
+	Edges []OverviewEdge `json:"edges"`
+}
+
+func isArchitectureNode(node *Node) bool {
+	switch node.Kind {
+	case "file", "symbol", "block", "code":
+		return false
+	}
+	return true
+}
+
+func (idx *Index) architectureEdges(limit int) ([]indexProjectedEdge, bool) {
+	return idx.groupEdges(0, len(idx.nodes), limit, func(pos int, raw string) (string, bool) {
+		for ; pos >= 0; pos = idx.nodes[pos].parent {
+			entry := idx.nodes[pos]
+			if entry.depth <= 2 && isArchitectureNode(entry.node) {
+				return entry.node.ID, true
+			}
+		}
+		return raw, false
+	})
+}
+
+func (idx *Index) Overview(files []string) Overview {
+	out := Overview{Nodes: []OverviewNode{}, Edges: []OverviewEdge{}}
+	visible := make(map[int]int)
+	for _, level := range idx.visibleLevels(-1, 2) {
+		for _, pos := range level {
+			entry := idx.nodes[pos]
+			if !isArchitectureNode(entry.node) {
+				continue
+			}
+			item := OverviewNode{NodeRef: NodeRef{entry.node.ID, entry.node.Name, entry.node.Kind}, Summary: entry.node.Summary}
+			if entry.parent >= 0 {
+				item.ParentID = idx.nodes[entry.parent].node.ID
+			}
+			visible[pos] = len(out.Nodes)
+			out.Nodes = append(out.Nodes, item)
+		}
+	}
+	for _, file := range files {
+		owners := make(map[int]bool)
+		idx.visitPath(file, func(binding PathBinding, _ int) {
+			for pos := idx.position(binding.NodeID); pos >= 0; pos = idx.nodes[pos].parent {
+				if row, ok := visible[pos]; ok && !owners[row] {
+					out.Nodes[row].OwnedFiles++
+					owners[row] = true
+				}
+			}
+		})
+	}
+	edges, _ := idx.architectureEdges(len(idx.edges))
+	for _, edge := range edges {
+		_, hasSource := visible[idx.position(edge.key[0])]
+		_, hasTarget := visible[idx.position(edge.key[1])]
+		if hasSource && hasTarget {
+			out.Edges = append(out.Edges, OverviewEdge{edge.key[0], edge.key[1], edge.key[2], edge.key[3], edge.count})
+		}
+	}
+	return out
 }

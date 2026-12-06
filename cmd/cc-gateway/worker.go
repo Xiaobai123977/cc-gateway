@@ -86,12 +86,13 @@ func workerTopology(ctx context.Context, args []string, stdout io.Writer) error 
 		}
 		return nil
 	})
-	flags.IntVar(&query.Depth, "depth", 0, "view depth (default 1, maximum 3)")
+	flags.IntVar(&query.Depth, "depth", 0, "view depth (root shallow default 2, maximum 3)")
 	flags.StringVar(&query.Path, "path", "", "repository-relative path to look up")
 	flags.IntVar(&query.Line, "line", 0, "1-based line number for a path lookup")
 	flags.StringVar(&query.Symbol, "symbol", "", "symbol name to look up")
 	flags.StringVar(&query.Query, "query", "", "keyword to search for")
 	flags.StringVar(&query.Kind, "kind", "", "dependency kind filter in deps mode")
+	flags.StringVar(&query.Quadrant, "quadrant", "", "coverage filter: all, dead_unowned, dead_owned, unowned_active, or healthy")
 	flags.IntVar(&query.Limit, "limit", 0, "page size (default 20, maximum 50)")
 	flags.IntVar(&query.Offset, "offset", 0, "zero-based page offset")
 	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {

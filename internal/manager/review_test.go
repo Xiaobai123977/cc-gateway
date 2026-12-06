@@ -108,8 +108,8 @@ func TestParallelTopologyBranchesMerge(t *testing.T) {
 	}
 	b := isolated(t, m, ctx, dir, "beta")
 	rb := nextRun(t, ctx, executor)
-	view, err := m.TopologyView(ctx, dir, "", 1, true)
-	if err != nil || view.Valid == nil || !*view.Valid || !view.Nodes[0].Occupied || !view.Nodes[1].Occupied {
+	view, err := m.QueryTopology(ctx, topology.QueryOptions{Workdir: dir})
+	if err != nil || len(view.Nodes) != 2 || !view.Nodes[0].Occupied || !view.Nodes[1].Occupied {
 		t.Fatalf("occupancy: %+v %v", view, err)
 	}
 	put(t, a.WorktreePath, "a.go", "package example\n\nfunc Alpha() int { return 2 }\n")
@@ -461,8 +461,8 @@ func TestCommittedTopologyDependencies(t *testing.T) {
 		t.Fatalf("updated committed dependencies: %+v", tree.Dependencies)
 	}
 	gitTest(t, dir, "checkout", "--detach", "HEAD")
-	if view, err := m.TopologyView(ctx, dir, "root", 1, true); err != nil ||
-		view.Valid == nil || !*view.Valid || view.Node == nil || view.Node.ID != "root" {
+	if view, err := m.QueryTopology(ctx, topology.QueryOptions{Workdir: dir, Mode: "node", NodeID: "root"}); err != nil ||
+		view.Node == nil || view.Node.ID != "root" {
 		t.Fatalf("detached topology view: %+v, %v", view, err)
 	}
 }

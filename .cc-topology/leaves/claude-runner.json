@@ -73,6 +73,13 @@
       "layer": "control",
       "direction": "roundtrip",
       "label": "解析 CLI 路径并管理进程退出"
+    },
+    {
+      "from": "claude-runner-runner-process",
+      "to": "subprocess-process-tree",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "配置平台子进程窗口"
     }
   ]
 }

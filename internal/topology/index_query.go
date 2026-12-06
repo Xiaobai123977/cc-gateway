@@ -19,31 +19,36 @@ const (
 )
 
 type QueryOptions struct {
-	Workdir string   `json:"workdir,omitempty"`
-	TaskID  string   `json:"task_id,omitempty"`
-	Mode    string   `json:"mode,omitempty"`
-	NodeID  string   `json:"node_id,omitempty"`
-	NodeIDs []string `json:"node_ids,omitempty"`
-	Depth   int      `json:"depth,omitempty"`
-	Path    string   `json:"path,omitempty"`
-	Line    int      `json:"line,omitempty"`
-	Symbol  string   `json:"symbol,omitempty"`
-	Query   string   `json:"query,omitempty"`
-	Kind    string   `json:"kind,omitempty"`
-	Limit   int      `json:"limit,omitempty"`
-	Offset  int      `json:"offset,omitempty"`
+	Workdir  string   `json:"workdir,omitempty"`
+	TaskID   string   `json:"task_id,omitempty"`
+	Mode     string   `json:"mode,omitempty"`
+	NodeID   string   `json:"node_id,omitempty"`
+	NodeIDs  []string `json:"node_ids,omitempty"`
+	Depth    int      `json:"depth,omitempty"`
+	Path     string   `json:"path,omitempty"`
+	Line     int      `json:"line,omitempty"`
+	Symbol   string   `json:"symbol,omitempty"`
+	Query    string   `json:"query,omitempty"`
+	Quadrant string   `json:"quadrant,omitempty"`
+	Kind     string   `json:"kind,omitempty"`
+	Limit    int      `json:"limit,omitempty"`
+	Offset   int      `json:"offset,omitempty"`
 }
 
 func (opts QueryOptions) Normalized() (QueryOptions, error) {
 	opts.Mode = strings.ToLower(strings.TrimSpace(opts.Mode))
 	opts.Symbol = strings.TrimSpace(opts.Symbol)
 	opts.Query = strings.TrimSpace(opts.Query)
+	opts.Quadrant = strings.ToLower(strings.TrimSpace(opts.Quadrant))
 	opts.Kind = strings.ToLower(strings.TrimSpace(opts.Kind))
 	if opts.Mode == "" {
 		opts.Mode = "shallow"
 	}
 	if opts.Depth == 0 {
 		opts.Depth = 1
+		if opts.Mode == "shallow" && opts.NodeID == "" {
+			opts.Depth = 2
+		}
 	}
 	if opts.Limit == 0 {
 		opts.Limit = 20
@@ -86,6 +91,17 @@ func (opts QueryOptions) Normalized() (QueryOptions, error) {
 		if len(ids) > 1 {
 			opts.NodeIDs = ids
 		}
+	}
+	if opts.Mode == "coverage" {
+		switch opts.Quadrant {
+		case "", "all":
+			opts.Quadrant = "all"
+		case "dead_unowned", "dead_owned", "unowned_active", "healthy":
+		default:
+			return QueryOptions{}, errors.New("invalid coverage quadrant")
+		}
+	} else if opts.Quadrant != "" {
+		return QueryOptions{}, errors.New("quadrant is only supported for coverage mode")
 	}
 	if opts.Mode != "deps" && opts.Kind != "" {
 		return QueryOptions{}, errors.New("kind is only supported for deps mode")
@@ -310,15 +326,18 @@ func (idx *Index) Query(opts QueryOptions, occupied func(string) bool, load func
 		result.finishPage(len(result.NodeDetails))
 		return result, nil
 	}
+	architecture := opts.Mode == "shallow" && parent < 0 && opts.Depth == 2
 	if opts.Mode == "shallow" {
 		stats := idx.stats
 		result.Stats = &stats
 		projection, capped := idx.rootProjection, idx.rootEdgesCapped
-		if parent >= 0 || opts.Depth != 1 {
+		if architecture {
+			projection, capped = idx.architectureEdges(opts.Limit)
+		} else if parent >= 0 || opts.Depth != 1 {
 			projection, capped = idx.projectEdges(parent, opts.Depth, opts.Limit)
 		}
 		result.Edges = queryList(projection, opts.Limit, queryEdgeBytes, &result.EdgesTruncated, func(edge indexProjectedEdge, truncated *bool) QueryEdge {
-			return idx.compactProjectedEdge(edge, opts.NodeID, truncated)
+			return idx.compactProjectedEdge(edge, truncated)
 		})
 		result.EdgesTruncated = result.EdgesTruncated || capped
 		result.Truncated = result.EdgesTruncated
@@ -329,6 +348,13 @@ func (idx *Index) Query(opts QueryOptions, occupied func(string) bool, load func
 		result.Truncated = result.Node.Truncated
 	}
 	levels := idx.visibleLevels(parent, opts.Depth)
+	if architecture {
+		for i, level := range levels {
+			levels[i] = slices.DeleteFunc(slices.Clone(level), func(pos int) bool {
+				return !isArchitectureNode(idx.nodes[pos].node)
+			})
+		}
+	}
 	for _, level := range levels {
 		result.Total += len(level)
 	}
@@ -681,16 +707,15 @@ func compactQueryEdge(raw Edge, number int, truncated *bool) QueryEdge {
 	}
 }
 
-func (idx *Index) compactProjectedEdge(projected indexProjectedEdge, parentID string, truncated *bool) QueryEdge {
+func (idx *Index) compactProjectedEdge(projected indexProjectedEdge, truncated *bool) QueryEdge {
 	if !projected.rolledUp {
 		return compactQueryEdge(idx.tree.Edges[projected.edge], projected.edge, truncated)
 	}
 	key := projected.key
 	from, to := clipQueryText(key[0], 256, truncated), clipQueryText(key[1], 256, truncated)
 	layer, direction := clipQueryText(key[2], 64, truncated), clipQueryText(key[3], 64, truncated)
-	id, _ := json.Marshal([5]string{clipQueryText(parentID, 256, truncated), from, to, layer, direction})
 	return QueryEdge{
-		ID: clipQueryText("rollup:"+string(id), 192, truncated), From: from, To: to, Layer: layer, Direction: direction,
+		ID: fmt.Sprintf("group:%d", projected.edge), From: from, To: to, Layer: layer, Direction: direction,
 		Count: projected.count, RolledUp: true,
 	}
 }

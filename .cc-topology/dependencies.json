@@ -38,9 +38,7 @@
       "manifest": "go.mod",
       "consumers": [
         "windows-tray",
-        "drift-gate",
-        "claude-runner",
-        "git-worktree"
+        "subprocess"
       ],
       "probeability": "local",
       "note": "仅 Windows 构建标签文件直接导入；claude-runner 与 git-worktree 通过 subprocess.HideWindow 间接使用。"
@@ -84,7 +82,7 @@
       ],
       "consumers": [
         "windows-tray",
-        "drift-gate"
+        "subprocess"
       ],
       "probeability": "platform_only",
       "note": "托盘模块句柄与控制台附加，另有进程树 ResumeThread。"

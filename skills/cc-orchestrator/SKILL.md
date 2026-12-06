@@ -1,62 +1,24 @@
 ---
 name: cc-orchestrator
-description: 生成、更新或校验 cc-gateway 项目的 .cc-topology/ JSON 分片拓扑，通过 MCP 编排 Claude Code 子任务、审查和合入隔离改动，或解析 cc-node / cc-edge 批注坐标。
+description: 通过 cc-gateway 的 MCP 派发 Claude Code 隔离任务，维护 JSON 分片拓扑并验收合入。
 ---
 
 # 通过 cc-gateway 编排 Claude Code
 
-新开或重开会话时，先确认已加载五项工具。若客户端按需加载且工具尚未展开，第一条工具调用必须是一次 `tool_search`，搜索 `cc-gateway topology worker wait verify merge`；五项一次展开以保留前缀缓存。已加载时直接进入第 1 步。
-避免额外搜索 `update_plan` 或外部规划工具，以保留前缀缓存。
+新开或重开会话时，如果五项工具尚未展开，第一条工具调用用 `tool_search` 搜索 `cc-gateway topology worker wait verify merge`。一次展开五项工具，再读取浅层拓扑。
 
-收到 `wait` 的 `status: "keepalive"` 时，直接用返回的 `task_ids` 再次调用 `wait`。跳过分析、进度播报、本地命令和其他工具。
+1. 主控用 `topology(workdir, mode="shallow")` 看一级和二级模块。按需用 `node` 或 `lookup` 明确交接边界。派发前把源码定位和验证交给子代理，避免通读源码或原始拓扑分片。
+2. 按受影响的一级模块并行派发。只要多个模块能独立修改或绘制，就尽早给每个模块派一个隔离子代理异步工作。共享文件指定单一负责人，有前置依赖的任务按顺序交接。传 `workdir`、`title`、`prompt` 和对应的 `node_ids`。节点绑定自动隔离。通常省略 `permission_mode` 和 `max_turns`，使用网关的非交互默认配置。
+3. 对同批任务用 `wait` 等待最多 32 个 `task_ids`，每次最长 600 秒，默认在 150 秒返回缓存保活。收到 `status="keepalive"` 时立即用返回的 `task_ids` 再调 `wait`。使用 `peek: true` 可即时查看状态。先处理就绪的任务，再等剩余任务。
+4. 子代理可以在分配的工作树内自由编辑和测试。用本地 `worker topology` 定位源码及拓扑，用 `worker submit` 交差。按诊断处理新债务、断锚点、测试失败和基准冲突。合并候选有问题时，在当前工作树合并或 rebase 最新基准、修复后再次交差。遇到全局设计阻塞时直接说明。
+5. 主控用 `touched_modules`、`diff_stat`、验收状态和读取量审阅结果。按需用 `topology(task_id, mode="node")` 查候选拓扑。只有全局目标、接口或集成要求仍有缺口时，说明原因并续跑原任务。小范围格式或锚点修正可直接处理，随后由子代理重新交差。
+6. 调用 `merge(task_id)` 发布。收到 `approval_required` 时审查变化的验收步骤和继承规则，把返回的确切 `tree_hash` 传给同一入口的 `approve_verify_change`。基准或候选变化后重新确认哈希。合入后使用返回的提交哈希、首父差异和验收结果交付，按需在基准分支运行最终集成验证。
 
-1. 用 `topology` 查浅层骨架，按需用 `lookup` 定位节点，再用 `mode="node"` 和 `node_ids` 批量查看边界、继承验收步骤、探针和依赖，确认后立即派发。派发前禁止大段 `rg`、通读生产或测试源码、重复读取原始拓扑 JSON 或预跑测试。具体源码探查与验证交给隔离 Worktree 子代理。用 `task_id` 查候选工作树。
-2. 用 `worker` 传 `workdir`、简短 `title`、写清预期产物和验收条件的 `prompt`，以及单个或多个 `node_ids`。节点绑定自动启用 Worktree，无拓扑时可传 `isolate: true`。有依赖的任务顺序派发，可独立验证的任务可以并行。收到并发提醒时先核对文件范围。通常省略 `permission_mode` 和 `max_turns`（由网关自动使用非交互默认配置，禁止传入 `"default"` 或过小轮数）。
-3. 直接调用 `wait` 等待单个 `task_id` 或最多 32 个 `task_ids`，默认最长 600 秒，自动 150 秒缓存保活。仅需即时巡检时传 `peek: true`，禁止短周期轮询。处理后移出就绪任务。纠偏用 `worker(task_id, interrupt: true, redirect_prompt: ...)`，或在旧轮退出后传 `worker(task_id, prompt: ...)`。
-4. 子代理用本地 `worker explain` 说明例外，并在结束前运行 `worker submit`，按内联诊断修复失败并提交终审。主 Agent 收到 `submitted: true` 后审阅理由，用 `diff_stat` 定位关键文件，直接执行 `git -C <worktree_path> diff -- <path>`。无须先跑 `git status` 或 `git diff --stat`。暂存改动用 `diff --cached`，未跟踪文件直接读。需要额外检查时调用 `verify`，未提交或仍需修正时续跑原任务。
-5. 接受全部理由时调用 `merge(task_id, approve_worker_reasons: true)`。以 `dispositions` 补充或覆盖个别告警的理由。未解决的冲突和机械故障交给子代理修复后重新提交。合入默认清理工作树，放弃任务用 `merge(task_id, abandon: true)`，确认允许丢弃未合入改动时才传 `force: true`。
+## 维护 JSON 分片拓扑
 
-业务逻辑一律由子代理编辑。主 Agent 原生编辑隔离目录仅限 10 行以内的拓扑锚点或格式微修，随后要求子代理重新提交。
-
-合入成功后，直接用 `merge_commit`、`files_changed` 和 `reused_verify` 写交付汇报。若文件列表已截断，报告 `files_changed_total`。禁止用 `git show`、`git status` 或 `rg` 复核已返回摘要。若 `reused_verify` 已通过且覆盖改动包，基准分支也无并发新提交，禁止重复测试。发生并发合入或回执缺少改动包时，只补跑对应的最小增量验证。
-
-## 动态模块验证纪律（可测必实测，不可测必声明）
-
-- 对本机可安全运行的外部 CLI、子进程、本地 HTTP/SSE/WebSocket/MCP，以及临时目录内的 Git、文件和数据库，在写契约或交付代码前做最小真实探测。用临时目录隔离，设明确超时（如 15–30 秒），核对真实输入、输出与错误或退出码，随后清理进程和文件。
-- 对跨平台不可达、会修改宿主机状态或生产数据、成本高或不可逆的依赖，使用静态审查或隔离的 Mock 测试。交付时列出未实测路径、原因和实际完成的验证范围。
-- 派发动态任务时，要求子代理交付探测命令和关键结果，或逐项列出未实测路径及原因。若本机可安全实测的部分只交付了静态分析或 Mock，用 `worker` 续跑补做最小实测，再审查合入。
-
-## 制图语法指南
-
-按当前源码和实际调用链制图，保留已有节点 ID。在 `.cc-topology/topology.json` 写浅层骨架、验收和外围路径，在 `.cc-topology/leaves/` 按模块容器拆成 JSON 分片，用 `parent` 指向骨架节点 ID。
-
-- 节点用全局唯一的 `id`。架构节点用 `name` 和一句 `summary` 说明职责，按需填写 `kind`、`children` 和 `meta`。
-- 将真实叶子间的 `data` 和 `control` 连线写入分片，顶层 `topology.json` 的 `edges` 保持空数组。同步调用用 `direction: "roundtrip"`，重要的返回契约可用短词组写在 `response`。跨版本追踪的边可保留显式 `id`。
-- 用 `constraints` 记录可核对的边界。`code_anchors` 使用仓库相对路径，可附 `symbols` 和 `note`。同包 `*_test.go` 随已锚定的生产源码归属。将外围文件放入 `auxiliary_paths`。
-- `verify.steps` 可挂在卡片或文档顶层。选中卡片时，验收从该卡片向祖先和根级继承。同名步骤采用离目标最近的定义，`inherit_root: false` 停止继承。
-- `verify` 返回 `approval_required` 时，审阅候选拓扑的验收步骤和继承设置，再将本次响应的 `tree_hash` 传入 `verify(approve_candidate_verify=...)`。通过回执供合入复用。
-- 实测记录写入 `.cc-topology/probe.json`，在 `nodes` 下按 ID 存放状态与说明。告警批准绑定当前任务树。
-
-子代理在工作树内通过 `worker submit` 校验拓扑，主 Agent 可按需调用 `verify` 或查看仪表盘诊断。遇到 `flow_dead_end`，补齐遗漏的下游或返回连线，或标明确实是终点的节点。遇到 `unclaimed_sibling_file`，补上精确锚点或用前缀通配符覆盖漏管文件。
-
-用 `topology` 或仪表盘核对关键层级的投影和边界。仅在目标仓库自带 schema 或示例时使用这些资料。
-
-## 深度拓扑生成与维护
-
-- 建图前用 `worker topology --mode schema` 获取最小骨架和字段说明。架构节点使用简洁的 `name`、`summary` 和真实业务连线。
-- 代码叶子用文件名或符号名作为 `name`，例如 `TCPGroup.Listen`。同一文件包含多项职责时，用 `symbols` 标明各节点的逻辑边界。对精确文件锚点，节点详情和反查会返回符号的当前行区间。通配锚点用具体路径反查。
-- 隔离任务跨写范围前使用 `worker explain --file`。用 `worker topology --mode coverage` 分页查债务。结束前运行 `worker submit`，修复新增债务和本次改动文件上的残留债务。跨范围等需要人工判断的告警可用 `worker explain --warning ID --reason REASON` 交主 Agent 审核。
-
-## 外部依赖与运行环境（dependencies.json）
-
-在 `.cc-topology/dependencies.json` 登记 6 类运行前提与外部依赖：`runtime`、`native_lib`、`library`、`cli`、`service`、`env`。
-
-- 只记直接依赖、系统动态库（DLL/`.so`/`.dylib`）、外部 CLI/服务、关键环境变量与平台约束；不记间接传递依赖和普通标准库。
-- 用 `consumers` 绑定消费它们的架构模块或代码叶子 ID，用 `platforms`、`phase` 和 `probeability` 标清生效平台、阶段与实测边界。版本写清单中的精确值，凭据只写变量名，不写具体值。
-- 查询依赖、评估升级影响面或维护清单时使用 `topology(mode="deps")` / `worker topology --mode deps`。
-
-## 通过批注坐标定位
-
-收到 `[cc-node: <workdir> #<node_id> | <node_name>]` 时，用 `topology(mode="node", node_id=...)` 定位卡片和锚点。遇到过期 ID 时核对当前拓扑并说明哪项坐标已失效。
-
-收到 `[cc-edge: <workdir> | <from> -> <to> | <label>]` 或带 `id=` 的扩展坐标时，从两端节点的 `related_edges` 或仪表盘按 ID、标签定位。坐标含 `rollup=` 时，解码其 JSON 数组 `[parentID, from, to, layer, direction]`，在仪表盘对应父层展开汇总边。处理批注篮清单时逐条定位，再按代码锚点确定可独立派发的工作。
+- 在 `.cc-topology/topology.json` 写一二级架构骨架、根级验收和外围路径。模块节点用稳定的全局唯一 ID、清晰名称和一句职责说明。
+- 在 `.cc-topology/leaves/*.json` 用 `parent` 指向骨架模块。文件或符号叶子用语义名称。精确的 `code_anchors` 使用仓库相对路径和真实 `symbols`，当前源码行区间由节点详情和反查实时计算。
+- 真实叶子之间的调用边写在分片中，骨架的 `edges` 保持空数组。双向请求与返回使用 `direction: "roundtrip"`。
+- 用 `auxiliary_paths` 登记外围文件。遇到重复归属、断锚点和不可达文件时，用 `coverage` 分页核对。四象限可用 `quadrant` 选择，也可用 `all` 看全部债务。
+- 在 `.cc-topology/dependencies.json` 记录直接运行前提、消费者和清单路径。用 `mode="deps"` 查询。实测结果按节点 ID 写入 `.cc-topology/probe.json` 的 `nodes`，说明证据和实测边界。
+- `verify.steps` 可声明在骨架根或节点上。子节点继承祖先和根计划，同名步骤优先采用最近定义。`inherit_root: false` 停止向上继承。

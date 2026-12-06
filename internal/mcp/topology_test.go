@@ -106,10 +106,10 @@ func TestMCPTopologyToolAndWorkerCLI(t *testing.T) {
 	}
 	data := query(map[string]any{}, &shallow)
 	if shallow.Mode != "shallow" || shallow.Stats.TotalNodes != 3 ||
-		len(shallow.Nodes) != 1 || shallow.Nodes[0].ID != "server" || !shallow.Nodes[0].HasChildren {
+		len(shallow.Nodes) != 3 || shallow.Nodes[0].ID != "server" || !shallow.Nodes[0].HasChildren {
 		t.Fatalf("default query: %s", data)
 	}
-	for _, key := range []string{`"children"`, `"code_anchors"`, `"description"`, `"listen"`} {
+	for _, key := range []string{`"children"`, `"code_anchors"`, `"description"`} {
 		if bytes.Contains(data, []byte(key)) {
 			t.Fatalf("shallow query included %s: %s", key, data)
 		}
@@ -200,8 +200,14 @@ func TestMCPTopologyToolAndWorkerCLI(t *testing.T) {
 			t.Fatalf("coverage page %d: %s", offset, data)
 		}
 	}
+	var filtered manager.TopologyQueryResult
+	query(map[string]any{"mode": "coverage", "quadrant": "unowned_active", "limit": 1}, &filtered)
+	if filtered.Coverage == nil || len(filtered.Coverage.Files) != 1 || filtered.Coverage.Files[0].Path != "notes.txt" ||
+		len(filtered.Coverage.Gaps) != 1 || filtered.Coverage.Gaps[0].Kind != "unowned_file" {
+		t.Fatalf("filtered coverage: %+v", filtered.Coverage)
+	}
 	for _, args := range []map[string]any{
-		{}, {"workdir": dir, "task_id": "ignored"}, {"workdir": dir, "mode": "invalid"},
+		{"workdir": dir, "mode": "coverage", "quadrant": "unknown"}, {}, {"workdir": dir, "task_id": "ignored"}, {"workdir": dir, "mode": "invalid"},
 		{"workdir": dir, "mode": "deps", "kind": "bogus"},
 		{"workdir": dir, "kind": "library"},
 		{"workdir": dir, "mode": "deps", "depth": 2},

@@ -19,20 +19,6 @@
       ]
     },
     {
-      "id": "pr-manager-pr-topology-view",
-      "name": "manager/review.go TopologyView",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/manager/review.go",
-          "symbols": [
-            "TopologyView",
-            "Manager.TopologyView"
-          ]
-        }
-      ]
-    },
-    {
       "id": "pr-manager-pr-review",
       "name": "manager/review.go 差异审查与报告",
       "kind": "symbol",
@@ -134,15 +120,6 @@
       "layer": "control",
       "direction": "oneway",
       "label": "识别主工作树、批读基准拓扑并创建隔离工作树"
-    },
-    {
-      "id": "pr-manager-pr-topology-view->topology-engine-topo-index-cache@data",
-      "from": "pr-manager-pr-topology-view",
-      "to": "topology-engine-topo-index-cache",
-      "layer": "data",
-      "direction": "roundtrip",
-      "label": "加载分片索引并解析节点继承的外部依赖",
-      "response": "层级视图、连线投影与依赖摘要所用索引"
     },
     {
       "id": "pr-manager->git-worktree@control#40",

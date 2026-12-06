@@ -93,7 +93,8 @@
             "pythonImport",
             "rustModule",
             "htmlResource",
-            "goEmbed"
+            "goEmbed",
+            "receiverType"
           ]
         }
       ]

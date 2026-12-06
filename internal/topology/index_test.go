@@ -22,6 +22,7 @@ func TestTopologyIndexShallowDrilldownAndLookup(test *testing.T) {
 						{ID: "process", Name: "Process", Anchors: []Anchor{{Path: filename}}},
 					}},
 				{ID: "coarser", Name: "Coarser", Anchors: []Anchor{{Path: filename}}},
+				{ID: "implementation", Name: "Implementation", Kind: "symbol"},
 			}},
 			{ID: "peer", Name: "Peer"},
 		},
@@ -46,11 +47,11 @@ func TestTopologyIndexShallowDrilldownAndLookup(test *testing.T) {
 		return runIndexQuery(test, idx, opts, func(id string) bool { return id == "gateway" || id == "listen" }, load)
 	}
 	shallow := query(QueryOptions{})
-	if shallow.Mode != "shallow" || shallow.Limit != 20 || shallow.Total != 2 || len(shallow.Nodes) != 2 || shallow.Truncated ||
-		*shallow.Stats != (IndexStats{Layout: "directory", RootFile: DirJSONFile, TotalNodes: 6, LeafNodes: 4, MaxDepth: 3, EdgeCount: 4, IndexedPaths: 3, IndexedSymbols: 2}) {
+	if shallow.Mode != "shallow" || shallow.Limit != 20 || shallow.Total != 4 || len(shallow.Nodes) != 4 || shallow.Truncated ||
+		*shallow.Stats != (IndexStats{Layout: "directory", RootFile: DirJSONFile, TotalNodes: 7, LeafNodes: 5, MaxDepth: 3, EdgeCount: 4, IndexedPaths: 3, IndexedSymbols: 2}) {
 		test.Fatalf("unexpected shallow response: %+v", shallow)
 	}
-	if root := shallow.Nodes[0]; root.ID != "gateway" || !root.HasChildren || !root.Occupied || root.ChildCount != 2 || root.LeafCount != 3 || root.AnchorCount != 5 {
+	if root := shallow.Nodes[0]; root.ID != "gateway" || !root.HasChildren || !root.Occupied || root.ChildCount != 3 || root.LeafCount != 4 || root.AnchorCount != 5 {
 		test.Fatalf("unexpected root summary: %+v", root)
 	}
 	for _, key := range []string{`"children"`, `"code_anchors"`, `"description"`, `"underlying_edges"`, `"private detail"`, `"listen"`} {
@@ -58,33 +59,20 @@ func TestTopologyIndexShallowDrilldownAndLookup(test *testing.T) {
 			test.Errorf("shallow response contains %s", key)
 		}
 	}
-	for _, parent := range []string{"", "gateway", "groups"} {
-		want, err := idx.WebProjection(parent)
-		if err != nil {
-			test.Fatal(err)
-		}
-		projected := query(QueryOptions{NodeID: parent})
-		if len(projected.Edges) != len(want.Edges) {
-			test.Fatalf("projection for %q: %v, expected %v", parent, projected.Edges, want.Edges)
-		}
-		for number, edge := range projected.Edges {
-			expected := want.Edges[number]
-			if edge.ID != expected.ID || edge.From != expected.From || edge.To != expected.To || edge.Count != expected.Count ||
-				edge.RolledUp != expected.RolledUp || edge.Layer != expected.Layer || edge.Direction != expected.Direction ||
-				edge.Label != expected.Label || edge.Response != expected.Response {
-				test.Fatalf("projection for %q edge %d: %+v, expected %+v", parent, number, edge, expected)
-			}
-		}
+	if !slices.Equal(indexNodeIDs(shallow.Nodes), []string{"gateway", "peer", "groups", "coarser"}) ||
+		len(shallow.Edges) != 3 || shallow.Edges[0].From != "groups" || shallow.Edges[0].To != "peer" ||
+		shallow.Edges[0].Count != 2 || !shallow.Edges[0].RolledUp {
+		test.Fatalf("shallow projection: %+v", shallow)
 	}
-	page := query(QueryOptions{Limit: 1})
+	page := query(QueryOptions{Depth: 1, Limit: 1})
 	if !page.Truncated || !page.EdgesTruncated || page.NextOffset != 1 || len(page.Edges) != 1 || page.Edges[0].Count != 2 {
 		test.Fatalf("shallow paging or edge truncation: %+v", page)
 	}
-	if next := query(QueryOptions{Limit: 1, Offset: page.NextOffset}); len(next.Nodes) != 1 || next.Nodes[0].ID != "peer" || next.NextOffset != 0 {
+	if next := query(QueryOptions{Depth: 1, Limit: 1, Offset: page.NextOffset}); len(next.Nodes) != 1 || next.Nodes[0].ID != "peer" || next.NextOffset != 0 {
 		test.Fatalf("shallow second page: %+v", next)
 	}
 	levels := query(QueryOptions{NodeID: "gateway", Depth: 3})
-	if !slices.Equal(indexNodeIDs(levels.Nodes), []string{"groups", "coarser", "listen", "process"}) {
+	if !slices.Equal(indexNodeIDs(levels.Nodes), []string{"groups", "coarser", "implementation", "listen", "process"}) {
 		test.Fatalf("flat drilldown: %+v", levels.Nodes)
 	}
 	detail := query(QueryOptions{Mode: "node", NodeID: "groups", Limit: 2})
@@ -212,7 +200,7 @@ func TestLargeDeepTopologyLimits(test *testing.T) {
 	idx := NewIndex(tree)
 	visited := 0
 	shallow := runIndexQuery(test, idx, QueryOptions{}, func(string) bool { visited++; return false }, nil)
-	if shallow.Total != 1 || visited != 1 || shallow.Stats.TotalNodes != 5000 || shallow.Stats.MaxDepth != MaxDepth ||
+	if shallow.Total != 2 || visited != 2 || shallow.Stats.TotalNodes != 5000 || shallow.Stats.MaxDepth != MaxDepth ||
 		shallow.Nodes[0].AnchorCount != leaves || shallow.Nodes[0].LeafCount != leaves || len(shallow.Edges) != 1 || shallow.Edges[0].Count != leaves {
 		test.Fatalf("large topology shallow view: %+v, visited %d", shallow, visited)
 	}

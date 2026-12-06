@@ -5,9 +5,7 @@ English | [简体中文](./README.zh-CN.md)
 [![Software DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24788429.svg)](https://doi.org/10.5281/zenodo.24788429)
 [![Whitepaper DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24719357.svg)](https://doi.org/10.5281/zenodo.24719357)
 
-cc-gateway lets a coding agent start work in a large repository without inheriting another agent's conversation. It projects a bounded contract from the repository's recursive (fractal) topology, giving a fresh agent the relevant files, interfaces, and write scope. Git worktrees keep concurrent edits isolated. A deterministic local pull request gate checks scope and verification results before changes reach the base branch.
-
-<!-- TODO: Add a dashboard and SVG topology canvas screenshot or GIF from docs/assets/ here. -->
+cc-gateway lets a coding agent start work in a large repository without inheriting another agent's conversation. It projects a bounded contract from the repository's recursive (fractal) topology, giving a fresh agent the relevant files, interfaces, and related paths. Git worktrees keep concurrent edits isolated. A deterministic local pull request gate checks topology debt and verification results before changes reach the base branch.
 
 ## How It Works
 
@@ -21,7 +19,7 @@ Each topology-bound task gets its own branch and Git worktree. Active tasks shar
 
 ### Local PR Drift Gate
 
-An edit outside the bound scope prompts the worker to explain the change. On submission, the gateway checks the complete diff, validates topology and anchors, and runs the configured verification steps. The worker fixes mechanical failures and explains remaining warnings. The main agent reviews the submitted tree and decides whether to approve those explanations and merge.
+Workers edit freely inside their worktrees. Submission checks topology debt, conflicts against the latest base, and declared verification. Merge verifies the final tree before advancing the base branch.
 
 ### Measured Context Sizes
 
@@ -106,7 +104,7 @@ Restart Codex and check that the five MCP tools are available. Invoke `$cc-orche
 
 | Tool | Inputs | Behavior |
 | --- | --- | --- |
-| `topology` | Exactly one of `workdir` or `task_id`. Optional `mode`, `node_id`, `depth`, `path`, `line`, `symbol`, `query`, `limit`, `offset`. | Defaults to a shallow view at depth 1 (max 3). Use `node` to drill down, `lookup` to find owners, or `coverage` to page gaps. `limit` defaults to 20 and is capped at 50. |
+| `topology` | Exactly one of `workdir` or `task_id`. Optional `mode`, `node_id`, `depth`, `path`, `line`, `symbol`, `query`, `quadrant`, `limit`, `offset`. | Defaults to the first two levels (max 3). Use `node` to drill down, `lookup` to find owners, or `coverage` to page gaps. `limit` defaults to 20 and is capped at 50. |
 | `worker` | New tasks take `workdir`, `prompt`, and optionally `node_ids`, `isolate`, `base_branch`, `symlink_paths`, `title`, `permission_mode`, `max_turns`, `system_prompt`. | Omit `task_id` or pass `new` to start. Pass an existing `task_id` and `prompt` to resume. Use `interrupt: true` to stop an active round, with optional `redirect_prompt` to resume afterward. |
 | `wait` | `task_id` or up to 32 `task_ids`. Set `peek: true` for an immediate status check. | Waits up to 600 seconds for the first finished round, with transport heartbeats every 18 seconds. A submission includes the affected modules, a bounded diff summary and verification status. |
 | `verify` | `task_id`. Optional `force_rerun`, `extra_commands`, `verify_steps`, `approve_verify_change`. | Checks the task tree and reports blocking debt and step results. |
@@ -132,7 +130,7 @@ Use `worker topology --mode schema` for the authoring contract before a topology
 
 Workers can run `"$CC_GATEWAY_BIN" worker topology --mode lookup --path internal/topology/index.go --line 59` or page topology debt with `worker topology --mode coverage`, `--limit`, and `--offset`. Verification and merge report debt changes and a preview of blocking entries. New debt and remaining debt on changed files block submission and merge. Changes to the verification policy, including inheritance, require `approve_verify_change` with the exact `tree_hash` reported by `verify` or `merge`.
 
-Open the dashboard's topology view and select a repository to browse one level at a time. Drill down, use search to jump to a node, or inspect a rolled-up edge to see its underlying connections. The browser saves recent repositories after a valid topology loads. Select a recent repository to reopen it or click × to remove it. Node positions and review annotations are saved per repository in the browser. Store observations and probe limitations in `.cc-topology/probe.json` under `nodes`, keyed by node ID. [Probe schema](./schemas/probe.schema.json)
+Enter a repository path to see the first two levels and their dependencies. Use the debt tab to filter four file states and inspect missing anchors and symbols. The task tab shows live tasks, changed modules, read counts and verification logs.
 
 Keep the target checkout clean for merges. Conflicting changes are diagnosed in the task or a temporary checkout. Use `--history` to recover task records and verification receipts across gateway restarts.
 

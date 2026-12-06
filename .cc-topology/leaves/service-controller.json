@@ -62,9 +62,8 @@
       "label": "注册仪表盘 HTTP 路由"
     },
     {
-      "id": "service-controller-controller-lifecycle->worker-api-worker-api-route@control",
       "from": "service-controller-controller-lifecycle",
-      "to": "worker-api-worker-api-route",
+      "to": "worker-cli-worker-route",
       "layer": "control",
       "label": "在同一 HTTP 端口提供 Worker 回调"
     },

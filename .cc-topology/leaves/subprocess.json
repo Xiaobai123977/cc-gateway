@@ -1,0 +1,46 @@
+{
+  "parent": "subprocess",
+  "nodes": [
+    {
+      "id": "subprocess-process-tree",
+      "name": "进程树、Shell 与窗口控制",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/subprocess/tree.go",
+          "symbols": [
+            "RunTree"
+          ]
+        },
+        {
+          "path": "internal/subprocess/tree_unix.go",
+          "symbols": [
+            "Shell",
+            "startTree"
+          ]
+        },
+        {
+          "path": "internal/subprocess/tree_windows.go",
+          "symbols": [
+            "Shell",
+            "startTree",
+            "attachAndResume",
+            "resumeThread"
+          ]
+        },
+        {
+          "path": "internal/subprocess/window_windows.go",
+          "symbols": [
+            "HideWindow"
+          ]
+        },
+        {
+          "path": "internal/subprocess/window_other.go",
+          "symbols": [
+            "HideWindow"
+          ]
+        }
+      ]
+    }
+  ]
+}

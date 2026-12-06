@@ -18,7 +18,6 @@
             "Contract.Clone",
             "cloneContractNode",
             "cloneMetadata",
-            "ViewNode",
             "ProbeSpec",
             "NodeRef",
             "Dir",
@@ -28,7 +27,8 @@
             "DirProbeJSONFile",
             "LeafShard",
             "DependencyDocument",
-            "Dependency"
+            "Dependency",
+            "externalRef"
           ]
         },
         {
@@ -90,27 +90,6 @@
             "topologyDocuments.assemble",
             "Topology.recordSources",
             "Topology.loadDependencies"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "topology-engine-topo-view-projection",
-      "name": "rollup.go projectLevel",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/topology/rollup.go",
-          "symbols": [
-            "Projection",
-            "ProjectedEdge",
-            "projectLevel",
-            "Topology.EffectiveLegend",
-            "externalRef",
-            "defaultColor",
-            "Legend",
-            "NodeKind",
-            "EdgeLayer"
           ]
         }
       ]

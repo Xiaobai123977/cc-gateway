@@ -14,7 +14,8 @@
             "resolveWorkdir",
             "Manager.QueryWorkerTopology",
             "Manager.queryTopology",
-            "Manager.topologyOccupancy"
+            "Manager.topologyOccupancy",
+            "Manager.TopologyOverview"
           ]
         }
       ]
@@ -90,6 +91,27 @@
       "direction": "oneway",
       "label": "解析源文件并缓存符号区间",
       "id": "topology-query-topo-source-cache->topology-engine-topo-source@data"
+    },
+    {
+      "from": "topology-query-topo-query-entry",
+      "to": "topology-engine-topo-index-build",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "生成两层全景与文件归属计数"
+    },
+    {
+      "from": "topology-query-topo-query-entry",
+      "to": "topology-query-topo-query-coverage",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "调用四象限查询"
+    },
+    {
+      "from": "topology-query-topo-query-entry",
+      "to": "topology-query-topo-source-cache",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "读取源文件符号位置"
     }
   ]
 }

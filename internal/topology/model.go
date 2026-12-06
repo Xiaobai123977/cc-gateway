@@ -97,19 +97,8 @@ type NodeRef struct {
 	Kind string `json:"kind,omitempty"`
 }
 
-type ViewNode struct {
-	Node
-	Probe       *ProbeSpec `json:"probe,omitempty"`
-	Upstream    []NodeRef  `json:"upstream,omitempty"`
-	Downstream  []NodeRef  `json:"downstream,omitempty"`
-	Children    []ViewNode `json:"children,omitempty"`
-	HasChildren bool       `json:"has_children,omitempty"`
-	Occupied    bool       `json:"occupied"`
-	ChildCount  int        `json:"child_count"`
-	LeafCount   int        `json:"leaf_count"`
-	SourceFile  string     `json:"source_file,omitempty"`
-	Shards      []string   `json:"shards,omitempty"`
-	Isolated    bool       `json:"isolated"`
+func externalRef(id string) NodeRef {
+	return NodeRef{ID: id, Name: "外部", Kind: "external"}
 }
 
 type Contract struct {

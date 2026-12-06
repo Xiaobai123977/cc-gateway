@@ -156,16 +156,12 @@ func TestRepositoryTopologies(t *testing.T) {
 				t.Fatal(err)
 			}
 			index := NewIndex(tree)
-			level, err := index.WebProjection("")
-			if err != nil || len(level.Edges) == 0 || len(level.BoundaryNodes) != 0 || len(tree.EffectiveLegend().NodeKinds) == 0 {
-				t.Fatalf("root: %+v, %v", level, err)
+			level := index.Overview(nil)
+			if len(level.Nodes) == 0 || len(level.Edges) == 0 {
+				t.Fatalf("overview: %+v", level)
 			}
-			drill, err := index.WebProjection("gateway")
-			if err != nil || len(drill.BoundaryNodes) == 0 {
-				t.Fatalf("gateway level: %+v, %v", drill, err)
-			}
-			for _, edge := range append(level.Edges, drill.Edges...) {
-				if edge.RolledUp && edge.Count > 1 && len(edge.UnderlyingEdges) == edge.Count {
+			for _, edge := range level.Edges {
+				if edge.Count > 1 {
 					return
 				}
 			}
