@@ -5,25 +5,37 @@ English | [简体中文](./README.zh-CN.md)
 [v2.0.0 release](https://github.com/Xiaobai123977/cc-gateway/releases/tag/v2.0.0) · [v0.8.2 software archive](https://doi.org/10.5281/zenodo.24788429)
 [![Whitepaper DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24719357.svg)](https://doi.org/10.5281/zenodo.24719357)
 
-cc-gateway lets a coding agent start work in a large repository without inheriting another agent's conversation. It projects a bounded contract from the repository's recursive (fractal) topology, giving a fresh agent the relevant files, interfaces, and related paths. Git worktrees keep concurrent edits isolated. A deterministic local pull request gate checks topology debt and verification results before changes reach the base branch.
+**cc-gateway** is a local Go orchestration gateway for running Claude Code CLI workers in parallel over one Git repository via MCP. A fresh worker starts with bounded architecture navigation rather than another agent's chat transcript, edits freely inside an isolated Git worktree, self-verifies before handoff, and merges into the base branch only after passing a deterministic anti-rot topology debt and final-tree verification gate.
 
-## How It Works
+## Contents
 
-### Bounded Topology Context
+- [Core Architecture (v2.0)](#core-architecture-v20)
+- [Quick Start](#quick-start)
+- [MCP Setup & Skill](#mcp-setup--skill)
+- [MCP Tools Reference](#mcp-tools-reference)
+- [CLI & Worker Subcommands](#cli--worker-subcommands)
+- [Sharded Topology & Debt Gate](#sharded-topology--debt-gate)
+- [Automated Verification & Final-Tree Merge](#automated-verification--final-tree-merge)
+- [Embedded Dashboard](#embedded-dashboard)
+- [Upgrading from v0.9.x to v2.0.0](#upgrading-from-v09x-to-v200)
+- [Citation & License](#citation--license)
 
-Bind a task to one or more nodes with `worker(node_ids=[...])`. The gateway uses their subtrees, edges, neighbors, and source anchors as navigation hints. Workers can edit across modules inside their assigned worktree. If the context exceeds its 16 KiB prompt budget, the gateway trims it and returns a warning.
+## Core Architecture (v2.0)
 
-### Isolated Worktree
+cc-gateway v2.0 separates **navigation**, **isolated execution**, and **merge governance** into three clean layers:
 
-Each topology-bound task gets its own branch and Git worktree. Active tasks sharing a bound node are flagged as peers. Check file anchors before dispatching neighboring nodes in parallel, since distinct nodes can still own the same file.
+1. **Bounded Navigation Context (No Chat Inheritance)** — Bind a task to one or more modules with `worker(node_ids=[...])`. The gateway injects the selected subtrees, incident edges, immediate neighbors, code anchors, shard paths, and inherited external dependencies from the task's base revision. If the payload exceeds the **16 KiB** prompt budget, the gateway progressively trims detail and returns `context_warning`.
+2. **Free Worktree Execution (No Edit Hooks)** — Every topology-bound or `isolate: true` task runs in its own branch (`cc-task/<task_id>`) and temporary Git worktree. v2.0 removes pre-edit file-scope hooks and disposition waivers: workers can refactor across modules freely inside their worktree while gateway MCP tools are disabled for child processes (`--disallowedTools mcp__cc-gateway__*`) to prevent recursive dispatch.
+3. **Worker Self-Verification Firewall (`worker submit`)** — Before ending a round, the worker runs `worker submit` via the local loopback CLI (`CC_GATEWAY_BIN`). The gateway checks topology validity, debt delta, merge compatibility against the latest base branch, and declared verification steps. Low-level defects are returned inline to the worker to fix before the main agent is notified.
+4. **Monotonic Anti-Rot Debt Gate & Lock-Free CAS Merge** — Every merge enforces two objective invariants on the final merged candidate tree (`T_final`):
+   - **No new debt:** `Debt(T_final) ⊆ Debt(T_base)` (debt can stay equal or shrink, never grow).
+   - **No residual debt on touched files:** any production file modified by the task must be free of ownership, anchor, and reachability debt.
 
-### Local PR Drift Gate
+   Tests run outside the repository lock; before advancing the base branch, the gateway compares both Git refs and the task tree hash (CAS), returning a retryable error on concurrent movement.
 
-Workers edit freely inside their worktrees. Submission checks topology debt, conflicts against the latest base, and declared verification. Merge verifies the final tree before advancing the base branch.
+### Measured Dispatch Context Sizes
 
-### Measured Context Sizes
-
-In the three whitepaper cases, the size of each dispatch prompt reflects the selected node's local connections and contract detail. The smallest repository topology in the sample produced the largest prompt.
+In the original whitepaper sample, dispatch prompt size depends on local node connectivity and contract detail rather than total repository size:
 
 | Repository and node | Repository topology | Node projection | Prompt size |
 | --- | ---: | ---: | ---: |
@@ -31,11 +43,11 @@ In the three whitepaper cases, the size of each dispatch prompt reflects the sel
 | UA3F (`runtime.config`) | 45 nodes / 85 edges | 3 edges / 3 neighbors | 3,252 bytes |
 | k2p-tust-auth (`auth-cli`) | 29 nodes / 38 edges | 11 edges / 11 neighbors | 7,779 bytes |
 
-Sizes are UTF-8 bytes in the generated topology prompt, including its fixed instructions. The user task and any additional system prompt are outside these measurements. [Measurement method and case studies](https://doi.org/10.5281/zenodo.24719357)
+Sizes are UTF-8 bytes in the generated topology prompt (excluding the user prompt and extra system prompt). [Measurement method and case studies](https://doi.org/10.5281/zenodo.24719357)
 
 ## Quick Start
 
-Install and sign in to the local Claude Code CLI before dispatching tasks. The gateway listens on `127.0.0.1:8765` by default. It runs Claude Code with your local user permissions, so use the unauthenticated MCP endpoint with trusted local clients.
+Install and sign in to the local Claude Code CLI before dispatching tasks. By default, `cc-gateway` listens on `127.0.0.1:8765` and runs Claude Code with your local user permissions; keep the unauthenticated MCP endpoint bound to trusted local clients.
 
 ### Linux
 
@@ -44,120 +56,198 @@ curl -fsSL https://raw.githubusercontent.com/Xiaobai123977/cc-gateway/main/scrip
 ~/.local/bin/cc-gateway --open
 ```
 
-The installer defaults to `~/.local/bin` and verifies checksums when the release includes `SHA256SUMS`. You can also download `cc-gateway-linux-amd64` or `cc-gateway-linux-arm64` from [Releases](https://github.com/Xiaobai123977/cc-gateway/releases), make it executable with `chmod +x`, and run it. Omit `--open` on a headless system and browse to the dashboard directly. [Local dashboard](http://127.0.0.1:8765/)
+- Installs to `~/.local/bin/cc-gateway` by default (`--dir` or `CC_GATEWAY_INSTALL_DIR` overrides it; `CC_GATEWAY_BASE_URL` sets a mirror) and verifies `SHA256SUMS` when present.
+- Prebuilt static binaries (`cc-gateway-linux-amd64`, `cc-gateway-linux-arm64`) are also available on [Releases](https://github.com/Xiaobai123977/cc-gateway/releases). On headless servers, omit `--open` and visit `http://127.0.0.1:8765/`.
+- Arch Linux users can install `cc-gateway-bin` from the AUR (includes the systemd user service).
+- To run as a systemd user service:
+
+```sh
+mkdir -p ~/.config/systemd/user
+cp scripts/cc-gateway.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now cc-gateway
+```
 
 ### Windows
 
-Download the portable x64 executable and double-click it to start the gateway and open the dashboard without a console window. Left-click the tray icon to open the dashboard. The right-click menu contains only **Exit**. Launching again at the same address opens the existing dashboard. Use `--silent` to skip opening the dashboard on startup or run `.\cc-gateway.exe --no-tray` from PowerShell. [Download cc-gateway.exe](https://github.com/Xiaobai123977/cc-gateway/releases/latest/download/cc-gateway.exe)
+Download [cc-gateway.exe](https://github.com/Xiaobai123977/cc-gateway/releases/latest/download/cc-gateway.exe) (portable x64 single executable) and double-click it to start without a console window:
+
+- Left-click the tray icon to open the dashboard; right-click contains only **Exit**.
+- Launching a second instance on the same address opens the existing dashboard instead of starting a duplicate daemon.
+- Tray mode stores logs and verification outputs in `cc-gateway-data` next to the `.exe` (falling back to `%LOCALAPPDATA%\cc-gateway`), rotating `cc-gateway.log` at 2 MiB on startup.
+- Use `--silent` to skip opening the browser on startup, or `.\cc-gateway.exe --no-tray` to run in PowerShell.
 
 ### Build from Source
 
-Use Go 1.25 or later. The executable embeds the dashboard assets. Pushing a `v*` tag runs `.github/workflows/release.yml`, which builds all three platforms, checks the injected version, and creates the GitHub Release; `main` and pull requests run `.github/workflows/ci.yml`. The AUR `cc-gateway-bin` package follows with `sh packaging/aur/bump.sh v<version>`.
+Requires **Go 1.25+**. The binary embeds the dashboard assets (`internal/web/static`).
 
 ```sh
 go test ./...
-go build ./...
 go build -trimpath -o bin/cc-gateway ./cmd/cc-gateway
 ./bin/cc-gateway --no-tray --open
 ```
 
-On Windows, build and run from PowerShell.
+On Windows (PowerShell):
 
 ```powershell
 go test ./...
-go build ./...
 go build -trimpath -o bin/cc-gateway.exe ./cmd/cc-gateway
 .\bin\cc-gateway.exe --no-tray
 ```
 
-Use `--addr 127.0.0.1:9000` to change the listening address, `--claude <path>` to point to the native Claude executable, and `--data-dir <path>` to set the directory for verification and tray logs. To persist task metadata and recent events across restarts, create the parent directory and pass `--history ./history.jsonl`. Release binaries are built with `CGO_ENABLED=0` and static; `go build` alone may link dynamically. [Windows packaging](./README.zh-CN.md#windows-绿色版) · [Linux systemd setup](./README.zh-CN.md#linux-服务与后台运行)
+Release builds use `CGO_ENABLED=0` static binaries via `sh scripts/build-linux.sh`, `powershell -File scripts/build-windows.ps1`, or `sh scripts/build-windows.sh`. Pushing a `v*` tag triggers `.github/workflows/release.yml`, which verifies `--version`, builds all three platforms, generates `SHA256SUMS`, and publishes the GitHub Release.
 
-## MCP Setup
+## MCP Setup & Skill
 
-Keep the gateway running while registering it with your client.
-
-Connect using Streamable HTTP at `http://127.0.0.1:8765/mcp`.
+Keep `cc-gateway` running, then register its Streamable HTTP endpoint (`http://127.0.0.1:8765/mcp`):
 
 ```sh
 codex mcp add cc-gateway --url http://127.0.0.1:8765/mcp
 claude mcp add --transport http cc-gateway http://127.0.0.1:8765/mcp
 ```
 
-To install the optional `cc-orchestrator` skill for Codex on Linux or macOS, run the following.
+Install the optional [`cc-orchestrator`](./skills/cc-orchestrator/SKILL.md) skill so Codex follows the topology-first dispatch, wait, review, and merge workflow:
 
 ```sh
+# Linux / macOS
 mkdir -p ~/.agents/skills/cc-orchestrator
 curl -fsSL 'https://raw.githubusercontent.com/Xiaobai123977/cc-gateway/main/skills/cc-orchestrator/SKILL.md' -o ~/.agents/skills/cc-orchestrator/SKILL.md
 ```
 
-On Windows, use PowerShell.
-
 ```powershell
+# Windows (PowerShell)
 $skillDir = Join-Path $HOME '.agents/skills/cc-orchestrator'
 New-Item -ItemType Directory -Force -Path $skillDir | Out-Null
 Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/Xiaobai123977/cc-gateway/main/skills/cc-orchestrator/SKILL.md' -OutFile (Join-Path $skillDir 'SKILL.md')
 ```
 
-Restart Codex and check that the five MCP tools are available. Invoke `$cc-orchestrator` for a topology-bound workflow. [Orchestration skill](./skills/cc-orchestrator/SKILL.md)
+Restart your client and confirm all five tools are exposed in order: `topology`, `worker`, `wait`, `verify`, `merge`. To help Codex load the skill proactively, you can reference `$cc-orchestrator` in `~/.codex/AGENTS.md` or directly in a prompt.
 
-## Tools Overview
+## MCP Tools Reference
 
-| Tool | Inputs | Behavior |
+`tools/list` always returns the five gateway tools in fixed order. All responses include structured JSON alongside a text JSON copy.
+
+| Tool | Parameters | Behavior |
 | --- | --- | --- |
-| `topology` | Exactly one of `workdir` or `task_id`. Optional `mode`, `node_id`, `depth`, `path`, `line`, `symbol`, `query`, `quadrant`, `limit`, `offset`. | Defaults to the first two levels (max 3). Use `node` to drill down, `lookup` to find owners, or `coverage` to page gaps. `limit` defaults to 20 and is capped at 50. |
-| `worker` | New tasks take `workdir`, `prompt`, and optionally `node_ids`, `isolate`, `base_branch`, `symlink_paths`, `title`, `permission_mode`, `max_turns`, `system_prompt`. | Omit `task_id` or pass `new` to start. Pass an existing `task_id` and `prompt` to resume. Use `interrupt: true` to stop an active round, with optional `redirect_prompt` to resume afterward. |
-| `wait` | `task_id` or up to 32 `task_ids`. Set `peek: true` for an immediate status check. | Waits up to 600 seconds for the first finished round, with transport heartbeats every 18 seconds. A submission includes the affected modules, a bounded diff summary and verification status. |
-| `verify` | `task_id`. Optional `force_rerun`, `extra_commands`, `verify_steps`, `approve_verify_change`. | Checks the task tree and reports blocking debt and step results. |
-| `merge` | `task_id`. Optional `approve_verify_change`, `commit_message`, `cleanup`, `abandon`, `force`. | Merge after review and clean up by default. Use `abandon: true` to clean up an inactive task. Discarding unmerged work requires `force: true`. |
+| `topology` | `workdir` or `task_id` (omit both for `mode="schema"`); optional `mode` (`shallow`, `node`, `lookup`, `coverage`, `deps`, `schema`), `node_id`, `node_ids` (up to 16), `depth` (default 2 at root, max 3), `path`, `line`, `symbol`, `query`, `quadrant`, `kind`, `limit` (default 20, max 50), `offset`. | Queries the repository or a task's candidate worktree: two-level architecture skeleton, batch node details with live source line spans, code/symbol ownership lookup, four-quadrant debt pagination, direct dependency filtering, or authoring schema. |
+| `worker` | Start (`task_id` omitted or `"new"`): `workdir`, `prompt`, optional `node_ids` (`node_id` alias), `isolate`, `base_branch`, `symlink_paths`, `title`, `permission_mode` (defaults to `auto`), `max_turns`, `system_prompt`. Existing task: `task_id` with `prompt` (resume), or `interrupt: true` (stop, optionally with `redirect_prompt`). | Starts, resumes, interrupts, or redirects Claude Code rounds asynchronously. Binding `node_ids` automatically enables Git worktree isolation. Concurrent active tasks on the same directory emit `concurrent_workdir_warning` (and `concurrent_node_warning` for shared nodes) without blocking. |
+| `wait` | Exactly one of `task_id` or `task_ids` (up to 32); optional `peek: true`. | Blocks up to 600s for the earliest finished round (18s transport heartbeats). Returns `keepalive` after 150s by default (`--cache-keepalive-sec`) so the caller can immediately re-call `wait` and refresh model prompt cache. Finished rounds return `submitted`, `touched_modules`, bounded `diff_stat` (≤ 1 KiB, including untracked files), `verify_status`, `tree_hash`, `resolved_debt_count`, `probe_updated`, and `files_read`. |
+| `verify` | `task_id`; optional `force_rerun`, `extra_commands`, `verify_steps`, `approve_verify_change`. | Runs static debt checks and verification steps on the task tree; returns `debt_delta`, bounded `blocking_debt` / `warnings` preview, `touched_modules`, `tree_hash`, and step logs. |
+| `merge` | `task_id`; optional `commit_message`, `approve_verify_change`, `cleanup` (default `true`), `abandon`, `force`. | Verifies the final candidate tree (`T_final`) and advances the base branch atomically, returning `merge_commit`, up to 50 first-parent `files_changed`, and `reused_verify`. Use `abandon: true` to clean up an idle task (`force: true` to discard unmerged changes). |
 
-When active tasks share a working directory, both report `concurrent_workdir_warning` and continue running. MCP responses include structured JSON and a JSON text copy for legacy clients.
+## CLI & Worker Subcommands
 
-Each `wait` returns `keepalive` after 150 seconds by default if the tasks are still active. Call `wait` again with the returned `task_ids` to let the client refresh the model cache between waits. Change the daemon threshold with `--cache-keepalive-sec` and set it to `0` to disable these early returns.
+### Gateway Daemon Flags
 
-Call `topology` before dispatch. Use `node` or `lookup` when you need more detail. After `wait` reports `submitted: true`, use `touched_modules` and `diff_stat` to review the changes and call `merge`. The `files_read` count covers distinct targets reported by Claude’s `Read` tool during the round.
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--addr` | `127.0.0.1:8765` | HTTP listen address for MCP (`/mcp`), dashboard (`/`), and worker loopback callbacks. |
+| `--claude` | auto-detect | Path to the native Claude Code executable (useful with `mise`, `asdf`, or wrapper scripts). |
+| `--history` | *(in-memory)* | Path to a local JSONL file persisting tasks, events (last 200 per task), submissions, and receipts across restarts. Parent directory must exist; one file per daemon. |
+| `--data-dir` | platform default | Directory for `verify-logs` and Windows tray logs (`$XDG_CONFIG_HOME/cc-gateway` on Linux, `cc-gateway-data` next to `.exe` in Windows tray mode). |
+| `--cache-keepalive-sec` | `150` | Seconds before an active `wait` returns a lightweight `keepalive` response (`0` disables). |
+| `--no-tray` | `false` | Run in the terminal without the Windows system tray icon. |
+| `--silent` | `false` | Skip opening the dashboard automatically when Windows tray mode starts. |
+| `--open` | `false` | Open the dashboard in the default browser after startup (`xdg-open` / `open` / Shell). |
+| `--version` | `false` | Print the gateway version and exit. |
 
-## Git Isolation & Topology
+### Worker Loopback CLI
 
-Isolated tasks require Git. When commit identity is missing, the gateway supplies a fallback for the Git command. Set `isolate: true` to create a temporary worktree on branch `cc-task/<task_id>`, based on the main checkout's active branch or an explicit `base_branch`. Binding `node_ids` enables isolation automatically. The legacy `node_id` parameter is folded into the same list. `symlink_paths` can expose untracked dependencies such as `node_modules`. These links point to shared content and should be treated as read-only. Windows requires permission to create symlinks.
+Inside a worker round, the gateway injects `CC_GATEWAY_BIN`, `CC_GATEWAY_URL`, `CC_GATEWAY_TASK_ID`, and a per-round `CC_GATEWAY_WORKER_TOKEN`. Workers use the same binary to query their own worktree topology and submit:
 
-Workers receive the local CLI through `CC_GATEWAY_BIN`. They can edit across modules in their worktree. Before ending the round, they run `worker submit`, fix the reported issues, and retry. When the latest base conflicts or the combined tree fails, they integrate the base and retry. For an initial topology in a shared checkout, `verify` can approve and run the proposed plan.
+```sh
+"$CC_GATEWAY_BIN" worker topology --mode shallow|node|lookup|coverage|deps|schema \
+  [--node-id ID] [--node-ids A,B] [--depth N] [--path P] [--line N] [--symbol S] \
+  [--query Q] [--kind K] [--quadrant Q] [--limit N] [--offset N]
 
-Commit the JSON skeleton at `.cc-topology/topology.json` and put module shards under `.cc-topology/leaves/`. Each shard names a skeleton node in `parent` and supplies its `nodes` and optional `edges`. Use repository-relative, slash-separated code anchors. `*` and `?` match within a path segment, and `**` spans directories. Use `auxiliary_paths` for supporting files and `.cc-topology/dependencies.json` for external dependencies. [Skeleton schema](./schemas/topology.schema.json) · [Shard schema](./schemas/topology-shard.schema.json) · [Topology example](./examples/topology.example.json)
+"$CC_GATEWAY_BIN" worker submit
+```
 
-Use a path anchor to assign ownership of a file. Add `symbols` to identify the declarations each node covers. For exact file anchors, `topology` node and lookup queries project the current line ranges from source. Path lookup can also resolve symbols in an anchor that matches the requested path.
+- `worker topology --mode schema` works offline without a running gateway or existing topology.
+- `worker submit` runs the full static debt gate, merge-tree preflight against the latest base branch, and declared verification steps, printing bounded diagnostics inline.
 
-Use `worker topology --mode schema` for the authoring contract before a topology exists. Query up to 16 node IDs in one `topology` call to see effective verification steps, probe notes, and inherited dependencies.
+## Sharded Topology & Debt Gate
 
-Workers can run `"$CC_GATEWAY_BIN" worker topology --mode lookup --path internal/topology/index.go --line 59` or page topology debt with `worker topology --mode coverage`, `--limit`, and `--offset`. Verification and merge report debt changes and a preview of blocking entries. New debt and remaining debt on changed files block submission and merge. Changes to the verification policy, including inheritance, require `approve_verify_change` with the exact `tree_hash` reported by `verify` or `merge`.
+### `.cc-topology/` Layout
 
-Enter a repository path to see the first two levels and their dependencies. Use the debt tab to filter four file states and inspect missing anchors and symbols. The task tab shows live tasks, changed modules, read counts and verification logs.
+v2.0 uses a single pure-JSON directory layout under `.cc-topology/` (YAML and single-file `.cc-topology.json` are no longer loaded):
 
-Keep the target checkout clean for merges. Conflicting changes are diagnosed in the task or a temporary checkout. Use `--history` to recover task records and verification receipts across gateway restarts.
+| File | Role | Schema |
+| --- | --- | --- |
+| `.cc-topology/topology.json` | 1–2 level architecture skeleton, root `verify` plan, and `auxiliary_paths` (skeleton `edges` stay empty). | [topology.schema.json](./schemas/topology.schema.json) |
+| `.cc-topology/leaves/*.json` | Module leaf shards (`parent` points to a skeleton node) containing file/symbol nodes, `code_anchors`, and leaf-to-leaf `edges`. | [topology-shard.schema.json](./schemas/topology-shard.schema.json) |
+| `.cc-topology/dependencies.json` | Direct runtimes, native libs, libraries, CLIs, external services, and env vars (`consumers` validated against assembled tree). | [dependencies.schema.json](./schemas/dependencies.schema.json) |
+| `.cc-topology/probe.json` | Independent runtime probe ledger (`probed` / `unprobeable` + evidence note), kept out of worker prompt contracts. | [probe.schema.json](./schemas/probe.schema.json) |
 
-## Automated Verification
+See also [examples/topology.example.json](./examples/topology.example.json) or run `cc-gateway worker topology --mode schema` for a quick template.
 
-Declare `verify` at the topology root or on a node. A step's `argv` runs directly. Use `command` for a shell command. Both run with the gateway user's permissions in the task worktree.
+- **Logical anchors, live line spans:** `code_anchors` store repository-relative slash paths (`*`, `?`, `**` globs supported) and optional logical `symbols` (prefer key entrypoints, core types, and module boundaries rather than private helpers). Physical line ranges are never persisted; `topology` node and lookup queries compute current line spans directly from source.
+- **Supported source languages:** Declaration parsing and static reachability cover **Go** (AST + `go.mod` + `//go:embed` + package/method linking), **TypeScript / JavaScript** (`.ts`, `.tsx`, `.js`, `.jsx`, `.mts`, `.cts`, `.mjs`, `.cjs`), **Python** (`.py`), **Rust** (`.rs`), plus HTML `src`/`href` and shell/PowerShell natural entrypoints.
+- **Path isolation:** Test files (`*_test.go`, `test_*.py`, `*_test.py`, `*.test.*`, `*.spec.*`), `.cc-topology/**`, and `vendor`/`node_modules`/`testdata`/`examples`/`fixtures` are excluded from production file debt scanning; non-code support files belong in `auxiliary_paths`.
+
+### Four-Quadrant Reachability Ledger & Six Debt Kinds
+
+`topology(mode="coverage", quadrant=...)` classifies every tracked production file into four quadrants:
+
+| Quadrant | Meaning |
+| --- | --- |
+| `healthy` | Owned by the topology (or `auxiliary_paths`) **and** statically reachable from an entry point. |
+| `unowned_active` | Reachable in the codebase, but missing topology ownership (`unowned_file`). |
+| `dead_owned` | Owned in the topology, but unreachable from any entry point (`unreachable_file`). |
+| `dead_unowned` | Neither owned nor reachable (`unowned_file` + `unreachable_file`). |
+
+The unified debt scanner (`ScanDebt` on worktrees and `ScanCommitDebt` on immutable Git commits) tracks six objective debt kinds:
+
+1. `unowned_file` — production file neither anchored nor listed in `auxiliary_paths`.
+2. `unreachable_file` — source file unreachable from natural entrypoints, `meta.entry: true` nodes, or edges from `external` nodes.
+3. `overlapping_owner` — one production file claimed by more than one module.
+4. `missing_anchor_file` — `code_anchors[].path` matches no regular file.
+5. `missing_anchor_symbol` — declared symbol no longer exists in the anchored source file.
+6. `missing_dep_manifest` — `dependencies.json` entry points to a missing `manifest` file.
+
+Because the gate checks `Debt(T_final) ⊆ Debt(T_base)` plus zero debt on files touched by the task, **legacy repositories with existing debt can adopt cc-gateway incrementally** without a big-bang rewrite, while every merged task strictly prevents new rot.
+
+## Automated Verification & Final-Tree Merge
+
+Declare `verify.steps` on the topology root or any node using `argv` (direct exec) or `command` (`sh -c` on Unix, `cmd.exe /D /S /C` on Windows):
 
 ```json
 {
   "verify": {
     "steps": [
-      {"name": "Go unit tests", "argv": ["go", "test", "./..."], "timeout_sec": 120}
+      { "name": "Go unit tests", "argv": ["go", "test", "-count=1", "./..."], "timeout_sec": 300 }
     ]
   }
 }
 ```
 
-Verification inherits steps from the target node through its ancestors and then the root. The nearest definition wins for duplicate step names. Set `inherit_root: false` to stop inheritance at that level. `workdir_rel` selects a subdirectory within the worktree. Steps default to a 60-second timeout with a maximum of 300 seconds. A failed `required: false` step is reported as a warning. A task with no configured steps skips dynamic verification.
+- **Inheritance:** Steps inherit from target node → ancestors → root. Nearest definition wins on duplicate names. Set `"inherit_root": false` to stop root inheritance. Steps support `workdir_rel`, `timeout_sec` (default 60s, max 300s), and `required: false` (reports warning instead of blocking).
+- **Policy Change Approval:** Modifying declared verification steps or `inherit_root` returns `approval_required` with a `tree_hash`. The main agent inspects the change and passes that exact `tree_hash` to `approve_verify_change` on `verify` or `merge`. If the base branch advances before merge, `merge` requires approval for the new final-tree hash.
+- **Receipt Reuse & CAS Publish:** A passing verification receipt is reused automatically when the candidate tree, base commit, effective plan, and tracked toolchain environment match. If the base branch advanced after `worker submit`, `merge` builds a temporary merged candidate (`T_final`), checks debt and runs declared tests outside the repository lock, and publishes only if both the base ref and task tree remain unchanged. Full step logs are stored under `<data-dir>/verify-logs/`.
+- **Shared Dependencies (`symlink_paths`):** Untracked read-only directories such as `node_modules` can be linked into worktrees via `symlink_paths` (excluded from Git snapshots and diffs; requires symlink privileges on Windows).
 
-The gateway checks the proposed verification policy against the baseline. A change returns `approval_required`. Review the policy before passing the returned `tree_hash` as `approve_verify_change`. When the base advanced, merge returns the final candidate's hash. Merge requires its own explicit approval of that hash.
+## Embedded Dashboard
 
-`verify` supports temporary `verify_steps` and `extra_commands`. A passing declared plan produces a reusable receipt for the same tree, base, plan and tracked toolchain environment. If the base advanced, merge scans the combined tree for debt and executes the declared plan there. Tests run outside the repository lock. The gateway compares the base and task refs before publishing. Full step output lives under `verify-logs`.
+The gateway embeds a zero-dependency 3-panel web UI at `http://127.0.0.1:8765/` (`GET /`, `/api/topology`, `/api/events`, `/api/tasks/{id}`, `/api/tasks/{id}/verify-log`):
 
+1. **Architecture Overview** — Displays two-level modules, cross-module control/data edges, owned file counts, and rolled-up subtree probe counts. Clicking any module opens its summary, constraints, rolled-up probe ledger (including deeper child probes), inherited/direct external dependencies, and incident edges.
+2. **Debt Ledger** — Paginated four-quadrant filter (`all`, `dead_unowned`, `dead_owned`, `unowned_active`, `healthy`) showing every file's debt diagnostics (`unowned_file`, `unreachable_file`, `overlapping_owner`, broken anchors/symbols, missing manifests).
+3. **Tasks & Verification** — Live SSE stream of running and completed tasks showing `files_read`, `touched_modules`, blocking findings, lazy-loaded verification step logs, and recent tool events.
 
-## Architecture Whitepaper & Citation
+## Upgrading from v0.9.x to v2.0.0
 
-Cite the version you used. The citation below is for the v2.0.0 release. Cite the software DOI for v0.8.2 and the whitepaper for the original architecture. [v2.0.0 release](https://github.com/Xiaobai123977/cc-gateway/releases/tag/v2.0.0) · [v0.8.2 software archive](https://doi.org/10.5281/zenodo.24788429) · [Architecture whitepaper](https://doi.org/10.5281/zenodo.24719357)
+| Area | v0.9.x | v2.0.0 |
+| --- | --- | --- |
+| Topology format | `.cc-topology.json` / `.yaml` / directory layout + persisted `lines` | `.cc-topology/` pure JSON sharded directory only; live line spans projected from source |
+| Worker edits | PreToolUse file-scope hook, `worker explain`, `dispositions`, `skip_verify` | Free cross-module edits inside worktree; `worker submit` self-verification firewall |
+| Merge gate | Multi-language dep parser, signature drift, line coverage limits | Unified 6-kind debt ledger (`Debt(T_final) ⊆ Debt(T_base)`), zero-config reachability, lock-free CAS final-tree merge |
+| Dashboard | Interactive canvas + `Legend` + `WebProjection` | Minimal 3-panel UI (Overview with subtree probes, Four-Quadrant Debt Ledger, SSE Tasks) |
+
+## Citation & License
+
+Cite the software release you used. The BibTeX below targets **v2.0.0**; use the Zenodo DOI for the v0.8.2 archive or the original architecture whitepaper.
+
+[v2.0.0 release](https://github.com/Xiaobai123977/cc-gateway/releases/tag/v2.0.0) · [v0.8.2 software archive](https://doi.org/10.5281/zenodo.24788429) · [Architecture whitepaper](https://doi.org/10.5281/zenodo.24719357)
 
 ```bibtex
 @software{ccgateway_software,
@@ -179,6 +269,4 @@ Cite the version you used. The citation below is for the v2.0.0 release. Cite th
 }
 ```
 
-## License
-
-The current source tree is licensed under Apache-2.0. Preserve the applicable copyright and attribution notices when redistributing under the license. Third-party components retain their own licenses. [LICENSE](./LICENSE) · [NOTICE](./NOTICE)
+Licensed under **Apache-2.0**. Preserve copyright and attribution notices when redistributing; third-party components retain their own licenses. See [LICENSE](./LICENSE) and [NOTICE](./NOTICE).

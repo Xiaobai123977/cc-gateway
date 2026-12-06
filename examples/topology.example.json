@@ -6,6 +6,7 @@
         "argv": [
           "go",
           "test",
+          "-count=1",
           "./..."
         ],
         "timeout_sec": 120
@@ -22,17 +23,19 @@
       "id": "caller",
       "name": "主 Agent",
       "kind": "external",
-      "summary": "提交任务并读取处理结果。"
+      "summary": "通过 MCP 提交任务并审阅验收结果。"
     },
     {
-      "id": "gateway",
-      "name": "任务网关",
+      "id": "access",
+      "name": "客户端接入",
       "kind": "service",
+      "summary": "向主 Agent 提供 MCP 接口。",
       "children": [
         {
           "id": "mcp",
           "name": "MCP 入口",
           "kind": "service",
+          "summary": "通过 Streamable HTTP 暴露五项工具。",
           "meta": {
             "协议": "Streamable HTTP"
           },
@@ -44,11 +47,20 @@
               ]
             }
           ]
-        },
+        }
+      ]
+    },
+    {
+      "id": "execution",
+      "name": "任务执行",
+      "kind": "service",
+      "summary": "运行 Claude Code 会话并持久化任务历史。",
+      "children": [
         {
           "id": "runner",
           "name": "Claude 执行器",
           "kind": "service",
+          "summary": "管理子进程会话并解析流式输出。",
           "verify": {
             "steps": [
               {
@@ -66,7 +78,7 @@
             {
               "id": "cli-runner",
               "name": "CLI 会话",
-              "kind": "service",
+              "kind": "symbol",
               "summary": "启动 Claude Code，收集流式输出。",
               "code_anchors": [
                 {
@@ -80,7 +92,7 @@
             {
               "id": "parser",
               "name": "事件解析",
-              "kind": "service",
+              "kind": "symbol",
               "summary": "提取结构化事件与会话 ID。",
               "code_anchors": [
                 {
@@ -97,6 +109,7 @@
           "id": "history",
           "name": "任务历史",
           "kind": "store",
+          "summary": "以 JSONL 保存任务与验收记录。",
           "constraints": [
             "重启后可读取已有任务记录。"
           ],
@@ -111,7 +124,8 @@
     {
       "id": "claude",
       "name": "Claude Code CLI",
-      "kind": "external"
+      "kind": "external",
+      "summary": "执行隔离工作树内的编码任务。"
     }
   ],
   "edges": [
@@ -166,12 +180,6 @@
       "direction": "roundtrip",
       "label": "读取快照",
       "response": "已保存任务"
-    },
-    {
-      "from": "mcp",
-      "to": "cli-runner",
-      "layer": "wiring",
-      "label": "运行时参数"
     }
   ]
 }

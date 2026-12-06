@@ -5,144 +5,243 @@
 [v2.0.0 发布版](https://github.com/Xiaobai123977/cc-gateway/releases/tag/v2.0.0) · [v0.8.2 软件归档](https://doi.org/10.5281/zenodo.24788429)
 [![Whitepaper DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24719357.svg)](https://doi.org/10.5281/zenodo.24719357)
 
-用 Go 编写的本地 Claude Code 任务网关。主 Agent 通过 MCP 异步派发 Claude Code CLI 任务，内嵌仪表盘用来查看架构全景、四象限债务和任务验收日志。Windows 版带托盘，Linux 版提供静态二进制、安装脚本和 systemd 用户服务。
+**cc-gateway** 是用 Go 编写的本地 Claude Code 编排网关，通过 MCP 让主 Agent 在同一个 Git 仓库上并行派发多个无状态 Claude Code CLI 子任务。新启动的子代理不继承其他会话的聊天记录，而是从仓库分片拓扑获取有界导航上下文，在独立的 Git Worktree 内自由编辑与自检，最终通过确定性的防腐债务门禁与最终候选树验收后再合入基准分支。
+
+## 目录
+
+- [核心架构（v2.0）](#核心架构v20)
+- [快速开始](#快速开始)
+- [MCP 接入与编排 Skill](#mcp-接入与编排-skill)
+- [MCP 五项工具参考](#mcp-五项工具参考)
+- [命令行参数与子任务 CLI](#命令行参数与子任务-cli)
+- [JSON 分片拓扑与债务门禁](#json-分片拓扑与债务门禁)
+- [自动化验收与最终树合入](#自动化验收与最终树合入)
+- [内嵌三面板仪表盘](#内嵌三面板仪表盘)
+- [Windows 绿色版与 Linux 后台部署](#windows-绿色版与-linux-后台部署)
+- [从 v0.9.x 升级到 v2.0.0](#从-v09x-升级到-v200)
+- [引用与许可证](#引用与许可证)
+
+## 核心架构（v2.0）
+
+cc-gateway v2.0 将**导航**、**隔离执行**与**合入治理**彻底解耦为四个明确机制：
+
+1. **有界拓扑导航（不继承聊天历史）**：通过 `worker(node_ids=[...])` 绑定一个或多个模块节点。网关从任务基准版本提取对应子树、关联边、相邻节点、代码锚点、分片路径与继承的外部依赖作为导航提示。上下文超出 **16 KiB** 预算时逐步软裁剪，并在派发响应中返回 `context_warning`。
+2. **工作树内自由编辑（取消编辑 Hook 围栏）**：所有绑定节点或传 `isolate: true` 的任务都在独立分支（`cc-task/<task_id>`）和临时 Git Worktree 中运行。v2.0 移除了事前文件范围 Hook、`worker explain`、`dispositions` 与 `skip_verify`：子代理可在自己的工作树内自由跨模块重构，同时子进程通过 `--disallowedTools mcp__cc-gateway__*` 禁用递归调用网关 MCP。
+3. **子任务自检防火墙（`worker submit`）**：子代理在结束本轮前通过回环 CLI（`CC_GATEWAY_BIN`）运行 `worker submit`。网关自动执行拓扑校验、债务差值扫描、最新基准合并预检与声明测试；底层问题直接内联退回子代理原地修复，通过后才交差通知主 Agent。
+4. **单调防腐债务门禁与无锁 CAS 终审合入**：合入前在最终合并候选树（`T_final`）上强制校验两条客观不变量：
+   - **不增新债**：`Debt(T_final) ⊆ Debt(T_base)`（债务只能持平或减少，绝不增长）；
+   - **改动文件零残留债**：本次任务触及的生产文件上不得残留归属、锚点或可达性债务。
+
+   声明测试在仓库锁外执行；推进基准分支前同时核对基准引用与任务树哈希（CAS），遇到并发变更时返回可重试错误而非覆写提交。
+
+### 派发上下文实测体积
+
+在原始技术白皮书的三个真实仓库样本中，派发提示体积取决于所选节点的局部连接与契约细节，而非整个仓库体量：
+
+| 仓库与绑定节点 | 仓库拓扑规模 | 节点局部投影 | 派发提示体积 |
+| --- | ---: | ---: | ---: |
+| APPstart（`turn-registry`） | 51 节点 / 96 边 | 1 边 / 1 邻接 | 2,152 bytes |
+| UA3F（`runtime.config`） | 45 节点 / 85 边 | 3 边 / 3 邻接 | 3,252 bytes |
+| k2p-tust-auth（`auth-cli`） | 29 节点 / 38 边 | 11 边 / 11 邻接 | 7,779 bytes |
+
+统计口径为生成的拓扑提示 UTF-8 字节数（含固定协议指引，不含用户任务提示与额外系统提示）。[测量方法与案例研究](https://doi.org/10.5281/zenodo.24719357)
 
 ## 快速开始
 
+实际派发任务前，请确保本机已安装并登录 Claude Code CLI。网关默认监听 `127.0.0.1:8765`，并以当前用户权限调用本地 Claude Code；无认证的本地 MCP 端点仅面向可信本机客户端。
+
 ### Linux
 
-1. **安装并启动网关。** 安装脚本默认装到 `~/.local/bin`，Release 带 `SHA256SUMS` 时会校验。
+```sh
+curl -fsSL https://raw.githubusercontent.com/Xiaobai123977/cc-gateway/main/scripts/install.sh | sh
+~/.local/bin/cc-gateway --open
+```
 
-   ```sh
-   curl -fsSL https://raw.githubusercontent.com/Xiaobai123977/cc-gateway/main/scripts/install.sh | sh
-   ~/.local/bin/cc-gateway --open
-   ```
-
-   `--open` 用 `xdg-open` 打开[本地仪表盘](http://127.0.0.1:8765/)，装到别的目录就改前面的路径。在服务器上可以不传这个参数，直接访问地址。也可以从 Releases 下载 `cc-gateway-linux-amd64` 或 `cc-gateway-linux-arm64`，`chmod +x` 后运行。只想看仪表盘的话，做完这一步就行。
-2. **让 Codex 调用网关。** 保持网关运行。实际派发任务前，确保本机已安装并登录 Claude Code。
-
-   ```sh
-   codex mcp add cc-gateway --url http://127.0.0.1:8765/mcp
-   ```
-
-3. **安装编排 Skill（可选）。** MCP 负责提供工具；[cc-orchestrator](skills/cc-orchestrator/SKILL.md) 给 Codex 一套使用这些工具的工作流程。
-
-   ```sh
-   mkdir -p ~/.agents/skills/cc-orchestrator
-   curl -fsSL 'https://raw.githubusercontent.com/Xiaobai123977/cc-gateway/main/skills/cc-orchestrator/SKILL.md' -o ~/.agents/skills/cc-orchestrator/SKILL.md
-   ```
+- 安装脚本默认安装到 `~/.local/bin/cc-gateway`（可用 `--dir` 或 `CC_GATEWAY_INSTALL_DIR` 指定目录，`CC_GATEWAY_BASE_URL` 指定镜像源），Release 包含 `SHA256SUMS` 时自动校验。
+- 也可从 [Releases](https://github.com/Xiaobai123977/cc-gateway/releases) 下载静态二进制 `cc-gateway-linux-amd64` 或 `cc-gateway-linux-arm64`，`chmod +x` 后直接运行。无桌面环境省略 `--open`，直接访问 [http://127.0.0.1:8765/](http://127.0.0.1:8765/)。
+- Arch Linux 可直接从 AUR 安装 `cc-gateway-bin`（预编译静态二进制，附带 systemd 用户服务）。
 
 ### Windows
 
-1. **启动网关。** 下载 [Windows x64 绿色版](https://github.com/Xiaobai123977/cc-gateway/releases/latest/download/cc-gateway.exe)，双击 `cc-gateway.exe`，启动后会打开[本地仪表盘](http://127.0.0.1:8765/)。只想看托盘和仪表盘的话，做完这一步就行。
-2. **让 Codex 调用网关。** 保持网关运行，在 PowerShell 执行下面的命令。实际派发任务前，确保本机已安装并登录 Claude Code。
+下载 [Windows x64 绿色版（cc-gateway.exe）](https://github.com/Xiaobai123977/cc-gateway/releases/latest/download/cc-gateway.exe)，双击即可在系统托盘启动并自动打开[本地仪表盘](http://127.0.0.1:8765/)（无黑框控制台）。
+- 托盘左键打开仪表盘，右键菜单仅包含「退出」。
+- 同地址再次双击会唤起已有实例的仪表盘，不重复拉起守护进程。
+- 使用 `--silent` 跳过首次自动打开浏览器，或在 PowerShell 用 `.\cc-gateway.exe --no-tray` 前台运行。
 
-   ```powershell
-   codex mcp add cc-gateway --url http://127.0.0.1:8765/mcp
-   ```
+### 从源码编译
 
-3. **安装编排 Skill（可选）。** MCP 负责提供工具；[cc-orchestrator](skills/cc-orchestrator/SKILL.md) 给 Codex 一套使用这些工具的工作流程。
-
-   ```powershell
-   $skillDir = Join-Path $HOME '.agents/skills/cc-orchestrator'
-   New-Item -ItemType Directory -Force -Path $skillDir | Out-Null
-   Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/Xiaobai123977/cc-gateway/main/skills/cc-orchestrator/SKILL.md' -OutFile (Join-Path $skillDir 'SKILL.md')
-   ```
-
-重启 Codex 后，可检查是否发现了 `worker`、`wait`、`verify` 和 `merge`。注册其他客户端见 [MCP 接入](#mcp-接入)。
-
-### 让 Codex 主动参考 Skill
-
-安装 cc-gateway 之后，Agent 仍然可能不会自己加载这个 Skill，因为 Agent 是否自动加载取决于提示和 Skill 描述，比如「生成项目拓扑」有时会被理解成写一份 Mermaid 架构文档。经常用 cc-gateway 的话，可以把下面这句加到 Codex 的全局 `~/.codex/AGENTS.md`（配置了 `CODEX_HOME` 就用那个目录下的全局指引文件）。
-
-> 处理软件开发任务，或在用户明确要求生成、更新或审查项目拓扑、开展多智能体协作或使用子代理时，先参考 `$cc-orchestrator` Skill，再按任务范围和授权决定是否委派。
-
-单次任务可以在提示里点名 Skill，比如「`$cc-orchestrator` 根据源码生成项目拓扑，输出仓库根目录的 `.cc-topology/`，并检查拓扑诊断」。
-
-## 编译与启动
-
-需要 Go 1.25 或更新版本。真实任务用的是本机已安装、已授权的 Claude Code CLI，以及它现有的认证和权限配置。
-
-Windows：
-
-```powershell
-go test ./...
-go build ./...
-go build -trimpath -o bin/cc-gateway.exe ./cmd/cc-gateway
-.\bin\cc-gateway.exe --no-tray
-```
-
-Linux / macOS：
+需要 **Go 1.25** 或更高版本，二进制自动内嵌前端静态资源（`internal/web/static`）：
 
 ```sh
+# Linux / macOS
 go test ./...
-go build ./...
 go build -trimpath -o bin/cc-gateway ./cmd/cc-gateway
 ./bin/cc-gateway --no-tray --open
 ```
 
-二进制内嵌了看板资源。Linux 的 amd64/arm64 发布物用 `sh scripts/build-linux.sh` 生成，见 [Linux 服务与后台运行](#linux-服务与后台运行)。发布物是 `CGO_ENABLED=0` 静态构建；直接用 `go build` 可能得到动态链接的二进制。
-
-- 浏览器仪表盘默认位于 [127.0.0.1:8765](http://127.0.0.1:8765/)。
-- `--addr 127.0.0.1:9000` 修改监听地址。网关使用当前用户权限运行 Claude Code，提供无认证的本地 MCP 接口，适用于可信客户端。默认监听回环地址。
-- `--open` 启动成功后用系统默认浏览器打开仪表盘：Linux 调 `xdg-open`，macOS 调 `open`，Windows 走 Shell 打开。没有桌面环境时只记一条失败日志，服务照常运行。
-- `--claude <路径>` 指定 Claude 原生可执行文件。Windows 会自动在 npm 包里找 `claude.exe`；Linux/macOS 默认从 `PATH` 找 `claude`，用 mise、asdf 或其他包装脚本安装时可以直接指定原生可执行文件。
-- `--history ./history.jsonl` 把任务元数据、会话 ID 和事件摘要存到本地。默认只放在内存里。启用后，重启会恢复每个任务最近 200 条事件，并把意外退出时还没跑完的轮次标成 `failed`。一个历史文件只给一个守护进程用，里面可能有工作目录、工具参数、输出片段和追加的系统提示。历史文件所在的目录要事先建好。
-- `--data-dir <目录>` 换掉验收日志和托盘日志用的数据目录。Linux 默认是 `$XDG_CONFIG_HOME/cc-gateway`，通常是 `~/.config/cc-gateway`；macOS 用系统用户配置目录。一个数据目录只给一个守护进程用。
-- 用 Ctrl+C、`SIGTERM` 或关掉终端（`SIGHUP`）停服务。Unix 会给子进程组发 SIGINT，宽限期（默认 3 秒）过了还没退出的 Claude 进程会被强制结束。Windows 通过 Claude 的流式输入发中断请求。
-
-## Windows 绿色版
-
-从 [Releases](https://github.com/Xiaobai123977/cc-gateway/releases) 下载 `cc-gateway.exe`，双击即可启动，不弹出命令行窗口。网关默认监听 `127.0.0.1:8765`，启动后自动打开仪表盘。托盘左键打开仪表盘，右键菜单只有「退出」。用同一个地址再启动一次，会打开已有实例的仪表盘。使用 `--silent` 可以跳过首次自动打开。
-
-托盘把数据写在 EXE 同级的 `cc-gateway-data`，目录不可写时改用 `%LOCALAPPDATA%\cc-gateway`。启动时，达到 2 MiB 的 `cc-gateway.log` 会轮转为一份备份。本次运行继续追加日志，直到下次启动再检查大小。退出会中断正在运行的 Claude Code 任务。使用 `--history` 可让任务列表和事件在下次启动时恢复。
-
-在 PowerShell 里用 `.\cc-gateway.exe --no-tray` 从终端运行。主 Agent 的 Streamable HTTP MCP 地址默认为 `http://127.0.0.1:8765/mcp`。
-
-Windows 上用 `powershell -File scripts/build-windows.ps1` 打包，Linux 和 macOS 上用 `sh scripts/build-windows.sh` 交叉编译，两个脚本都会生成 `dist/cc-gateway.exe` 并打印大小。换了 `internal/tray/icon.ico` 之后，用 `-RefreshIcon` 或 `--refresh-icon` 同步 EXE 里的内嵌资源。
-
-## Linux 服务与后台运行
-
-### 发布流程
-
-推送 `v*` 标签后，GitHub Actions 自动跑测试、构建 linux/amd64、linux/arm64 和 Windows 产物、写入三平台 `SHA256SUMS`，再创建 GitHub Release：
-
-```sh
-git tag vX.Y.Z
-git push origin refs/tags/vX.Y.Z
+```powershell
+# Windows (PowerShell)
+go test ./...
+go build -trimpath -o bin/cc-gateway.exe ./cmd/cc-gateway
+.\bin\cc-gateway.exe --no-tray
 ```
 
-工作流在 `.github/workflows/release.yml`，版本号从标签注入 `mcp.Version`，构建完成后会校验 `--version` 输出版本与标签一致。`main` 分支和 PR 由 `.github/workflows/ci.yml` 跑 vet、测试和三平台交叉编译。
+## MCP 接入与编排 Skill
 
-AUR 的 `cc-gateway-bin` 包在 Release 创建后更新：
-
-```sh
-sh packaging/aur/bump.sh v2.0.0          # 刷新 PKGBUILD 和 .SRCINFO
-# 把 PKGBUILD、bump.sh、cc-gateway.service、LICENSE、NOTICE、.SRCINFO 推到
-# ssh://aur@aur.archlinux.org/cc-gateway-bin.git
-```
-
-### 构建与发布物
+保持网关运行，通过 Streamable HTTP 接入 `http://127.0.0.1:8765/mcp`：
 
 ```sh
-sh scripts/build-linux.sh              # amd64 + arm64
-sh scripts/build-linux.sh arm64        # 只构建 arm64
+codex mcp add cc-gateway --url http://127.0.0.1:8765/mcp
+claude mcp add --transport http cc-gateway http://127.0.0.1:8765/mcp
 ```
 
-输出 `dist/cc-gateway-linux-amd64`、`dist/cc-gateway-linux-arm64` 和 `dist/SHA256SUMS`（只包含本次构建的架构）。本地发布时把这三个文件一起传上 GitHub Release，安装脚本会到 `releases/latest/download` 或 `releases/download/<tag>` 找它们。这些二进制是 `CGO_ENABLED=0` 静态构建。
-
-### 安装脚本
+安装可选的 [`cc-orchestrator`](./skills/cc-orchestrator/SKILL.md) 编排 Skill，让 Codex 遵循「浅层查图 → 并行派发 → 批量等待 → 审阅合入」的标准流程：
 
 ```sh
-sh scripts/install.sh
-sh scripts/install.sh --version v2.0.0 --dir "$HOME/bin"
+# Linux / macOS
+mkdir -p ~/.agents/skills/cc-orchestrator
+curl -fsSL 'https://raw.githubusercontent.com/Xiaobai123977/cc-gateway/main/skills/cc-orchestrator/SKILL.md' -o ~/.agents/skills/cc-orchestrator/SKILL.md
 ```
 
-默认装到 `~/.local/bin/cc-gateway`，可以用 `--dir` 或 `CC_GATEWAY_INSTALL_DIR` 换目录。`CC_GATEWAY_BASE_URL` 指向镜像或内网发布服务器，比如下载代理的根地址。Release 带了 `SHA256SUMS` 就校验，没有的话只打一条警告，不挡安装。
+```powershell
+# Windows (PowerShell)
+$skillDir = Join-Path $HOME '.agents/skills/cc-orchestrator'
+New-Item -ItemType Directory -Force -Path $skillDir | Out-Null
+Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/Xiaobai123977/cc-gateway/main/skills/cc-orchestrator/SKILL.md' -OutFile (Join-Path $skillDir 'SKILL.md')
+```
 
-Arch Linux 也可以从 AUR 装 `cc-gateway-bin`（预编译二进制，附带 systemd 用户服务）。
+重启客户端后，确认已按固定顺序发现五项工具：`topology`、`worker`、`wait`、`verify`、`merge`。
 
-### systemd 用户服务
+### 让 Codex 主动参考 Skill
+
+若希望 Codex 在涉及多代理派发或拓扑维护时主动加载该 Skill，可将下面这句写入全局 `~/.codex/AGENTS.md`（设置了 `CODEX_HOME` 则写入对应目录下的 `AGENTS.md`）：
+
+> 处理软件开发任务，或在用户明确要求生成、更新或审查项目拓扑、开展多智能体协作或使用子代理时，先参考 `$cc-orchestrator` Skill，再按任务范围和授权决定是否委派。
+
+也可在单次对话里直接点名，例如：`"$cc-orchestrator 根据源码生成或维护 .cc-topology/ 分片拓扑，并用 coverage 核对债务"`。
+
+## MCP 五项工具参考
+
+`tools/list` 固定按 `topology`、`worker`、`wait`、`verify`、`merge` 返回，响应同时包含结构化 JSON 与文本 JSON 副本。
+
+| 工具 | 参数 | 行为 |
+| --- | --- | --- |
+| `topology` | `workdir` 与 `task_id` 二选一（`mode="schema"` 两者皆可省略）；可选 `mode`（`shallow`、`node`、`lookup`、`coverage`、`deps`、`schema`）、`node_id`、`node_ids`（最多 16 个）、`depth`（根浅层默认 2，最大 3）、`path`、`line`、`symbol`、`query`、`quadrant`、`kind`、`limit`（默认 20，最大 50）、`offset`。 | 查询仓库或任务候选工作树：返回两级架构骨架、批量节点详情与实时源码行区间、文件/行号/符号归属反查、四象限债务分页、外部依赖过滤，或无仓库建图契约模板。 |
+| `worker` | 新建（省略 `task_id` 或传 `"new"`）：`workdir`、`prompt`，可选 `node_ids`（兼容 `node_id`）、`isolate`、`base_branch`、`symlink_paths`、`title`、`permission_mode`（默认 `auto`）、`max_turns`、`system_prompt`。已有任务：传 `task_id` 与 `prompt` 续跑，或传 `interrupt: true` 中断（可附带 `redirect_prompt` 立即纠偏续跑）。 | 异步启动、续跑、中断或纠偏 Claude Code 轮次。绑定 `node_ids` 自动启用 Git Worktree 隔离。同目录并发活跃任务返回 `concurrent_workdir_warning`（同节点返回 `concurrent_node_warning`），不阻断运行。 |
+| `wait` | `task_id` 或最多 32 个 `task_ids` 二选一；可选 `peek: true` 即时巡检。 | 最长阻塞 600 秒等待最早完成的轮次（每 18 秒发协议心跳）。默认 150 秒（`--cache-keepalive-sec`）返回精简 `keepalive`，客户端直接用返回的 `task_ids` 再次 `wait` 以刷新模型缓存。就绪轮次返回 `submitted`、`touched_modules`、有界 `diff_stat`（≤ 1 KiB，单列未跟踪文件）、`verify_status`、`tree_hash`、`resolved_debt_count`、`probe_updated` 与本轮 `Read` 工具去重数 `files_read`。 |
+| `verify` | `task_id`；可选 `force_rerun`、`extra_commands`、`verify_steps`、`approve_verify_change`。 | 校验任务树静态债务并执行验收步骤，返回 `debt_delta`、有界 `blocking_debt` 与 `warnings` 预览、`touched_modules`、`tree_hash` 及步骤日志路径。 |
+| `merge` | `task_id`；可选 `commit_message`、`approve_verify_change`、`cleanup`（默认 `true`）、`abandon`、`force`。 | 校验最终候选树（`T_final`）并原子推进基准分支，返回 `merge_commit`、最多 50 项首父 `files_changed` 和 `reused_verify`。传 `abandon: true` 清理非活跃任务（丢弃未合入改动需加 `force: true`）。 |
+
+## 命令行参数与子任务 CLI
+
+### 网关守护进程参数
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `--addr` | `127.0.0.1:8765` | HTTP 监听地址，共用 MCP（`/mcp`）、仪表盘（`/`）与 Worker 回环接口。 |
+| `--claude` | 自动探测 | 指定原生 Claude Code 可执行文件路径（使用 `mise`、`asdf` 或包装脚本时推荐显式指定）。 |
+| `--history` | *(仅内存)* | 本地 JSONL 历史文件路径，用于重启后恢复任务、最近 200 条事件、交差摘要与验收回执（父目录需预先存在，单实例独占）。 |
+| `--data-dir` | 按平台默认 | 存放 `verify-logs` 与托盘日志的数据目录（Linux 默认 `$XDG_CONFIG_HOME/cc-gateway`，Windows 托盘默认 EXE 同级 `cc-gateway-data`）。 |
+| `--cache-keepalive-sec` | `150` | 常规 `wait` 提前返回精简 `keepalive` 的秒数阈值，`0` 表示关闭。 |
+| `--no-tray` | `false` | 不启动 Windows 系统托盘，直接在终端前台运行。 |
+| `--silent` | `false` | Windows 托盘启动时跳过首次自动打开浏览器。 |
+| `--open` | `false` | 启动成功后用系统默认浏览器打开仪表盘（Linux `xdg-open` / macOS `open` / Windows Shell）。 |
+| `--version` | `false` | 输出当前版本号并退出。 |
+
+### 子任务本地回环 CLI
+
+每个任务轮次启动时，网关会注入 `CC_GATEWAY_BIN`、`CC_GATEWAY_URL`、`CC_GATEWAY_TASK_ID` 及单轮次凭据 `CC_GATEWAY_WORKER_TOKEN`。子代理通过同一可执行文件查询自身工作树拓扑并交差：
+
+```sh
+"$CC_GATEWAY_BIN" worker topology --mode shallow|node|lookup|coverage|deps|schema \
+  [--node-id ID] [--node-ids A,B] [--depth N] [--path P] [--line N] [--symbol S] \
+  [--query Q] [--kind K] [--quadrant Q] [--limit N] [--offset N]
+
+"$CC_GATEWAY_BIN" worker submit
+```
+
+- `worker topology --mode schema` 可在无网关或尚未建图的仓库中离线输出建图契约与示例。
+- `worker submit` 会在回环接口上执行静态债务扫描、最新基准合并预检和声明测试，并内联输出有界诊断；若基准已前进且存在冲突或合并后失败，子代理在工作树内先合入基准并修复后再次交差。
+
+## JSON 分片拓扑与债务门禁
+
+### `.cc-topology/` 目录布局
+
+v2.0 统一为 `.cc-topology/` 纯 JSON 分片目录（已移除 YAML 和旧单文件 `.cc-topology.json`）：
+
+| 文件 | 职责 | Schema |
+| --- | --- | --- |
+| `.cc-topology/topology.json` | 一二级架构骨架、根级 `verify` 验收计划与 `auxiliary_paths` 外围路径（骨架 `edges` 保持空数组）。 | [topology.schema.json](./schemas/topology.schema.json) |
+| `.cc-topology/leaves/*.json` | 模块叶分片（`parent` 指向骨架节点），承载文件/符号节点、`code_anchors` 与真实叶节点间 `edges`。 | [topology-shard.schema.json](./schemas/topology-shard.schema.json) |
+| `.cc-topology/dependencies.json` | 直接运行时、系统原生库、第三方库、外部 CLI、外部服务与环境变量（`consumers` 必须存在于装配后的节点树）。 | [dependencies.schema.json](./schemas/dependencies.schema.json) |
+| `.cc-topology/probe.json` | 独立节点实测台账（`probed` / `unprobeable` + 实测证据），不注入子任务契约。 | [probe.schema.json](./schemas/probe.schema.json) |
+
+也可参考 [examples/topology.example.json](./examples/topology.example.json) 或运行 `cc-gateway worker topology --mode schema`。
+
+- **逻辑符号锚点 + 实时行区间投影**：`code_anchors` 仅记录仓库相对斜杠路径（支持 `*`、`?`、`**` 通配）与可选逻辑 `symbols`（建议只锚定阅读入口、核心类型和关键边界，不锚定私有琐碎辅助函数）。物理行号不再落盘，由 `topology` 的 `node` 与 `lookup` 查询实时从当前源码计算。
+- **内置源码解析与静态可达性语言**：支持 **Go**（AST、`go.mod`、`//go:embed`、包名解析与独立方法文件关联）、**TypeScript / JavaScript**（`.ts/.tsx/.js/.jsx/.mts/.cts/.mjs/.cjs`）、**Python**（`.py`）、**Rust**（`.rs`），以及 HTML `src`/`href` 和脚本天然入口。
+- **默认排除项**：测试文件（`*_test.go`、`test_*.py`、`*_test.py`、`*.test.*`、`*.spec.*`）、`.cc-topology/**` 及 `vendor`/`node_modules`/`testdata`/`examples`/`fixtures` 自动排除出生产文件债务扫描；非源码配套文件登记在 `auxiliary_paths`。
+
+### 四象限可达性账本与六类客观债务
+
+`topology(mode="coverage", quadrant=...)` 将所有被追踪的生产文件划入四个象限：
+
+| 象限 | 含义 |
+| --- | --- |
+| `healthy` | 已被拓扑（或 `auxiliary_paths`）归属，**且**从入口静态可达。 |
+| `unowned_active` | 代码库内活跃可达，但缺少拓扑归属（`unowned_file`）。 |
+| `dead_owned` | 已在拓扑中归属，但从任何入口均不可达（`unreachable_file`）。 |
+| `dead_unowned` | 既无归属又不可达（同时触发 `unowned_file` 与 `unreachable_file`）。 |
+
+统一债务引擎（磁盘工作树 `ScanDebt` 与不可变 Git 提交 `ScanCommitDebt` 共用同一套规则）统计六类客观债务：
+
+1. `unowned_file`：生产文件既未命中任何 `code_anchors`，也未登记在 `auxiliary_paths`。
+2. `unreachable_file`：源码文件无法从天然入口、`meta.entry: true` 节点或 `external` 外部边界连线到达。
+3. `overlapping_owner`：同一生产文件被多个模块重复认领。
+4. `missing_anchor_file`：`code_anchors[].path` 未匹配到任何常规文件。
+5. `missing_anchor_symbol`：`code_anchors[].symbols` 声明的符号在源文件中不存在。
+6. `missing_dep_manifest`：`dependencies.json` 指向的清单文件不存在。
+
+由于门禁仅要求 `Debt(T_final) ⊆ Debt(T_base)` 且本次改动文件无残留债，**存量债务较多的老仓库也能平滑接入 cc-gateway 逐步还债**，同时严格杜绝合入任何新增腐烂代码。
+
+## 自动化验收与最终树合入
+
+在拓扑根或任意节点声明 `verify.steps`，支持 `argv` 直接执行或 `command` 交由系统 Shell（Unix `sh -c`、Windows `cmd.exe /D /S /C`）：
+
+```json
+{
+  "verify": {
+    "steps": [
+      { "name": "全量测试", "argv": ["go", "test", "-count=1", "./..."], "timeout_sec": 300 }
+    ]
+  }
+}
+```
+
+- **继承与覆盖**：从目标节点向祖先和根节点收集步骤，同名步骤以离目标最近的定义为准；设置 `"inherit_root": false` 可阻断向上继承。支持 `workdir_rel`、`timeout_sec`（默认 60 秒，上限 300 秒）与 `required: false`（失败仅记告警）。
+- **验收策略变更审批**：修改声明的验收步骤或继承规则时，交差/验收/合入返回 `approval_required` 及当前候选树的 `tree_hash`。主 Agent 审查策略后，将该确切哈希传给 `verify` 或 `merge` 的 `approve_verify_change`。若合入前基准前进，需对新的最终候选树哈希再次批准。
+- **回执复用与无锁 CAS 发布**：基准、候选树、生效验收计划和工具链环境一致时，直接复用通过回执；若基准已前进，`merge` 在临时合并候选树（`T_final`）上于仓库锁外重跑债务检查和声明测试，发布前再次核对基准与任务树引用。完整日志保存在 `<data-dir>/verify-logs/`。
+- **共享只读依赖（`symlink_paths`）**：可通过 `symlink_paths` 将 `node_modules` 等未跟踪依赖链接进 Worktree（自动从 Git 快照与差异中排除；Windows 需相应符号链接权限）。
+
+## 内嵌三面板仪表盘
+
+浏览器访问 [http://127.0.0.1:8765/](http://127.0.0.1:8765/) 即可使用零外部依赖的三面板仪表盘（对应 `/api/topology`、`/api/events`、`/api/tasks/{id}`、`/api/tasks/{id}/verify-log`）：
+
+1. **架构全景**：输入仓库路径展示一二级架构模块、跨模块控制/数据连线、归属文件数与子树实测记录数；点击任一模块查看职责、约束、汇总后的子树实测台账（含深层子模块实测记录）、直接与继承外部依赖及模块连线。
+2. **债务账本**：支持按四象限（`全部债务`、`无主死文件`、`有主死文件`、`无主活跃`、`健康`）分页筛选并查看每条文件的具体债务诊断。
+3. **任务与验收**：通过 SSE 实时推送任务状态，展示 `files_read` 读取量、`touched_modules` 改动模块、阻断项、按需展开的完整验收日志与近期工具事件。
+
+## Windows 绿色版与 Linux 后台部署
+
+### Windows 托盘与打包
+
+- 托盘模式默认把数据写入 EXE 同级 `cc-gateway-data`（不可写时回退 `%LOCALAPPDATA%\cc-gateway`）；启动时若 `cc-gateway.log` 达到 2 MiB 自动轮转为一份备份。退出托盘会中断当前活跃任务。
+- 本地打包脚本：`powershell -File scripts/build-windows.ps1`（Windows）或 `sh scripts/build-windows.sh`（Linux/macOS 交叉编译），产物输出至 `dist/cc-gateway.exe`。更换 `internal/tray/icon.ico` 后附加 `-RefreshIcon` / `--refresh-icon` 刷新内嵌图标资源。
+
+### Linux 静态构建、systemd 与发布流程
+
+- **静态构建**：`sh scripts/build-linux.sh`（同时编译 `amd64` + `arm64`，或传单个架构名），生成 `dist/cc-gateway-linux-*` 与 `dist/SHA256SUMS`（`CGO_ENABLED=0` 静态链接）。
+- **systemd 用户服务**：
 
 ```sh
 mkdir -p ~/.config/systemd/user
@@ -151,93 +250,24 @@ systemctl --user daemon-reload
 systemctl --user enable --now cc-gateway
 ```
 
-服务默认执行 `~/.local/bin/cc-gateway --no-tray`，unit 里已经把 `~/.local/bin` 加进了服务的 `PATH`。装到别的位置，或者 `claude` 由 mise、asdf 这类版本管理器提供时，改 unit 的 `Environment` 和 `ExecStart`。mise 管理的真实二进制在 `~/.local/share/mise/installs/claude/*/claude`，直接用它补 `--claude` 最省事。看日志用 `journalctl --user -u cc-gateway -f`；想注销后继续跑，执行 `loginctl enable-linger "$USER"`。
+  - 服务默认运行 `~/.local/bin/cc-gateway --no-tray`。若 `claude` 由 `mise` / `asdf` 管理，可在 unit 中用 `--claude ~/.local/share/mise/installs/claude/*/claude` 指定原生二进制；持久化历史则创建 `~/.local/share/cc-gateway` 并追加 `--history %h/.local/share/cc-gateway/history.jsonl`。
+  - 查看日志用 `journalctl --user -u cc-gateway -f`；退出登录保持常驻执行 `loginctl enable-linger "$USER"`。停止服务用 `systemctl --user stop`（宽限期 3 秒后强制清理子进程组）。
+- **版本发布与 AUR**：推送 `v*` 标签后，`.github/workflows/release.yml` 自动测试、注入 `mcp.Version`、校验 `--version`、构建三平台产物与 `SHA256SUMS` 并创建 GitHub Release；`main` 与 PR 由 `.github/workflows/ci.yml` 校验。Release 创建后可执行 `sh packaging/aur/bump.sh v2.0.0` 刷新 `PKGBUILD` 与 `.SRCINFO` 推送 AUR。
 
-数据目录是 `~/.config/cc-gateway`，用于保存 `verify-logs`。要在重启后保留任务，先建好目录，再把 unit 里的 `ExecStart` 换成下面这行：
+## 从 v0.9.x 升级到 v2.0.0
 
-```sh
-mkdir -p ~/.local/share/cc-gateway
-# ExecStart=%h/.local/bin/cc-gateway --no-tray --history %h/.local/share/cc-gateway/history.jsonl
-```
-
-关掉终端（`SIGHUP`）、按 Ctrl+C 或执行 `systemctl --user stop`，都会先取消正在跑的任务，宽限期（默认 3 秒）过后再强制结束 Claude 进程组。前台运行时 `SIGHUP` 和 Ctrl+C 一样触发优雅停止；交给 systemd 托管后，停止请用 `systemctl --user stop`。机器没有桌面环境时别传 `--open`。
-
-## MCP 接入
-
-使用 Streamable HTTP 连接 `http://127.0.0.1:8765/mcp`。
-
-```sh
-claude mcp add --transport http cc-gateway http://127.0.0.1:8765/mcp
-```
-
-## 工具与状态
-
-| 工具 | 参数 | 行为 |
+| 维度 | v0.9.x | v2.0.0 |
 | --- | --- | --- |
-| `topology` | `workdir` 和 `task_id` 任选其一；可选 `mode`、`node_id`、`depth`、`path`、`line`、`symbol`、`query`、`quadrant`、`limit`、`offset`。 | 默认返回前两层架构骨架（最大 3）。用 `node` 下钻、`lookup` 查归属、`coverage` 分页查缺口。`limit` 默认 20，最大 50。 |
-| `worker` | 新建传 `workdir`、`prompt`，可选 `node_ids`、`isolate`、`base_branch`、`symlink_paths`、`title`、`permission_mode`、`max_turns`、`system_prompt`。 | 省略 `task_id` 或传 `new` 可异步启动。已有任务传 `task_id` 和 `prompt` 续跑，或传 `interrupt: true` 中断。可用 `redirect_prompt` 在中断后续跑。 |
-| `wait` | `task_id` 或最多 32 个 `task_ids`。即时巡检用 `peek: true`。 | 最长等待 600 秒，每 18 秒发送协议心跳。最早结束的轮次返回提交摘要，并按需附带最多 1 KiB 的 `diff_stat`。 |
-| `verify` | `task_id`，可选 `force_rerun`、`extra_commands`、`verify_steps`、`approve_verify_change`。 | 检查当前工作树，返回阻断债务与步骤结果。 |
-| `merge` | `task_id`，可选 `approve_verify_change`、`commit_message`、`cleanup`、`abandon`、`force`。 | 终审后合入并默认清理工作树。`abandon: true` 可放弃非活跃任务，丢弃未合入改动还需 `force: true`。 |
+| 拓扑格式 | 支持单文件 JSON / YAML / 目录布局及落盘 `lines` 行号 | 仅支持 `.cc-topology/` 纯 JSON 分片目录，源码行区间查询时实时计算 |
+| 子任务编辑 | 事前文件范围 Hook、`worker explain`、`dispositions`、`skip_verify` | 工作树内自由跨模块编辑，统一由 `worker submit` 自检把关 |
+| 合入验收门禁 | 多语言依赖解析、签名漂移、物理行覆盖上限 | 统一六类债务账本（`Debt(T_final) ⊆ Debt(T_base)`）、零配置可达性扫描、无锁 CAS 终审合入 |
+| 仪表盘 | 交互式大画布 + `Legend` 图例 + `WebProjection` | 极简三面板（两层全景 + 子树实测聚合、四象限债务账本、SSE 任务日志） |
 
-同一实际工作目录下有活跃任务时，两边都会带上 `concurrent_workdir_warning`，任务照常执行。`wait` 等的是调用时绑定的轮次，纠偏会让旧的等待收到 `aborted`。任务事件和拓扑视图可在仪表盘查看。
+## 引用与许可证
 
-常规 `wait` 默认连续等待 150 秒后返回 `keepalive`，客户端直接用返回的 `task_ids` 再次调用 `wait`，让模型有机会刷新缓存。守护进程可用 `--cache-keepalive-sec` 调整阈值，设为 `0` 可关闭提前返回。收到就绪结果后用 `diff_stat` 定位需要复核的文件，未跟踪文件会单独列出。
+请引用实际使用的软件版本。下方 BibTeX 对应 **v2.0.0**；使用 v0.8.2 或讨论原始架构设计时请引用对应的 Zenodo DOI。
 
-主 Agent 先用 `topology` 看浅层骨架，按需用 `node` 或 `lookup` 定位。收到 `submitted: true` 后，依据 `touched_modules` 和 `diff_stat` 审阅变更，然后调用 `merge`。`files_read` 统计本轮 Claude `Read` 工具访问的不同路径。
-
-主 Agent 可以直接加载 [cc-orchestrator Skill](skills/cc-orchestrator/SKILL.md)。单元测试用模拟 JSON 流和子进程，不需要 Claude 凭据。
-
-## Git 隔离与拓扑
-
-隔离任务需要本机装有 Git。缺少提交身份时，网关会为该次 Git 命令补上默认身份。给 `worker` 传 `isolate: true` 或绑定任意节点，网关会从当前主工作区的分支或显式指定的 `base_branch` 出发，在系统临时目录建一个 `cc-task/<task_id>`。`symlink_paths` 可以映射 `node_modules` 等未跟踪的依赖。链接指向共享内容，应按只读依赖使用。Windows 上建链接需要相应的系统权限。
-
-把 JSON 架构骨架提交到 `.cc-topology/topology.json`，模块分片放进 `.cc-topology/leaves/`，用 `parent` 指向骨架节点。锚点以仓库为根，用斜杠分隔。`*` 和 `?` 匹配一个路径段，`**` 可跨目录。 [骨架 Schema](schemas/topology.schema.json) · [分片 Schema](schemas/topology-shard.schema.json) · [拓扑示例](examples/topology.example.json)
-
-在「架构全景」输入仓库目录，查看一二级模块、依赖关系和归属文件数。点击模块查看职责、约束、实测记录和外部依赖。
-
-拓扑以 `nodes` 声明卡片，在分片的 `edges` 中记录核心运行时连线。用 `auxiliary_paths` 登记仓库外围文件，用 `.cc-topology/dependencies.json` 记录外部依赖。
-
-用路径锚点声明文件归属，用 `symbols` 指明节点涉及的源码声明。精确文件锚点的当前行区间由 `topology` 节点详情和反查实时计算。按具体路径反查时，也会定位命中通配锚点的符号。
-
-首次建图前运行 `worker topology --mode schema` 可获取契约与示例。调用 `topology` 时可一次查询最多 16 个节点的生效验收步骤、实测探针和继承依赖。
-
-拓扑诊断提示链路断头、悬空引用和未覆盖的配套文件等问题。实测记录写入 `.cc-topology/probe.json`，在 `nodes` 下按节点 ID 保存状态和备注，仪表盘会叠加展示。 [台账 Schema](./schemas/probe.schema.json)
-
-「债务账本」支持按四象限查找不可达或未归属文件，并展示断锚点和断符号。「任务与验收」通过 SSE 更新任务，展示改动模块、读取量和完整验收日志。
-
-`node_ids` 可联合绑定多个节点，兼容原有的 `node_id`。绑定节点和分片用于导航。超过 16 KiB 预算时，网关裁剪上下文并在派发结果中提示。
-
-子任务通过 `CC_GATEWAY_BIN` 调用本地 CLI，可以在工作树内跨模块编辑。结束前运行 `worker submit`，根据诊断修复后重试。若与最新基准冲突或合并候选验收失败，在工作树内先合并或 rebase 基准，再次交差。共享工作区首次建图时可以用 `verify` 批准并运行候选计划。
-
-子任务用 `"$CC_GATEWAY_BIN" worker topology --mode lookup --path internal/topology/index.go --line 59` 反查归属，或用 `worker topology --mode coverage` 配合 `--limit`、`--offset` 分页查债务。`verify` 和 `merge` 返回债务增减与阻断项预览。新增债务和改动文件上的残留债务会阻断提交与合入。更改验收步骤或关闭继承时，需要通过 `approve_verify_change` 批准 `verify` 或 `merge` 返回的确切 `tree_hash`。
-
-合入要求目标分支工作区干净。冲突在任务工作树或临时候选工作树中诊断。使用 `--history` 可在进程重启后恢复任务和验收回执。
-
-## 自动化验收
-
-在拓扑文档顶层或任意节点中加入 `verify`。步骤可用 `argv` 直接执行，或用 `command` 交给系统 Shell（Linux/macOS 使用 `sh -c`）。网关以当前用户身份在任务工作区运行命令。
-
-```json
-{
-  "verify": {
-    "steps": [
-      {"name": "Go 单元测试", "argv": ["go", "test", "./..."], "timeout_sec": 120}
-    ]
-  }
-}
-```
-
-验收会从目标节点一路往祖先和文档顶层收集步骤，同名的只留离目标最近的那一项。`inherit_root: false` 让继承停在这里。`workdir_rel` 指定工作区内的子目录，超时默认 60 秒、最长 300 秒。`required: false` 的步骤失败只显示警告。没声明任何步骤就跳过动态验收。
-
-网关比较基准与候选的验收策略。策略变更时返回 `approval_required`。审阅策略后，将本次返回的确切 `tree_hash` 传入 `approve_verify_change`。基准前进时，`merge` 返回最终候选树的哈希。合入需要显式批准该哈希。
-
-`verify` 支持用 `verify_steps` 和 `extra_commands` 做临时检查。声明计划通过后，同树、同基准、同计划和同工具链环境可以复用回执。基准前进时，`merge` 在最终候选树上重查债务并执行声明测试。测试在仓库锁外运行，发布前比较基准与任务引用。完整验收日志位于 `verify-logs`。
-
-
-## Architecture Whitepaper & Citation
-
-请引用实际使用的软件版本。下方的软件引用对应 v2.0.0。使用 v0.8.2 时请引用其软件归档，讨论早期架构时请引用白皮书。[v2.0.0 发布版](https://github.com/Xiaobai123977/cc-gateway/releases/tag/v2.0.0) · [v0.8.2 软件归档](https://doi.org/10.5281/zenodo.24788429) · [技术架构白皮书](https://doi.org/10.5281/zenodo.24719357)
+[v2.0.0 发布版](https://github.com/Xiaobai123977/cc-gateway/releases/tag/v2.0.0) · [v0.8.2 软件归档](https://doi.org/10.5281/zenodo.24788429) · [技术架构白皮书](https://doi.org/10.5281/zenodo.24719357)
 
 ```bibtex
 @software{ccgateway_software,
@@ -259,8 +289,4 @@ claude mcp add --transport http cc-gateway http://127.0.0.1:8765/mcp
 }
 ```
 
-## License & Attribution
-
-当前仓库源码采用 Apache License 2.0。分发源码或二进制时，请按许可证条款保留适用的版权和署名声明。第三方组件遵循各自的许可证。参见 [LICENSE](./LICENSE) 和 [NOTICE](./NOTICE)。
-
-研究或技术文档中使用本项目时，请引用上方对应的软件版本或白皮书。
+当前仓库源码采用 **Apache License 2.0**。分发源码或二进制时请保留版权与署名声明，第三方组件遵循各自许可证，详见 [LICENSE](./LICENSE) 与 [NOTICE](./NOTICE)。

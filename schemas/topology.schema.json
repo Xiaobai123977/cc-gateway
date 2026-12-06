@@ -59,7 +59,7 @@
         },
         "description": {
           "type": "string",
-          "description": "可选的兼容字段。节点职责优先用 summary 表达。"
+          "description": "Optional compatibility field. Prefer summary for concise module responsibilities."
         },
         "constraints": {
           "type": "array",
@@ -89,7 +89,7 @@
     },
     "probe": {
       "type": "object",
-      "description": "声明动态边界的真实探测结果或无法实测的具体原因。",
+      "description": "Runtime probe outcome stored in .cc-topology/probe.json under nodes.<node_id>.",
       "additionalProperties": false,
       "required": [
         "status",
@@ -101,11 +101,11 @@
             "probed",
             "unprobeable"
           ],
-          "description": "probed 表示已实测，unprobeable 表示受环境、权限或副作用限制无法实测。"
+          "description": "probed when verified against real behavior; unprobeable when blocked by environment, permissions, or side effects."
         },
         "note": {
           "$ref": "#/$defs/text",
-          "description": "简短中文说明，记录实测方法与关键结果或无法实测的原因。"
+          "description": "Concise evidence summary of how the boundary was probed or why it could not be probed."
         }
       }
     },
@@ -172,85 +172,6 @@
         },
         "note": {
           "type": "string"
-        }
-      }
-    },
-    "dependency": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "id",
-        "kind",
-        "name"
-      ],
-      "properties": {
-        "id": {
-          "$ref": "#/$defs/text",
-          "maxLength": 512,
-          "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
-        },
-        "kind": {
-          "enum": [
-            "runtime",
-            "native_lib",
-            "library",
-            "cli",
-            "service",
-            "env"
-          ]
-        },
-        "name": {
-          "$ref": "#/$defs/text"
-        },
-        "version": {
-          "type": "string",
-          "maxLength": 256
-        },
-        "phase": {
-          "enum": [
-            "runtime",
-            "build",
-            "dev",
-            "both"
-          ]
-        },
-        "platforms": {
-          "type": "array",
-          "maxItems": 16,
-          "uniqueItems": true,
-          "items": {
-            "type": "string",
-            "maxLength": 32,
-            "pattern": "^[a-z][a-z0-9_.-]*$"
-          }
-        },
-        "optional": {
-          "type": "boolean",
-          "default": false
-        },
-        "manifest": {
-          "type": "string",
-          "maxLength": 512,
-          "pattern": "^(?!.*(?:^|/)(?:\\.{1,2}|\\.[gG][iI][tT])(?:/|$))[^/\\\\:\\r\\n]+(?:/[^/\\\\:\\r\\n]+)*$"
-        },
-        "consumers": {
-          "type": "array",
-          "maxItems": 256,
-          "items": {
-            "$ref": "#/$defs/text"
-          }
-        },
-        "probeability": {
-          "enum": [
-            "local",
-            "platform_only",
-            "external_required",
-            "mock_only"
-          ]
-        },
-        "note": {
-          "type": "string",
-          "maxLength": 2048
         }
       }
     },

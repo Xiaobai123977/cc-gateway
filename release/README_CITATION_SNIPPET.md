@@ -1,10 +1,10 @@
 ## Architecture Highlights & Citation
 
-[v2.0.0 release](https://github.com/Xiaobai123977/cc-gateway/releases/tag/v2.0.0) · [v0.8.2 software archive](https://doi.org/10.5281/zenodo.24788429)
+[v2.0.0 release](https://github.com/Xiaobai123977/cc-gateway/releases/tag/v2.0.0) · [v0.8.2 software archive](https://doi.org/10.5281/zenodo.24788429) · [Architecture whitepaper](https://doi.org/10.5281/zenodo.24719357)
 
-- **Worktree isolation.** Each topology-bound task edits freely inside a dedicated Git worktree.
-- **Topology navigation.** A fresh agent starts with a bounded view of the selected nodes, edges, neighbors and code anchors.
-- **Submission and merge.** Submission checks topology debt, compatibility with the current base and declared verification. Merge validates the final candidate tree before advancing the base branch.
-- **Dashboard.** The dashboard shows the architecture, the four-quadrant debt ledger, probe results and live task logs.
+- **Free worktree isolation.** Each topology-bound task edits freely across modules inside a dedicated Git worktree, with recursive gateway MCP calls disabled.
+- **Bounded topology navigation.** A fresh worker starts with a budgeted view of its bound nodes, edges, neighbors, code anchors, shard paths, and inherited dependencies instead of a parent chat transcript.
+- **Monotonic anti-rot debt gate & CAS merge.** `worker submit` catches new debt, broken anchors, failing verification, and base conflicts inline; `merge` enforces `Debt(T_final) ⊆ Debt(T_base)` and validates the final candidate tree outside the repository lock before advancing the base branch.
+- **Embedded 3-panel dashboard.** Inspect the two-level architecture overview (with rolled-up subtree probes), paginated four-quadrant debt ledger, and live SSE task verification logs in one self-contained binary.
 
-If you use cc-gateway in research, cite the version you ran. GitHub's **Cite this repository** menu uses [CITATION.cff](../CITATION.cff) for v2.0.0.
+If you use cc-gateway in research, cite the release you ran. GitHub's **Cite this repository** menu uses [CITATION.cff](../CITATION.cff) for v2.0.0.
