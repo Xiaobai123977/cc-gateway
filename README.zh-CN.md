@@ -181,7 +181,7 @@ v2.0 统一为 `.cc-topology/` 纯 JSON 分片目录（已移除 YAML 和旧单�
 
 - **逻辑符号锚点 + 实时行区间投影**：`code_anchors` 仅记录仓库相对斜杠路径（支持 `*`、`?`、`**` 通配）与可选逻辑 `symbols`（建议只锚定阅读入口、核心类型和关键边界，不锚定私有琐碎辅助函数）。物理行号不再落盘，由 `topology` 的 `node` 与 `lookup` 查询实时从当前源码计算。
 - **内置源码解析与静态可达性语言**：支持 **Go**（AST、`go.mod`、`//go:embed`、包名解析与独立方法文件关联）、**TypeScript / JavaScript**（`.ts/.tsx/.js/.jsx/.mts/.cts/.mjs/.cjs`）、**Python**（`.py`）、**Rust**（`.rs`），以及 HTML `src`/`href` 和脚本天然入口。
-- **默认排除项**：测试文件（`*_test.go`、`test_*.py`、`*_test.py`、`*.test.*`、`*.spec.*`）、`.cc-topology/**` 及 `vendor`/`node_modules`/`testdata`/`examples`/`fixtures` 自动排除出生产文件债务扫描；非源码配套文件登记在 `auxiliary_paths`。
+- **默认排除项**：生产债务扫描排除测试文件（`*_test.go`、`test_*.py`、`*_test.py`、`*.test.*`、`*.spec.*`）、`.cc-topology/**` 以及名为 `.git`、`vendor`、`node_modules`、`test`、`tests`、`__tests__`、`testdata`、`examples`、`fixtures` 的目录。显式锚点仍会校验。非源码配套文件登记在 `auxiliary_paths`。
 
 ### 四象限可达性账本与六类客观债务
 

@@ -142,7 +142,9 @@ func TestCandidateCannotReplaceBaselineVerification(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tree.Nodes[0].Verify.Steps[0].Argv[len(tree.Nodes[0].Verify.Steps[0].Argv)-1] = filepath.Join(t.TempDir(), "wrong-counter")
+	candidateCount := filepath.Join(t.TempDir(), "candidate-counter")
+	args := tree.Nodes[0].Verify.Steps[0].Argv
+	args[len(args)-1] = candidateCount
 	data, err := json.Marshal(tree)
 	if err != nil {
 		t.Fatal(err)
@@ -152,8 +154,18 @@ func TestCandidateCannotReplaceBaselineVerification(t *testing.T) {
 	if err != nil || report.VerifyStatus != "approval_required" || report.VerifySource != "candidate" {
 		t.Fatalf("baseline verification: %+v, %v", report, err)
 	}
-	if _, err := os.Stat(count); !os.IsNotExist(err) {
-		t.Fatalf("checks ran despite pending policy approval: %v", err)
+	for _, counter := range []string{count, candidateCount} {
+		if _, err := os.Stat(counter); !os.IsNotExist(err) {
+			t.Fatalf("checks ran despite pending policy approval: %s: %v", counter, err)
+		}
+	}
+	merged, err := m.Merge(ctx, task.ID, "", MergeOptions{ApproveVerifyChange: report.TreeHash})
+	if err != nil || merged.Status != "merged" || merged.Gate == nil ||
+		!merged.Gate.VerifyApproved || merged.Gate.VerifyStatus != "passed" {
+		t.Fatalf("approved topology-only policy change: %+v, %v", merged, err)
+	}
+	if got, err := os.ReadFile(candidateCount); err != nil || string(got) != "run\n" {
+		t.Fatalf("approved check runs: %q, %v", got, err)
 	}
 }
 
@@ -251,6 +263,26 @@ func syncTopology(t *testing.T, root, summary string) {
 		t.Fatal(err)
 	}
 	put(t, root, topology.DirJSONFile, string(data)+"\n")
+}
+
+func TestTopologyOnlyVerificationSkipsUnlessForced(t *testing.T) {
+	t.Parallel()
+	m, ctx, _, count, task := gateFixture(t, "count")
+	syncTopology(t, task.WorktreePath, "Returns the fixture value")
+	report, err := m.Verify(ctx, task.ID, VerifyOptions{})
+	if err != nil || !report.Passed || report.VerifyStatus != "skipped" || report.LogRun != "" {
+		t.Fatalf("topology-only verification: %+v, %v", report, err)
+	}
+	if _, err := os.Stat(count); !os.IsNotExist(err) {
+		t.Fatalf("declared check ran without an override: %v", err)
+	}
+	report, err = m.Verify(ctx, task.ID, VerifyOptions{ForceRerun: true})
+	if err != nil || !report.Passed || report.VerifyStatus != "passed" || report.Cached {
+		t.Fatalf("forced topology-only verification: %+v, %v", report, err)
+	}
+	if got, err := os.ReadFile(count); err != nil || string(got) != "run\n" {
+		t.Fatalf("forced check runs: %q, %v", got, err)
+	}
 }
 
 func TestVerificationFailureAndCacheAcrossMerge(t *testing.T) {
@@ -370,8 +402,8 @@ func TestSupplementalFailureDoesNotBlockDeclaredChecks(t *testing.T) {
 		t.Fatalf("matching check succeeded: %+v, %v", rechecked, err)
 	}
 	merged, err := m.Merge(ctx, task.ID, "", MergeOptions{})
-	if err != nil || merged.Status != "merged" || merged.Gate.VerifyStatus != "passed" {
-		t.Fatalf("declared checks did not pass: %+v, %v", merged, err)
+	if err != nil || merged.Status != "merged" || merged.Gate == nil || merged.Gate.VerifyStatus != "skipped" {
+		t.Fatalf("topology-only merge after supplemental checks: %+v, %v", merged, err)
 	}
 }
 

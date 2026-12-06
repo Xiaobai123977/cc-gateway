@@ -1,6 +1,7 @@
 package topology
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,6 +16,46 @@ func layoutFile(t *testing.T, root, name, text string) {
 		t.Fatal(err)
 	}
 	writeIndexTestFile(t, root, name, text)
+}
+
+func TestQuerySchemaExample(t *testing.T) {
+	result := QuerySchema()
+	if result.Mode != "schema" || !json.Valid(result.Schema) {
+		t.Fatal("invalid schema result")
+	}
+	var schema struct {
+		WorkerSubmit string                     `json:"worker submit"`
+		Example      map[string]json.RawMessage `json:"example"`
+	}
+	if err := json.Unmarshal(result.Schema, &schema); err != nil {
+		t.Fatal(err)
+	}
+	if schema.WorkerSubmit == "" {
+		t.Fatal("schema is missing worker submit usage")
+	}
+	root := t.TempDir()
+	const shard = LeavesDir + "/cli.json"
+	for _, file := range []string{DirJSONFile, shard, DirDepsJSONFile, DirProbeJSONFile} {
+		data, ok := schema.Example[strings.TrimPrefix(file, Dir+"/")]
+		if !ok {
+			t.Fatalf("schema example is missing %s", file)
+		}
+		layoutFile(t, root, file, string(data))
+	}
+	tree, err := Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tree.SourceFile("cli") != DirJSONFile || tree.SourceFile("main") != shard ||
+		len(tree.Dependencies) != 1 || len(tree.AuxiliaryPaths) == 0 {
+		t.Fatalf("incomplete schema example: %+v", tree)
+	}
+	if steps, err := tree.ResolveVerifyPlan("main"); err != nil || len(steps) == 0 {
+		t.Fatalf("example verification: %v, %v", steps, err)
+	}
+	if probe := LoadProbeDocument(root).Nodes["main"]; !probe.Valid() {
+		t.Fatalf("invalid example probe: %+v", probe)
+	}
 }
 
 func TestDirectoryTopologyIndexAndContract(t *testing.T) {

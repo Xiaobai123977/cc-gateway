@@ -302,3 +302,40 @@ func TestGoReachabilityFollowsDeclaredPackageAndReceiver(t *testing.T) {
 		t.Fatalf("reachable: %v, %v", active, err)
 	}
 }
+
+func TestDebtExcludesTestScaffoldingButChecksAnchors(t *testing.T) {
+	for _, dir := range []string{"test", "tests", "__tests__"} {
+		t.Run(dir, func(t *testing.T) {
+			root := t.TempDir()
+			const testFile = "app_test.go"
+			frameworkDir := dir + "/e2e/framework"
+			helper := frameworkDir + "/helper.go"
+			missing := frameworkDir + "/missing.go"
+			writeFixture(t, root, "go.mod", "module example.test/project\n")
+			writeFixture(t, root, testFile, fmt.Sprintf("package app\nimport (\"testing\"; %q)\nfunc TestApp(t *testing.T) { framework.Helper() }\n", "example.test/project/"+frameworkDir))
+			writeFixture(t, root, helper, "package framework\nfunc Helper() {}\n")
+			tree := &topology.Topology{
+				AuxiliaryPaths: []string{"go.mod"},
+				Nodes: []topology.Node{{
+					ID: "e2e", Name: "E2E scaffolding",
+					Anchors: []topology.Anchor{
+						{Path: helper, Symbols: []string{"Helper", "Missing"}},
+						{Path: missing},
+					},
+				}},
+			}
+			report, err := ScanDebt(t.Context(), root, tree, []string{"go.mod", testFile, helper})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(report.Files, []FileReachability{{Path: "go.mod", Quadrant: "healthy"}}) {
+				t.Fatalf("production files: %+v", report.Files)
+			}
+			if entries := report.Entries; len(entries) != 2 ||
+				entries[0].Path != helper || entries[0].Kind != "missing_anchor_symbol" ||
+				entries[1].Path != missing || entries[1].Kind != "missing_anchor_file" {
+				t.Fatalf("anchor debt: %+v", entries)
+			}
+		})
+	}
+}

@@ -100,6 +100,43 @@ func TestWorkerSubmissionBlocksNewDebt(t *testing.T) {
 	doneRound(t, m, ctx, task, run)
 }
 
+func TestTopologyOnlySubmissionAndMergeSkipVerification(t *testing.T) {
+	for _, mode := range []string{"unchanged base", "advanced base"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			m, executor, ctx := fixture(t, "")
+			m.ConfigureWorker("http://127.0.0.1:8000", "cc-gateway")
+			repo := repoFixture(t, true)
+			count := filepath.Join(t.TempDir(), "count")
+			setStage3Plan(t, repo, "count", count)
+			task := isolated(t, m, ctx, repo, "alpha")
+			run := nextRun(t, ctx, executor)
+			syncTopology(t, task.WorktreePath, "Returns the fixture value")
+			if mode == "advanced base" {
+				// Both branches make the same code change, so it disappears from the final diff.
+				const code = "package example\nfunc Alpha() int { return 2 }\n"
+				put(t, task.WorktreePath, "a.go", code)
+				put(t, repo, "a.go", code)
+				gitTest(t, repo, "commit", "-am", "advance base with equivalent code")
+			}
+			base := gitTest(t, repo, "rev-parse", "HEAD")
+			report, submission, err := m.SubmitWorker(ctx, task.ID, run.req.WorkerToken)
+			if err != nil || submission == nil || !submission.Submitted || report.VerifyStatus != "skipped" {
+				t.Fatalf("topology-only submission: %+v, %+v, %v", report, submission, err)
+			}
+			doneRound(t, m, ctx, task, run)
+			merged, err := m.Merge(ctx, task.ID, "", MergeOptions{Cleanup: true})
+			if err != nil || merged.Status != "merged" || merged.Gate == nil || merged.Gate.VerifyStatus != "skipped" ||
+				gitTest(t, repo, "diff", "--name-only", base, "HEAD") != topology.DirJSONFile {
+				t.Fatalf("topology-only merge: %+v, %v", merged, err)
+			}
+			if _, err := os.Stat(count); !os.IsNotExist(err) {
+				t.Fatalf("declared check ran on topology-only change: %v", err)
+			}
+		})
+	}
+}
+
 func TestWorkerSubmissionValidatesAdvancedBase(t *testing.T) {
 	for _, mode := range []string{"conflict", "combined", "anchor"} {
 		t.Run(mode, func(t *testing.T) {

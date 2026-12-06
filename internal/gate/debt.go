@@ -256,7 +256,7 @@ func debtModule(tree *topology.Topology, node topology.Node, parent string) stri
 func ignoredDirectory(name string) bool {
 	for dir := path.Dir(name); dir != "."; dir = path.Dir(dir) {
 		switch strings.ToLower(path.Base(dir)) {
-		case "vendor", "node_modules", "testdata", "examples", "fixtures", ".git":
+		case "vendor", "node_modules", "test", "tests", "__tests__", "testdata", "examples", "fixtures", ".git":
 			return true
 		}
 	}

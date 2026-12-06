@@ -184,7 +184,7 @@ See also [examples/topology.example.json](./examples/topology.example.json) or r
 
 - **Logical anchors, live line spans:** `code_anchors` store repository-relative slash paths (`*`, `?`, `**` globs supported) and optional logical `symbols` (prefer key entrypoints, core types, and module boundaries rather than private helpers). Physical line ranges are never persisted; `topology` node and lookup queries compute current line spans directly from source.
 - **Supported source languages:** Declaration parsing and static reachability cover **Go** (AST + `go.mod` + `//go:embed` + package/method linking), **TypeScript / JavaScript** (`.ts`, `.tsx`, `.js`, `.jsx`, `.mts`, `.cts`, `.mjs`, `.cjs`), **Python** (`.py`), **Rust** (`.rs`), plus HTML `src`/`href` and shell/PowerShell natural entrypoints.
-- **Path isolation:** Test files (`*_test.go`, `test_*.py`, `*_test.py`, `*.test.*`, `*.spec.*`), `.cc-topology/**`, and `vendor`/`node_modules`/`testdata`/`examples`/`fixtures` are excluded from production file debt scanning; non-code support files belong in `auxiliary_paths`.
+- **Path isolation:** Production debt scanning excludes test files (`*_test.go`, `test_*.py`, `*_test.py`, `*.test.*`, `*.spec.*`), `.cc-topology/**`, and directories named `.git`, `vendor`, `node_modules`, `test`, `tests`, `__tests__`, `testdata`, `examples`, or `fixtures`. Explicit anchors still undergo validation. Use `auxiliary_paths` for non-code support files.
 
 ### Four-Quadrant Reachability Ledger & Six Debt Kinds
 

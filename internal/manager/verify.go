@@ -23,6 +23,12 @@ type VerifyOptions struct {
 	ApproveVerifyChange string
 }
 
+func topologyOnlyChanges(changes []worktree.Change) bool {
+	return len(changes) != 0 && !slices.ContainsFunc(changes, func(change worktree.Change) bool {
+		return !topology.IsTopologyPath(change.Path)
+	})
+}
+
 func preparePlan(report *gate.Report, original, candidate *topology.Topology, ids []string, approval string) []topology.VerifyStep {
 	plan, err := original.ResolveTaskVerifyPlan(ids)
 	if len(report.TopologyErrors) == 0 {
@@ -162,7 +168,10 @@ func (m *Manager) runGate(ctx context.Context, t *task, options VerifyOptions) (
 		return diff, report, nil, err
 	}
 	var prior *gate.Receipt
-	if !options.ForceRerun {
+	if report.Passed && !report.VerifyChange && !options.ForceRerun &&
+		!supplemental && topologyOnlyChanges(diff.Files) {
+		plan = nil
+	} else if !options.ForceRerun {
 		m.mu.Lock()
 		prior = t.receipt
 		if supplemental && t.report != nil && t.report.VerifyStatus == "passed" {

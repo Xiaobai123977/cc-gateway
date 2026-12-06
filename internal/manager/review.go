@@ -276,36 +276,36 @@ type MergeOptions struct {
 // finalReview checks the exact commit that would land, starting from the
 // current base. The task report keeps its initial findings and gains final-tree
 // debt statistics, so a combined-tree failure can be sent back to the worker.
-func (m *Manager) finalReview(ctx context.Context, w worktree.Workspace, base string, candidate worktree.MergedTree, report *gate.Report) (*topology.Topology, *topology.Topology, error) {
+func (m *Manager) finalReview(ctx context.Context, w worktree.Workspace, base string, candidate worktree.MergedTree, report *gate.Report) (*topology.Topology, *topology.Topology, []worktree.Change, error) {
 	findings, err := m.git.CheckCandidatePaths(ctx, candidate)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	report.HardErrors = append(report.HardErrors, findings...)
 	baseTree, err := m.trackedTopology(ctx, w.Repo, base)
 	if err != nil && !errors.Is(err, topology.ErrMissing) {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	finalTree, topologyErr := m.trackedTopology(ctx, w.Repo, candidate.Commit)
 	report.CheckFinalTopology(finalTree, baseTree, topologyErr)
 	if len(report.HardErrors) != 0 {
 		report.UpdateStatus()
-		return baseTree, finalTree, nil
+		return baseTree, finalTree, nil, nil
 	}
 	baseDebt, err := m.commitDebt(ctx, w.Repo, base, baseTree)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	finalDebt, err := m.commitDebt(ctx, w.Repo, candidate.Commit, finalTree)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	changes, err := m.git.ChangedFiles(ctx, w.Repo, base, candidate.Hash)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	report.ReviewFinalDebt(baseDebt, finalDebt, changes)
-	return baseTree, finalTree, nil
+	return baseTree, finalTree, changes, nil
 }
 
 func (m *Manager) checkIsolated(ctx context.Context, t *task, message, approval string, committing bool) (worktree.Diff, gate.Report, worktree.MergeCandidate, error) {
@@ -336,19 +336,25 @@ func (m *Manager) checkIsolated(ctx context.Context, t *task, message, approval 
 	if !advanced && prepared.Hash != diff.TreeHash {
 		return diff, report, prepared, worktree.ErrMergeChanged
 	}
+	changes := diff.Files
 	if advanced {
 		report.TreeHash = prepared.Hash
-		original, candidate, err = m.finalReview(ctx, w, diff.BaseHead, prepared.MergedTree, &report)
+		original, candidate, changes, err = m.finalReview(ctx, w, diff.BaseHead, prepared.MergedTree, &report)
 		if err != nil || !report.Passed {
 			return diff, report, prepared, err
 		}
 	}
-	m.mu.Lock()
-	prior := t.receipt
-	m.mu.Unlock()
 	plan := preparePlan(&report, original, candidate, t.NodeIDs, approval)
 	if !report.Passed {
 		return diff, report, prepared, nil
+	}
+	var prior *gate.Receipt
+	if !report.VerifyChange && topologyOnlyChanges(changes) {
+		plan = nil
+	} else {
+		m.mu.Lock()
+		prior = t.receipt
+		m.mu.Unlock()
 	}
 	report, err = m.runVerification(ctx, t, target, report, plan, diff.BaseHead, prior)
 	return diff, report, prepared, err
