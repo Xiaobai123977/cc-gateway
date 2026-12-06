@@ -18,7 +18,8 @@ func workerProtocol() string {
 	bash, ps := runner.WorkerCommands()
 	return "Gateway worker protocol. Use the prefix for your shell:\nBash: " + bash + "\nPowerShell: " + ps +
 		"\nUse worker topology for shallow navigation, indexed lookups and paginated coverage. Use source_file or suggested_shard to locate topology files." +
-		"\nWork in your assigned checkout. Before ending, run worker submit and fix its inline diagnostics. If the latest base conflicts or the combined tree fails, integrate the base and retry." +
+		"\nWork in your assigned checkout. Before ending, run worker submit and fix blockers. If the latest base conflicts or the combined tree fails, integrate the base and retry." +
+		"\nOnce submission is accepted, stop editing and return a concise summary immediately." +
 		"\nReport an approval_required result or a genuine blocker to the main agent. Do not call gateway MCP tools or merge into the base branch." +
 		"\nCLI syntax:\n- worker topology --mode shallow|node|lookup|coverage|deps|schema [--node-id ID] [--path P] [--symbol S]\n- worker submit"
 }

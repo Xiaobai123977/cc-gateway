@@ -25,11 +25,14 @@ func TestRepositoryTopologyAnchors(t *testing.T) {
 	}
 	tracked := strings.Split(strings.TrimSuffix(string(data), "\x00"), "\x00")
 	_, report, err := ReviewTopology(t.Context(), root, "repository", nil, DebtReport{}, tracked, nil, nil)
-	if err != nil || !report.Passed {
+	if err != nil || !report.Passed || report.DebtDelta.CandidateDebtCount != 0 {
 		for _, item := range report.BlockingDebt {
 			t.Log(item.Kind, item.Path, item.Message)
 		}
-		t.Fatalf("repository review: %v, %v", report.HardErrors, err)
+		for _, warning := range report.Warnings {
+			t.Log(warning.Code, warning.Target, warning.Message, warning.Evidence)
+		}
+		t.Fatalf("repository review: %+v, %v, %v", report.DebtDelta, report.HardErrors, err)
 	}
 }
 
@@ -108,8 +111,15 @@ func TestDebtIsStableAcrossDiskAndCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 	report.applyDebt(base, candidate, []worktree.Change{{Path: "main.go"}})
-	if report.DebtDelta.NewDebtCount != 1 || !slices.ContainsFunc(report.BlockingDebt, func(entry DebtEntry) bool { return entry.Path == "helper.go" && entry.Kind == "unreachable_file" }) {
+	if report.DebtDelta.NewDebtCount != 1 || len(report.BlockingDebt) != 1 ||
+		report.BlockingDebt[0].Kind != "missing_anchor_symbol" || report.BlockingDebt[0].Path != "main.go" ||
+		len(report.Warnings) != 1 || report.Warnings[0].Target != "helper.go" || report.Warnings[0].Code != "unreachable_file" {
 		t.Fatalf("new dead file: %+v", report)
+	}
+	report.applyDebt(candidate, candidate, []worktree.Change{{Path: "owned.go"}})
+	if len(report.BlockingDebt) != 0 || len(report.Warnings) != 1 ||
+		report.Warnings[0].Code != "unreachable_file" || report.Warnings[0].Target != "owned.go" {
+		t.Fatalf("touched historical reachability finding: %+v", report)
 	}
 }
 
@@ -138,9 +148,45 @@ func TestDebtGateRejectsNewDebtOnCleanBaseline(t *testing.T) {
 	_, report, err := ReviewTopology(t.Context(), root, "candidate", tree, base,
 		append(files, "orphan.go"), []worktree.Change{{Path: "orphan.go"}}, nil)
 	want := DebtDelta{CandidateDebtCount: 2, NewDebtCount: 2}
-	if err != nil || report.Passed || report.DebtDelta != want || len(report.BlockingDebt) != 2 ||
-		report.BlockingDebt[0].Kind != "unowned_file" || report.BlockingDebt[1].Kind != "unreachable_file" {
+	if err != nil || report.Passed || report.DebtDelta != want || len(report.BlockingDebt) != 1 ||
+		report.BlockingDebt[0].Kind != "unowned_file" ||
+		len(report.Warnings) != 1 || report.Warnings[0].Code != "unreachable_file" {
 		t.Fatalf("new debt was not blocked: %+v, %v", report, err)
+	}
+}
+
+func TestSymbolDebtRequiresParseEvidence(t *testing.T) {
+	root := t.TempDir()
+	files := []string{"main.go", "mixed/other.go", "mixed/Panel.vue", "bad.go"}
+	writeFixture(t, root, files[0], "package main\nfunc main() {}\n")
+	writeFixture(t, root, files[1], "package sample\nfunc Other() {}\n")
+	writeFixture(t, root, files[2], "<script>function Present() {}</script>")
+	writeFixture(t, root, files[3], "package broken\nfunc {")
+	tree := &topology.Topology{Nodes: []topology.Node{{
+		ID: "app", Name: "App", Anchors: []topology.Anchor{
+			{Path: "main.go", Symbols: []string{"main"}},
+			{Path: "mixed/*", Symbols: []string{"Present"}},
+			{Path: "mixed/Panel.vue", Symbols: []string{"Present"}},
+			{Path: "bad.go", Symbols: []string{"Unknown"}},
+		},
+	}}}
+	debt, err := ScanDebt(t.Context(), root, tree, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var report Report
+	report.ReviewFinalDebt(DebtReport{}, debt, nil)
+	var symbols []string
+	for _, finding := range debt.Entries {
+		if finding.Kind == "missing_anchor_symbol" {
+			symbols = append(symbols, finding.Path)
+		}
+	}
+	if !report.Passed || !slices.Equal(symbols, []string{"mixed/*"}) ||
+		!slices.ContainsFunc(report.Warnings, func(w Warning) bool {
+			return w.Code == "missing_anchor_symbol" && w.Target == "mixed/*"
+		}) {
+		t.Fatalf("symbol findings: %v, report: %+v", symbols, report)
 	}
 }
 

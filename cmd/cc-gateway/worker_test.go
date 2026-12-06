@@ -155,6 +155,25 @@ func TestWorkerSubmitPrintsInlineDiagnostics(t *testing.T) {
 	}
 }
 
+func TestWorkerSubmitPrintsCompletionSignalWithAdvisory(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"submission":{"submitted":true,"verify_status":"passed"},"warnings":[{"code":"unreachable_file","target":"owned.go","message":"No static entry path."}]}`))
+	}))
+	t.Cleanup(server.Close)
+	t.Setenv("CC_GATEWAY_URL", server.URL)
+	t.Setenv("CC_GATEWAY_TASK_ID", "1234567890abcdef")
+	t.Setenv("CC_GATEWAY_WORKER_TOKEN", "test-token")
+	var out bytes.Buffer
+	if err := workerCLI(t.Context(), []string{"submit"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	want := "Submission accepted (verification: passed). Do not edit further or re-submit; finish now and return a concise summary.\n"
+	if !strings.Contains(out.String(), "unreachable_file owned.go") || !strings.HasSuffix(out.String(), want) {
+		t.Fatalf("submission output: %q", out.String())
+	}
+}
+
 func TestDiagnosticTailBounds(t *testing.T) {
 	for _, prefix := range []string{strings.Repeat("fixture progress\n", 80), strings.Repeat("界", 1000)} {
 		got := diagnosticTail(prefix + "\nlast failure")

@@ -31,6 +31,7 @@ const querySchema = `{
   "coverage":{
     "quadrant":["all","dead_unowned","dead_owned","unowned_active","healthy"],
     "debt":["unowned_file","unreachable_file","overlapping_owner","missing_anchor_file","missing_anchor_symbol","missing_dep_manifest"],
+    "gate":"Ownership, overlapping claims, missing anchor files or manifests, and confirmed Go symbol misses can block submit/merge. Unreachable files and non-Go symbol misses are advisory ledger findings.",
     "dead_owned":"Owned, unreachable. Roots: Go main, *.sh/*.ps1/*.html, __main__.py/main.py/manage.py/main.rs/lib.rs/build.rs, auxiliary_paths, meta.entry=true, external edges (outbound or roundtrip).",
     "exclude":"Tests (including *_test.go), .cc-topology/**, dirs .git/vendor/node_modules/test/tests/__tests__/testdata/examples/fixtures. Anchors still checked."
   },

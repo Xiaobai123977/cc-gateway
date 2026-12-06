@@ -23,12 +23,8 @@ func (r *Report) checkTopology(candidate, original *topology.Topology, err error
 		hard(err.Error())
 		return
 	}
-	r.Diagnostics = topology.Diagnose(candidate, "")
+	r.Diagnostics = topology.Diagnose(candidate)
 	for _, diagnostic := range r.Diagnostics {
-		switch diagnostic.Code {
-		case "missing_node_field", "duplicate_node_id", "duplicate_or_blank_edge_id", "unknown_edge_endpoint",
-			"self_loop", "invalid_edge_direction", "invalid_anchor", "invalid_auxiliary_path", "invalid_verify":
-			hard(diagnostic.Code + ": " + diagnostic.Message)
-		}
+		hard(diagnostic.Code + ": " + diagnostic.Message)
 	}
 }

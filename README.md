@@ -29,8 +29,8 @@ cc-gateway v2.0 separates **navigation**, **isolated execution**, and **merge go
 2. **Free Worktree Execution (No Edit Hooks)** — Every topology-bound or `isolate: true` task runs in its own branch (`cc-task/<task_id>`) and temporary Git worktree. v2.0 removes pre-edit file-scope hooks and disposition waivers: workers can refactor across modules freely inside their worktree while gateway MCP tools are disabled for child processes (`--disallowedTools mcp__cc-gateway__*`) to prevent recursive dispatch.
 3. **Worker Self-Verification Firewall (`worker submit`)** — Before ending a round, the worker runs `worker submit` via the local loopback CLI (`CC_GATEWAY_BIN`). The gateway checks topology validity, debt delta, merge compatibility against the latest base branch, and declared verification steps. Low-level defects are returned inline to the worker to fix before the main agent is notified.
 4. **Monotonic Anti-Rot Debt Gate & Lock-Free CAS Merge** — Every merge enforces two objective invariants on the final merged candidate tree (`T_final`):
-   - **No new debt:** `Debt(T_final) ⊆ Debt(T_base)` (debt can stay equal or shrink, never grow).
-   - **No residual debt on touched files:** any production file modified by the task must be free of ownership, anchor, and reachability debt.
+   - **No new blocking debt:** the final tree can keep or resolve existing blocking findings.
+   - **No residual blocking debt on touched files:** the task must resolve blocking findings on the files it modifies.
 
    Tests run outside the repository lock; before advancing the base branch, the gateway compares both Git refs and the task tree hash (CAS), returning a retryable error on concurrent movement.
 
@@ -194,19 +194,19 @@ See also [examples/topology.example.json](./examples/topology.example.json) or r
 | --- | --- |
 | `healthy` | Owned by the topology (or `auxiliary_paths`) **and** statically reachable from an entry point. |
 | `unowned_active` | Reachable in the codebase, but missing topology ownership (`unowned_file`). |
-| `dead_owned` | Owned in the topology, but unreachable from any entry point (`unreachable_file`). |
-| `dead_unowned` | Neither owned nor reachable (`unowned_file` + `unreachable_file`). |
+| `dead_owned` | Owned, with no path found by static reachability analysis (`unreachable_file`). |
+| `dead_unowned` | Unowned, with no path found by static reachability analysis (`unowned_file` + `unreachable_file`). |
 
-The unified debt scanner (`ScanDebt` on worktrees and `ScanCommitDebt` on immutable Git commits) tracks six objective debt kinds:
+The unified debt scanner (`ScanDebt` on worktrees and `ScanCommitDebt` on immutable Git commits) tracks six finding types:
 
 1. `unowned_file` — production file neither anchored nor listed in `auxiliary_paths`.
-2. `unreachable_file` — source file unreachable from natural entrypoints, `meta.entry: true` nodes, or edges from `external` nodes.
+2. `unreachable_file` — static analysis found no path from an entry point to the source file.
 3. `overlapping_owner` — one production file claimed by more than one module.
 4. `missing_anchor_file` — `code_anchors[].path` matches no regular file.
-5. `missing_anchor_symbol` — declared symbol no longer exists in the anchored source file.
+5. `missing_anchor_symbol` — the parser found no matching declaration for the anchored symbol.
 6. `missing_dep_manifest` — `dependencies.json` entry points to a missing `manifest` file.
 
-Because the gate checks `Debt(T_final) ⊆ Debt(T_base)` plus zero debt on files touched by the task, **legacy repositories with existing debt can adopt cc-gateway incrementally** without a big-bang rewrite, while every merged task strictly prevents new rot.
+Ownership gaps, overlapping claims, missing anchor files or manifests, and Go symbol misses confirmed by the AST can block `worker submit` and `merge`. The ledger retains `unreachable_file` and non-Go symbol misses, and new or touched findings of these types raise nonblocking warnings.
 
 ## Automated Verification & Final-Tree Merge
 
@@ -241,7 +241,7 @@ The gateway embeds a zero-dependency 3-panel web UI at `http://127.0.0.1:8765/` 
 | --- | --- | --- |
 | Topology format | `.cc-topology.json` / `.yaml` / directory layout + persisted `lines` | `.cc-topology/` pure JSON sharded directory only; live line spans projected from source |
 | Worker edits | PreToolUse file-scope hook, `worker explain`, `dispositions`, `skip_verify` | Free cross-module edits inside worktree; `worker submit` self-verification firewall |
-| Merge gate | Multi-language dep parser, signature drift, line coverage limits | Unified 6-kind debt ledger (`Debt(T_final) ⊆ Debt(T_base)`), zero-config reachability, lock-free CAS final-tree merge |
+| Merge gate | Multi-language dep parser, signature drift, line coverage limits | Six-kind debt ledger, objective blocking checks, advisory reachability, lock-free CAS final-tree merge |
 | Dashboard | Interactive canvas + `Legend` + `WebProjection` | Minimal 3-panel UI (Overview with subtree probes, Four-Quadrant Debt Ledger, SSE Tasks) |
 
 ## Citation & License

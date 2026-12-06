@@ -11,6 +11,7 @@ import (
 
 type Source struct {
 	LineCount    int
+	Parsed       bool
 	declarations []sourceDeclaration
 }
 
@@ -41,6 +42,7 @@ func ParseSource(name string, data []byte) *Source {
 		source.parseGo(name, data)
 	case IsSourcePath(name):
 		source.parseText(extension, lines)
+		source.Parsed = true
 	}
 	return source
 }
@@ -70,6 +72,7 @@ func (s *Source) parseGo(name string, data []byte) {
 	if err != nil {
 		return
 	}
+	s.Parsed = true
 	add := func(name string, node ast.Node) {
 		if name != "_" {
 			s.declarations = append(s.declarations, sourceDeclaration{

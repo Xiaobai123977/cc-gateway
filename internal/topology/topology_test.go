@@ -123,7 +123,7 @@ func TestIncompleteTopologyDiagnostics(t *testing.T) {
 			if err := tree.Validate(); err != nil {
 				t.Fatal(err)
 			}
-			if diagnostics := Diagnose(&tree, ""); !slices.ContainsFunc(diagnostics, func(d Diagnostic) bool {
+			if diagnostics := Diagnose(&tree); !slices.ContainsFunc(diagnostics, func(d Diagnostic) bool {
 				return strings.Contains(d.Message, tc.message)
 			}) {
 				t.Fatalf("diagnostics: %v, want %q", diagnostics, tc.message)

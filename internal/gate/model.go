@@ -70,7 +70,6 @@ func (r *Report) Clone() *Report {
 	for i := range out.Diagnostics {
 		d := &out.Diagnostics[i]
 		d.Paths = slices.Clone(d.Paths)
-		d.EdgeIndex = clonePointer(d.EdgeIndex)
 	}
 	out.StaticChecks = slices.Clone(r.StaticChecks)
 	for i := range out.StaticChecks {

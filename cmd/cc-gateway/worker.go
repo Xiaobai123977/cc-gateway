@@ -48,7 +48,7 @@ func workerCLI(ctx context.Context, args []string, stdout io.Writer) error {
 		fmt.Fprintf(stdout, "Verification policy approval required for tree_hash %s. Report this to the main agent.\n", out.Submission.TreeHash)
 		return nil
 	}
-	fmt.Fprintf(stdout, "Submitted for final review. Verification: %s.\n", out.Submission.VerifyStatus)
+	fmt.Fprintf(stdout, "Submission accepted (verification: %s). Do not edit further or re-submit; finish now and return a concise summary.\n", out.Submission.VerifyStatus)
 	return nil
 }
 

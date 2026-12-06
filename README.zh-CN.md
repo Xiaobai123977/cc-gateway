@@ -30,8 +30,8 @@ cc-gateway v2.0 将**导航**、**隔离执行**与**合入治理**彻底解耦�
 2. **工作树内自由编辑（取消编辑 Hook 围栏）**：所有绑定节点或传 `isolate: true` 的任务都在独立分支（`cc-task/<task_id>`）和临时 Git Worktree 中运行。v2.0 移除了事前文件范围 Hook、`worker explain`、`dispositions` 与 `skip_verify`：子代理可在自己的工作树内自由跨模块重构，同时子进程通过 `--disallowedTools mcp__cc-gateway__*` 禁用递归调用网关 MCP。
 3. **子任务自检防火墙（`worker submit`）**：子代理在结束本轮前通过回环 CLI（`CC_GATEWAY_BIN`）运行 `worker submit`。网关自动执行拓扑校验、债务差值扫描、最新基准合并预检与声明测试；底层问题直接内联退回子代理原地修复，通过后才交差通知主 Agent。
 4. **单调防腐债务门禁与无锁 CAS 终审合入**：合入前在最终合并候选树（`T_final`）上强制校验两条客观不变量：
-   - **不增新债**：`Debt(T_final) ⊆ Debt(T_base)`（债务只能持平或减少，绝不增长）；
-   - **改动文件零残留债**：本次任务触及的生产文件上不得残留归属、锚点或可达性债务。
+   - **不新增阻断债务**：最终候选树中的阻断项只能持平或减少。
+   - **改动文件零残留阻断项**：本次任务须清理改动文件上的阻断项。
 
    声明测试在仓库锁外执行；推进基准分支前同时核对基准引用与任务树哈希（CAS），遇到并发变更时返回可重试错误而非覆写提交。
 
@@ -183,7 +183,7 @@ v2.0 统一为 `.cc-topology/` 纯 JSON 分片目录（已移除 YAML 和旧单�
 - **内置源码解析与静态可达性语言**：支持 **Go**（AST、`go.mod`、`//go:embed`、包名解析与独立方法文件关联）、**TypeScript / JavaScript**（`.ts/.tsx/.js/.jsx/.mts/.cts/.mjs/.cjs`）、**Python**（`.py`）、**Rust**（`.rs`），以及 HTML `src`/`href` 和脚本天然入口。
 - **默认排除项**：生产债务扫描排除测试文件（`*_test.go`、`test_*.py`、`*_test.py`、`*.test.*`、`*.spec.*`）、`.cc-topology/**` 以及名为 `.git`、`vendor`、`node_modules`、`test`、`tests`、`__tests__`、`testdata`、`examples`、`fixtures` 的目录。显式锚点仍会校验。非源码配套文件登记在 `auxiliary_paths`。
 
-### 四象限可达性账本与六类客观债务
+### 四象限可达性账本与六类债务
 
 `topology(mode="coverage", quadrant=...)` 将所有被追踪的生产文件划入四个象限：
 
@@ -191,19 +191,19 @@ v2.0 统一为 `.cc-topology/` 纯 JSON 分片目录（已移除 YAML 和旧单�
 | --- | --- |
 | `healthy` | 已被拓扑（或 `auxiliary_paths`）归属，**且**从入口静态可达。 |
 | `unowned_active` | 代码库内活跃可达，但缺少拓扑归属（`unowned_file`）。 |
-| `dead_owned` | 已在拓扑中归属，但从任何入口均不可达（`unreachable_file`）。 |
-| `dead_unowned` | 既无归属又不可达（同时触发 `unowned_file` 与 `unreachable_file`）。 |
+| `dead_owned` | 已归属，静态分析未找到入口路径（`unreachable_file`）。 |
+| `dead_unowned` | 无归属，静态分析未找到入口路径（`unowned_file` 与 `unreachable_file`）。 |
 
-统一债务引擎（磁盘工作树 `ScanDebt` 与不可变 Git 提交 `ScanCommitDebt` 共用同一套规则）统计六类客观债务：
+统一债务引擎（磁盘工作树 `ScanDebt` 与不可变 Git 提交 `ScanCommitDebt` 共用同一套规则）统计六类债务：
 
 1. `unowned_file`：生产文件既未命中任何 `code_anchors`，也未登记在 `auxiliary_paths`。
-2. `unreachable_file`：源码文件无法从天然入口、`meta.entry: true` 节点或 `external` 外部边界连线到达。
+2. `unreachable_file`：静态分析未找到从入口到源码文件的路径。
 3. `overlapping_owner`：同一生产文件被多个模块重复认领。
 4. `missing_anchor_file`：`code_anchors[].path` 未匹配到任何常规文件。
-5. `missing_anchor_symbol`：`code_anchors[].symbols` 声明的符号在源文件中不存在。
+5. `missing_anchor_symbol`：解析器未找到与锚定符号匹配的声明。
 6. `missing_dep_manifest`：`dependencies.json` 指向的清单文件不存在。
 
-由于门禁仅要求 `Debt(T_final) ⊆ Debt(T_base)` 且本次改动文件无残留债，**存量债务较多的老仓库也能平滑接入 cc-gateway 逐步还债**，同时严格杜绝合入任何新增腐烂代码。
+缺少归属、重复认领、断文件锚点、缺失清单及经 Go AST 确认的断符号可阻断交差与合入。`unreachable_file` 与非 Go 符号缺失保留在账本中，新增或触及这些问题时仅发出非阻塞告警。
 
 ## 自动化验收与最终树合入
 
@@ -261,7 +261,7 @@ systemctl --user enable --now cc-gateway
 | --- | --- | --- |
 | 拓扑格式 | 支持单文件 JSON / YAML / 目录布局及落盘 `lines` 行号 | 仅支持 `.cc-topology/` 纯 JSON 分片目录，源码行区间查询时实时计算 |
 | 子任务编辑 | 事前文件范围 Hook、`worker explain`、`dispositions`、`skip_verify` | 工作树内自由跨模块编辑，统一由 `worker submit` 自检把关 |
-| 合入验收门禁 | 多语言依赖解析、签名漂移、物理行覆盖上限 | 统一六类债务账本（`Debt(T_final) ⊆ Debt(T_base)`）、零配置可达性扫描、无锁 CAS 终审合入 |
+| 合入验收门禁 | 多语言依赖解析、签名漂移、物理行覆盖上限 | 六类债务账本、客观阻断项、静态可达性告警、无锁 CAS 终审合入 |
 | 仪表盘 | 交互式大画布 + `Legend` 图例 + `WebProjection` | 极简三面板（两层全景 + 子树实测聚合、四象限债务账本、SSE 任务日志） |
 
 ## 引用与许可证

@@ -27,6 +27,7 @@ type DebtEntry struct {
 	Path      string `json:"path"`
 	Message   string `json:"message"`
 	WarningID string `json:"warning_id"`
+	goSymbol  bool
 }
 
 type DebtDelta struct {
@@ -44,8 +45,8 @@ type FileReachability struct {
 type debtAnchor struct {
 	node, module string
 	topology.Anchor
-	matched bool
-	found   map[string]bool
+	matched, parsed, uncertain bool
+	found                      map[string]bool
 }
 
 func ScanDebt(ctx context.Context, root string, tree *topology.Topology, files []string) (DebtReport, error) {
@@ -64,9 +65,9 @@ func ScanCommitDebt(ctx context.Context, commit *worktree.CommitTree, tree *topo
 func scanDebt(ctx context.Context, source readTree, tree *topology.Topology, names []string) (DebtReport, error) {
 	result := DebtReport{owners: make(map[string][]string)}
 	entries := make(map[string]DebtEntry)
-	add := func(kind, file, key, message string) {
+	add := func(kind, file, key, message string, goSymbol bool) {
 		id := warningID(kind, key)
-		entries[id] = DebtEntry{ID: id, WarningID: id, Kind: kind, Path: file, Message: message}
+		entries[id] = DebtEntry{ID: id, WarningID: id, Kind: kind, Path: file, Message: message, goSymbol: goSymbol}
 	}
 	if tree == nil {
 		tree = &topology.Topology{}
@@ -164,8 +165,12 @@ func scanDebt(ctx context.Context, source readTree, tree *topology.Topology, nam
 			match.matched = true
 			result.owners[name] = append(result.owners[name], match.module)
 			roots[name] = roots[name] || entryNodes[match.node]
+			parsed := symbols != nil && symbols.Parsed
+			match.parsed = match.parsed || parsed
+			// A glob proves a symbol is absent only if every match had a valid Go AST.
+			match.uncertain = match.uncertain || !parsed || !strings.EqualFold(path.Ext(name), ".go")
 			for _, symbol := range match.Symbols {
-				if symbols != nil && symbols.HasSymbol(symbol) {
+				if parsed && symbols.HasSymbol(symbol) {
 					match.found[symbol] = true
 				}
 			}
@@ -179,27 +184,29 @@ func scanDebt(ctx context.Context, source readTree, tree *topology.Topology, nam
 		files[name] = true
 		roots[name] = roots[name] || auxiliary || naturalEntry(name)
 		if !auxiliary && len(modules) == 0 {
-			add("unowned_file", name, name, "Assign this file to its owning module or declare it as auxiliary.")
+			add("unowned_file", name, name, "Assign this file to its owning module or declare it as auxiliary.", false)
 		}
 		if len(result.owners[name]) > 1 {
-			add("overlapping_owner", name, name, "Resolve overlapping module ownership: "+strings.Join(result.owners[name], ", "))
+			add("overlapping_owner", name, name, "Resolve overlapping module ownership: "+strings.Join(result.owners[name], ", "), false)
 		}
 	}
 	for _, anchor := range anchors {
 		key := anchor.node + ":" + anchor.Path
 		if !anchor.matched {
-			add("missing_anchor_file", anchor.Path, key, "Fix the anchor in "+anchor.node+" so it matches a regular file.")
+			add("missing_anchor_file", anchor.Path, key, "Fix the anchor in "+anchor.node+" so it matches a regular file.", false)
+		}
+		if !anchor.parsed {
 			continue
 		}
 		for _, symbol := range anchor.Symbols {
 			if !anchor.found[symbol] {
-				add("missing_anchor_symbol", anchor.Path, key+":"+symbol, "Update the anchor in "+anchor.node+" for missing declaration "+symbol+".")
+				add("missing_anchor_symbol", anchor.Path, key+":"+symbol, "Declaration "+symbol+" was not found for the anchor in "+anchor.node+".", !anchor.uncertain)
 			}
 		}
 	}
 	for _, dep := range tree.Dependencies {
 		if dep.Manifest != "" && !regular[dep.Manifest] {
-			add("missing_dep_manifest", dep.Manifest, dep.ID+":"+dep.Manifest, "Restore the regular manifest or update dependency "+dep.ID+".")
+			add("missing_dep_manifest", dep.Manifest, dep.ID+":"+dep.Manifest, "Restore the regular manifest or update dependency "+dep.ID+".", false)
 		}
 	}
 	reachable, err := graph.reachable(ctx, files, roots)
@@ -219,7 +226,7 @@ func scanDebt(ctx context.Context, source readTree, tree *topology.Topology, nam
 			quadrant = "unowned_active"
 		}
 		if !active {
-			add("unreachable_file", name, name, "Remove the file or connect it to an actual entry point.")
+			add("unreachable_file", name, name, "Static analysis found no path from an entry point.", false)
 		}
 		result.Files = append(result.Files, FileReachability{Path: name, Quadrant: quadrant})
 	}
@@ -265,6 +272,9 @@ func ignoredDirectory(name string) bool {
 
 func (r *Report) applyDebt(base, candidate DebtReport, changed []worktree.Change) {
 	r.BlockingDebt = nil
+	r.Warnings = slices.DeleteFunc(r.Warnings, func(w Warning) bool {
+		return w.Code == "unreachable_file" || w.Code == "missing_anchor_symbol"
+	})
 	r.TouchedModules = nil
 	baseline := make(map[string]bool, len(base.Entries))
 	for _, entry := range base.Entries {
@@ -301,7 +311,18 @@ func (r *Report) applyDebt(base, candidate DebtReport, changed []worktree.Change
 			}
 		}
 		if isNew || matchesChanged {
-			r.BlockingDebt = append(r.BlockingDebt, entry)
+			switch entry.Kind {
+			case "unowned_file", "overlapping_owner", "missing_anchor_file", "missing_dep_manifest":
+				r.BlockingDebt = append(r.BlockingDebt, entry)
+			case "missing_anchor_symbol":
+				if entry.goSymbol {
+					r.BlockingDebt = append(r.BlockingDebt, entry)
+				} else {
+					r.Warn(entry.Kind, "low", entry.Path, entry.Message)
+				}
+			case "unreachable_file":
+				r.Warn(entry.Kind, "low", entry.Path, entry.Message)
+			}
 		}
 	}
 	r.DebtDelta.ResolvedDebtCount = len(baseline)

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -77,7 +78,7 @@ func TestWorkerSubmissionBlocksNewDebt(t *testing.T) {
 		t.Fatalf("submission: %+v %v %v", report, submission, err)
 	}
 	for _, want := range []struct{ path, kind string }{
-		{"extra.txt", "unowned_file"}, {"a.go", "missing_anchor_symbol"}, {"dead/file.go", "unreachable_file"},
+		{"extra.txt", "unowned_file"}, {"a.go", "missing_anchor_symbol"}, {"dead/file.go", "unowned_file"},
 	} {
 		found := false
 		for _, finding := range report.BlockingDebt {
@@ -86,6 +87,11 @@ func TestWorkerSubmissionBlocksNewDebt(t *testing.T) {
 		if !found {
 			t.Errorf("missing %s for %s: %+v", want.kind, want.path, report.BlockingDebt)
 		}
+	}
+	if len(report.BlockingDebt) != 3 || !slices.ContainsFunc(report.Warnings, func(w gate.Warning) bool {
+		return w.Code == "unreachable_file" && w.Target == "dead/file.go"
+	}) {
+		t.Fatalf("unowned dead file: %+v", report)
 	}
 	for _, name := range []string{"extra.txt", "dead/file.go"} {
 		if err := os.Remove(filepath.Join(task.WorktreePath, name)); err != nil {
@@ -98,6 +104,73 @@ func TestWorkerSubmissionBlocksNewDebt(t *testing.T) {
 		t.Fatalf("fixed submission: %+v %v %v", report, submission, err)
 	}
 	doneRound(t, m, ctx, task, run)
+	put(t, task.WorktreePath, "a.go", "package example\nfunc Renamed() int { return 1 }\n")
+	put(t, task.WorktreePath, "dead/file.go", "package dead\nfunc Unused() {}\n")
+	base := gitTest(t, repo, "rev-parse", "HEAD")
+	merged, err := m.Merge(ctx, task.ID, "", MergeOptions{})
+	if err != nil || merged.Commit != "" || merged.Gate == nil || !slices.EqualFunc(
+		merged.Gate.BlockingDebt, []gate.DebtEntry{{Path: "a.go", Kind: "missing_anchor_symbol"}, {Path: "dead/file.go", Kind: "unowned_file"}},
+		func(got, want gate.DebtEntry) bool { return got.Path == want.Path && got.Kind == want.Kind },
+	) || gitTest(t, repo, "rev-parse", "HEAD") != base {
+		t.Fatalf("merge after renewed blocking debt: %+v, %v", merged, err)
+	}
+}
+
+func TestWorkerSubmissionAndMergeAllowAdvisoryDebt(t *testing.T) {
+	t.Parallel()
+	m, executor, ctx := fixture(t, "")
+	m.ConfigureWorker("http://127.0.0.1:8000", "cc-gateway")
+	repo := repoFixture(t, true)
+	task := isolated(t, m, ctx, repo, "alpha")
+	run := nextRun(t, ctx, executor)
+	put(t, task.WorktreePath, "owned.go", "package example\nfunc OwnedUnused() {}\n")
+	put(t, task.WorktreePath, "Panel.vue", "<script setup>\nfunction render() {}\n</script>\n")
+	put(t, task.WorktreePath, "ui.js", "export const {render} = {render() {}};\n")
+	tree, err := topology.Load(task.WorktreePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree.Nodes[0].Children = []topology.Node{{
+		ID: "alpha-files", Name: "Additional files", Kind: "file",
+		Anchors: []topology.Anchor{
+			{Path: "owned.go", Symbols: []string{"OwnedUnused"}},
+			{Path: "Panel.vue", Symbols: []string{"render"}},
+			{Path: "ui.js", Symbols: []string{"render"}},
+		},
+	}}
+	writeStage3Topology(t, task.WorktreePath, tree)
+	report, submission, err := m.SubmitWorker(ctx, task.ID, run.req.WorkerToken)
+	if err != nil || submission == nil || !submission.Submitted {
+		t.Fatalf("submit: %+v, %+v, %v", report, submission, err)
+	}
+	checkWarnings := func(report gate.Report) {
+		t.Helper()
+		if !report.Passed || len(report.BlockingDebt) != 0 ||
+			!slices.ContainsFunc(report.Warnings, func(w gate.Warning) bool {
+				return w.Code == "unreachable_file" && w.Target == "owned.go"
+			}) ||
+			!slices.ContainsFunc(report.Warnings, func(w gate.Warning) bool {
+				return w.Code == "missing_anchor_symbol" && w.Target == "ui.js"
+			}) ||
+			slices.ContainsFunc(report.Warnings, func(w gate.Warning) bool { return w.Target == "Panel.vue" }) {
+			t.Fatalf("advisory diagnostics: %+v", report)
+		}
+	}
+	checkWarnings(report)
+	doneRound(t, m, ctx, task, run)
+	merged, err := m.Merge(ctx, task.ID, "", MergeOptions{Cleanup: true})
+	if err != nil || merged.Commit == "" || merged.Gate == nil {
+		t.Fatalf("merge: %+v, %v", merged, err)
+	}
+	checkWarnings(*merged.Gate)
+	result, err := m.QueryTopology(ctx, topology.QueryOptions{Workdir: repo, Mode: "coverage", Quadrant: "dead_owned"})
+	if err != nil || result.Coverage == nil ||
+		!slices.ContainsFunc(result.Coverage.Files, func(f gate.FileReachability) bool { return f.Path == "owned.go" }) ||
+		!slices.ContainsFunc(result.Coverage.Gaps, func(d gate.DebtEntry) bool {
+			return d.Path == "owned.go" && d.Kind == "unreachable_file"
+		}) {
+		t.Fatalf("dead_owned coverage: %+v, %v", result.Coverage, err)
+	}
 }
 
 func TestTopologyOnlySubmissionAndMergeSkipVerification(t *testing.T) {
