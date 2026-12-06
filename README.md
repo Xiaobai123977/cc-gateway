@@ -2,8 +2,9 @@
 
 English | [简体中文](./README.zh-CN.md)
 
-[v2.0.0 release](https://github.com/Xiaobai123977/cc-gateway/releases/tag/v2.0.0) · [v0.8.2 software archive](https://doi.org/10.5281/zenodo.24788429)
+[![Software DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24718046.svg)](https://doi.org/10.5281/zenodo.24718046)
 [![Whitepaper DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24719357.svg)](https://doi.org/10.5281/zenodo.24719357)
+[v2.0.1 release](https://github.com/Xiaobai123977/cc-gateway/releases/tag/v2.0.1) · [v2.0.0 Zenodo archive](https://doi.org/10.5281/zenodo.24887629)
 
 **cc-gateway** is a local Go orchestration gateway for running Claude Code CLI workers in parallel over one Git repository via MCP. A fresh worker starts with bounded architecture navigation rather than another agent's chat transcript, edits freely inside an isolated Git worktree, self-verifies before handoff, and merges into the base branch only after passing a deterministic anti-rot topology debt and final-tree verification gate.
 
@@ -245,18 +246,19 @@ The gateway embeds a zero-dependency 3-panel web UI at `http://127.0.0.1:8765/` 
 
 ## Citation & License
 
-Cite the software release you used. The BibTeX below targets **v2.0.0**; use the Zenodo DOI for the v0.8.2 archive or the original architecture whitepaper.
+Cite the software release you used. The Concept DOI (`10.5281/zenodo.24718046`) always resolves to the latest Zenodo-archived software release; cite a version-specific DOI when referencing an exact snapshot, and cite the whitepaper for the original architecture.
 
-[v2.0.0 release](https://github.com/Xiaobai123977/cc-gateway/releases/tag/v2.0.0) · [v0.8.2 software archive](https://doi.org/10.5281/zenodo.24788429) · [Architecture whitepaper](https://doi.org/10.5281/zenodo.24719357)
+[Latest software archive (Concept DOI)](https://doi.org/10.5281/zenodo.24718046) · [v2.0.1 release](https://github.com/Xiaobai123977/cc-gateway/releases/tag/v2.0.1) · [v2.0.0 archive](https://doi.org/10.5281/zenodo.24887629) · [Architecture whitepaper](https://doi.org/10.5281/zenodo.24719357)
 
 ```bibtex
 @software{ccgateway_software,
   author    = {从, 宸},
   title     = {{cc-gateway}: Topology-Driven Dispatch and Gated Local Merges for Stateless Coding Agents},
   year      = {2026},
-  publisher = {GitHub},
-  version   = {v2.0.0},
-  url       = {https://github.com/Xiaobai123977/cc-gateway/releases/tag/v2.0.0}
+  publisher = {Zenodo},
+  version   = {v2.0.1},
+  doi       = {10.5281/zenodo.24718046},
+  url       = {https://doi.org/10.5281/zenodo.24718046}
 }
 
 @techreport{ccgateway_whitepaper,

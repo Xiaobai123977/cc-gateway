@@ -2,8 +2,9 @@
 
 [English](./README.md) | 简体中文
 
-[v2.0.0 发布版](https://github.com/Xiaobai123977/cc-gateway/releases/tag/v2.0.0) · [v0.8.2 软件归档](https://doi.org/10.5281/zenodo.24788429)
+[![Software DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24718046.svg)](https://doi.org/10.5281/zenodo.24718046)
 [![Whitepaper DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24719357.svg)](https://doi.org/10.5281/zenodo.24719357)
+[v2.0.1 发布版](https://github.com/Xiaobai123977/cc-gateway/releases/tag/v2.0.1) · [v2.0.0 Zenodo 归档](https://doi.org/10.5281/zenodo.24887629)
 
 **cc-gateway** 是用 Go 编写的本地 Claude Code 编排网关，通过 MCP 让主 Agent 在同一个 Git 仓库上并行派发多个无状态 Claude Code CLI 子任务。新启动的子代理不继承其他会话的聊天记录，而是从仓库分片拓扑获取有界导航上下文，在独立的 Git Worktree 内自由编辑与自检，最终通过确定性的防腐债务门禁与最终候选树验收后再合入基准分支。
 
@@ -252,7 +253,7 @@ systemctl --user enable --now cc-gateway
 
   - 服务默认运行 `~/.local/bin/cc-gateway --no-tray`。若 `claude` 由 `mise` / `asdf` 管理，可在 unit 中用 `--claude ~/.local/share/mise/installs/claude/*/claude` 指定原生二进制；持久化历史则创建 `~/.local/share/cc-gateway` 并追加 `--history %h/.local/share/cc-gateway/history.jsonl`。
   - 查看日志用 `journalctl --user -u cc-gateway -f`；退出登录保持常驻执行 `loginctl enable-linger "$USER"`。停止服务用 `systemctl --user stop`（宽限期 3 秒后强制清理子进程组）。
-- **版本发布与 AUR**：推送 `v*` 标签后，`.github/workflows/release.yml` 自动测试、注入 `mcp.Version`、校验 `--version`、构建三平台产物与 `SHA256SUMS` 并创建 GitHub Release；`main` 与 PR 由 `.github/workflows/ci.yml` 校验。Release 创建后可执行 `sh packaging/aur/bump.sh v2.0.0` 刷新 `PKGBUILD` 与 `.SRCINFO` 推送 AUR。
+- **版本发布与 AUR**：推送 `v*` 标签后，`.github/workflows/release.yml` 自动测试、注入 `mcp.Version`、校验 `--version`、构建三平台产物与 `SHA256SUMS` 并创建 GitHub Release；`main` 与 PR 由 `.github/workflows/ci.yml` 校验。Release 创建后可执行 `sh packaging/aur/bump.sh v2.0.1` 刷新 `PKGBUILD` 与 `.SRCINFO` 推送 AUR。
 
 ## 从 v0.9.x 升级到 v2.0.0
 
@@ -265,18 +266,19 @@ systemctl --user enable --now cc-gateway
 
 ## 引用与许可证
 
-请引用实际使用的软件版本。下方 BibTeX 对应 **v2.0.0**；使用 v0.8.2 或讨论原始架构设计时请引用对应的 Zenodo DOI。
+请引用实际使用的软件版本。软件合集总 DOI（`10.5281/zenodo.24718046`）始终解析到最新的 Zenodo 归档版本；引用精确历史快照时请使用对应版本的 DOI，讨论原始架构设计时请引用白皮书 DOI。
 
-[v2.0.0 发布版](https://github.com/Xiaobai123977/cc-gateway/releases/tag/v2.0.0) · [v0.8.2 软件归档](https://doi.org/10.5281/zenodo.24788429) · [技术架构白皮书](https://doi.org/10.5281/zenodo.24719357)
+[最新软件归档（Concept DOI）](https://doi.org/10.5281/zenodo.24718046) · [v2.0.1 发布版](https://github.com/Xiaobai123977/cc-gateway/releases/tag/v2.0.1) · [v2.0.0 归档](https://doi.org/10.5281/zenodo.24887629) · [技术架构白皮书](https://doi.org/10.5281/zenodo.24719357)
 
 ```bibtex
 @software{ccgateway_software,
   author    = {从, 宸},
   title     = {{cc-gateway}: Topology-Driven Dispatch and Gated Local Merges for Stateless Coding Agents},
   year      = {2026},
-  publisher = {GitHub},
-  version   = {v2.0.0},
-  url       = {https://github.com/Xiaobai123977/cc-gateway/releases/tag/v2.0.0}
+  publisher = {Zenodo},
+  version   = {v2.0.1},
+  doi       = {10.5281/zenodo.24718046},
+  url       = {https://doi.org/10.5281/zenodo.24718046}
 }
 
 @techreport{ccgateway_whitepaper,

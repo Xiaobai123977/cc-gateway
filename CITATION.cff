@@ -6,10 +6,11 @@ authors:
   - family-names: "从"
     given-names: "宸"
     orcid: "https://orcid.org/0009-0007-1810-4771"
-version: "v2.0.0"
+version: "v2.0.1"
+doi: "10.5281/zenodo.24718046"
 date-released: "2026-12-06"
 repository-code: "https://github.com/Xiaobai123977/cc-gateway"
-url: "https://github.com/Xiaobai123977/cc-gateway/releases/tag/v2.0.0"
+url: "https://github.com/Xiaobai123977/cc-gateway/releases/tag/v2.0.1"
 license: Apache-2.0
 abstract: >-
   cc-gateway lets coding agents work concurrently on one repository. Each

@@ -1,6 +1,8 @@
-# cc-gateway v2.0.0
+# cc-gateway v2.0.1
 
 ## 中文
+
+> `v2.0.1` 是 v2.0 架构的完整源码与文档对齐归档版，同步纳入了更新后的双语 README、Schema、示例、`CITATION.cff`、`.zenodo.json` 元数据以及源码内置版本号（`2.0.1`）。
 
 ### 核心变更
 
@@ -19,11 +21,13 @@
 
 ### 下载与校验
 
-发行包包含 Windows x64（`cc-gateway.exe`）、Linux x64（`cc-gateway-linux-amd64`）与 Linux ARM64（`cc-gateway-linux-arm64`）单文件产物，请使用 `SHA256SUMS` 校验完整性。[v2.0.0 下载](https://github.com/Xiaobai123977/cc-gateway/releases/tag/v2.0.0)
+发行包包含 Windows x64（`cc-gateway.exe`）、Linux x64（`cc-gateway-linux-amd64`）与 Linux ARM64（`cc-gateway-linux-arm64`）单文件产物，请使用 `SHA256SUMS` 校验完整性。[v2.0.1 下载](https://github.com/Xiaobai123977/cc-gateway/releases/tag/v2.0.1) · [Zenodo 软件归档（Concept DOI）](https://doi.org/10.5281/zenodo.24718046)
 
 ---
 
 ## English
+
+> `v2.0.1` archives the complete v2.0 codebase together with the synchronized bilingual READMEs, cleaned JSON schemas and example, updated `CITATION.cff` / `.zenodo.json` metadata, and source `Version = "2.0.1"`.
 
 ### Highlights
 
@@ -42,4 +46,4 @@
 
 ### Downloads & Verification
 
-The release ships single-file binaries for Windows x64 (`cc-gateway.exe`), Linux x64 (`cc-gateway-linux-amd64`), and Linux ARM64 (`cc-gateway-linux-arm64`). Verify downloads against `SHA256SUMS`. [v2.0.0 downloads](https://github.com/Xiaobai123977/cc-gateway/releases/tag/v2.0.0)
+The release ships single-file binaries for Windows x64 (`cc-gateway.exe`), Linux x64 (`cc-gateway-linux-amd64`), and Linux ARM64 (`cc-gateway-linux-arm64`). Verify downloads against `SHA256SUMS`. [v2.0.1 downloads](https://github.com/Xiaobai123977/cc-gateway/releases/tag/v2.0.1) · [Zenodo archive (Concept DOI)](https://doi.org/10.5281/zenodo.24718046)
