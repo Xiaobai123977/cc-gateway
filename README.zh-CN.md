@@ -2,7 +2,7 @@
 
 [English](./README.md) | 简体中文
 
-[![Software DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24788429.svg)](https://doi.org/10.5281/zenodo.24788429)
+[v2.0.0 发布版](https://github.com/Xiaobai123977/cc-gateway/releases/tag/v2.0.0) · [v0.8.2 软件归档](https://doi.org/10.5281/zenodo.24788429)
 [![Whitepaper DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24719357.svg)](https://doi.org/10.5281/zenodo.24719357)
 
 用 Go 编写的本地 Claude Code 任务网关。主 Agent 通过 MCP 异步派发 Claude Code CLI 任务，内嵌仪表盘用来查看架构全景、四象限债务和任务验收日志。Windows 版带托盘，Linux 版提供静态二进制、安装脚本和 systemd 用户服务。
@@ -108,8 +108,8 @@ Windows 上用 `powershell -File scripts/build-windows.ps1` 打包，Linux 和 m
 推送 `v*` 标签后，GitHub Actions 自动跑测试、构建 linux/amd64、linux/arm64 和 Windows 产物、写入三平台 `SHA256SUMS`，再创建 GitHub Release：
 
 ```sh
-git tag v0.9.0
-git push origin v0.9.0
+git tag vX.Y.Z
+git push origin refs/tags/vX.Y.Z
 ```
 
 工作流在 `.github/workflows/release.yml`，版本号从标签注入 `mcp.Version`，构建完成后会校验 `--version` 输出版本与标签一致。`main` 分支和 PR 由 `.github/workflows/ci.yml` 跑 vet、测试和三平台交叉编译。
@@ -117,7 +117,7 @@ git push origin v0.9.0
 AUR 的 `cc-gateway-bin` 包在 Release 创建后更新：
 
 ```sh
-sh packaging/aur/bump.sh v0.9.0          # 刷新 PKGBUILD 和 .SRCINFO
+sh packaging/aur/bump.sh v2.0.0          # 刷新 PKGBUILD 和 .SRCINFO
 # 把 PKGBUILD、bump.sh、cc-gateway.service、LICENSE、NOTICE、.SRCINFO 推到
 # ssh://aur@aur.archlinux.org/cc-gateway-bin.git
 ```
@@ -135,7 +135,7 @@ sh scripts/build-linux.sh arm64        # 只构建 arm64
 
 ```sh
 sh scripts/install.sh
-sh scripts/install.sh --version v0.8.0 --dir "$HOME/bin"
+sh scripts/install.sh --version v2.0.0 --dir "$HOME/bin"
 ```
 
 默认装到 `~/.local/bin/cc-gateway`，可以用 `--dir` 或 `CC_GATEWAY_INSTALL_DIR` 换目录。`CC_GATEWAY_BASE_URL` 指向镜像或内网发布服务器，比如下载代理的根地址。Release 带了 `SHA256SUMS` 就校验，没有的话只打一条警告，不挡安装。
@@ -237,17 +237,16 @@ claude mcp add --transport http cc-gateway http://127.0.0.1:8765/mcp
 
 ## Architecture Whitepaper & Citation
 
-使用 cc-gateway v0.8.2 的研究，请引用[软件归档（10.5281/zenodo.24788429）](https://doi.org/10.5281/zenodo.24788429)。讨论拓扑驱动的派发方法、工作树隔离或本地 PR 门禁设计时，请引用[技术架构白皮书（10.5281/zenodo.24719357）](https://doi.org/10.5281/zenodo.24719357)。
+请引用实际使用的软件版本。下方的软件引用对应 v2.0.0。使用 v0.8.2 时请引用其软件归档，讨论早期架构时请引用白皮书。[v2.0.0 发布版](https://github.com/Xiaobai123977/cc-gateway/releases/tag/v2.0.0) · [v0.8.2 软件归档](https://doi.org/10.5281/zenodo.24788429) · [技术架构白皮书](https://doi.org/10.5281/zenodo.24719357)
 
 ```bibtex
 @software{ccgateway_software,
   author    = {从, 宸},
   title     = {{cc-gateway}: Topology-Driven Dispatch and Gated Local Merges for Stateless Coding Agents},
   year      = {2026},
-  publisher = {Zenodo},
-  version   = {v0.8.2},
-  doi       = {10.5281/zenodo.24788429},
-  url       = {https://doi.org/10.5281/zenodo.24788429}
+  publisher = {GitHub},
+  version   = {v2.0.0},
+  url       = {https://github.com/Xiaobai123977/cc-gateway/releases/tag/v2.0.0}
 }
 
 @techreport{ccgateway_whitepaper,
@@ -264,4 +263,4 @@ claude mcp add --transport http cc-gateway http://127.0.0.1:8765/mcp
 
 当前仓库源码采用 Apache License 2.0。分发源码或二进制时，请按许可证条款保留适用的版权和署名声明。第三方组件遵循各自的许可证。参见 [LICENSE](./LICENSE) 和 [NOTICE](./NOTICE)。
 
-研究或技术文档中使用本项目时，请引用上方对应的软件版本或白皮书。两个 DOI 指向已发布的归档记录。
+研究或技术文档中使用本项目时，请引用上方对应的软件版本或白皮书。

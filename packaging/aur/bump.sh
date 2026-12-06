@@ -1,7 +1,7 @@
 #!/bin/sh
 # Update packaging/aur/PKGBUILD and .SRCINFO for a release tag.
 #
-#   sh packaging/aur/bump.sh v0.9.0
+#   sh packaging/aur/bump.sh v2.0.0
 #
 # Run after the GitHub release for the tag exists. It reads the release's
 # SHA256SUMS, then rewrites pkgver and the binary checksums. The bundled

@@ -1,31 +1,25 @@
 cff-version: "1.2.0"
-message: "If you use cc-gateway or its orchestration method, please cite the archived software version you used."
+message: "Please cite the cc-gateway release you used."
 type: software
 title: "cc-gateway: Topology-Driven Dispatch and Gated Local Merges for Stateless Coding Agents"
 authors:
   - family-names: "从"
     given-names: "宸"
     orcid: "https://orcid.org/0009-0007-1810-4771"
-version: "v0.8.2"
-doi: "10.5281/zenodo.24788429"
-date-released: "2026-12-03"
+version: "v2.0.0"
+date-released: "2026-12-06"
 repository-code: "https://github.com/Xiaobai123977/cc-gateway"
+url: "https://github.com/Xiaobai123977/cc-gateway/releases/tag/v2.0.0"
 license: Apache-2.0
 abstract: >-
   cc-gateway lets coding agents work concurrently on one repository. Each
-  topology-bound task edits its own Git worktree. A local pull request checks
-  the change against the original write scope, validates the candidate
-  topology and its code anchors, and runs the required acceptance steps by
-  default. The gateway serializes merges per repository and aborts conflicting
-  merges before they advance the base branch. At dispatch, BuildNodeContext
-  projects the selected subtree, its incident edges, neighboring nodes and
-  allowed paths from the base commit. A new agent can locate its work and
-  identify the interfaces to preserve without replaying the parent
-  conversation. Reviewers see non-blocking diagnostics for incomplete flows,
-  unclaimed companion files and missing probe declarations. Maintainers
-  declare each connection once in the top-level edge list. The engine rolls
-  these edges up into higher-level views, and the merge gate checks the
-  combined topology before committing it.
+  topology-bound task can edit freely inside its own Git worktree. At
+  dispatch, the gateway gives a fresh agent bounded navigation context from
+  the selected nodes, edges, neighbors, and code anchors. Worker submission
+  checks topology debt, compatibility with the current base, and declared
+  verification. Merge validates the final candidate tree before advancing
+  the base branch. The dashboard shows the architecture overview, topology
+  debt, probe results, and live task logs.
 keywords:
   - multi-agent software engineering
   - stateless coding agents

@@ -2,7 +2,7 @@
 
 English | [简体中文](./README.zh-CN.md)
 
-[![Software DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24788429.svg)](https://doi.org/10.5281/zenodo.24788429)
+[v2.0.0 release](https://github.com/Xiaobai123977/cc-gateway/releases/tag/v2.0.0) · [v0.8.2 software archive](https://doi.org/10.5281/zenodo.24788429)
 [![Whitepaper DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24719357.svg)](https://doi.org/10.5281/zenodo.24719357)
 
 cc-gateway lets a coding agent start work in a large repository without inheriting another agent's conversation. It projects a bounded contract from the repository's recursive (fractal) topology, giving a fresh agent the relevant files, interfaces, and related paths. Git worktrees keep concurrent edits isolated. A deterministic local pull request gate checks topology debt and verification results before changes reach the base branch.
@@ -157,17 +157,16 @@ The gateway checks the proposed verification policy against the baseline. A chan
 
 ## Architecture Whitepaper & Citation
 
-Cite the software archive when referencing cc-gateway v0.8.2. Cite the whitepaper when discussing topology-driven dispatch, worktree isolation, or the local PR gate. [Software archive (10.5281/zenodo.24788429)](https://doi.org/10.5281/zenodo.24788429) · [Architecture whitepaper (10.5281/zenodo.24719357)](https://doi.org/10.5281/zenodo.24719357)
+Cite the version you used. The citation below is for the v2.0.0 release. Cite the software DOI for v0.8.2 and the whitepaper for the original architecture. [v2.0.0 release](https://github.com/Xiaobai123977/cc-gateway/releases/tag/v2.0.0) · [v0.8.2 software archive](https://doi.org/10.5281/zenodo.24788429) · [Architecture whitepaper](https://doi.org/10.5281/zenodo.24719357)
 
 ```bibtex
 @software{ccgateway_software,
   author    = {从, 宸},
   title     = {{cc-gateway}: Topology-Driven Dispatch and Gated Local Merges for Stateless Coding Agents},
   year      = {2026},
-  publisher = {Zenodo},
-  version   = {v0.8.2},
-  doi       = {10.5281/zenodo.24788429},
-  url       = {https://doi.org/10.5281/zenodo.24788429}
+  publisher = {GitHub},
+  version   = {v2.0.0},
+  url       = {https://github.com/Xiaobai123977/cc-gateway/releases/tag/v2.0.0}
 }
 
 @techreport{ccgateway_whitepaper,

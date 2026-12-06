@@ -52,8 +52,8 @@ func TestStreamableHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer client.Close()
-	if got := client.InitializeResult().ServerInfo.Version; got != "0.9.1" {
-		t.Fatalf("server version = %q", got)
+	if got := client.InitializeResult().ServerInfo.Version; got != Version {
+		t.Fatalf("server version = %q, want %q", got, Version)
 	}
 	var previous []byte
 	for range 2 {
