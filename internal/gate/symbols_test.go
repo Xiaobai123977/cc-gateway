@@ -1,62 +1,64 @@
 package gate
 
 import (
-	"slices"
+	"fmt"
 	"strings"
 	"testing"
 
 	"cc-gateway/internal/topology"
 )
 
-func TestGoMethodAndLineSpanExtraction(t *testing.T) {
-	data := []byte(strings.Join([]string{
-		"package fixture",
-		"",
-		"import (",
-		`    "fmt"`,
-		")",
-		"",
-		"// Plain prints a message.",
-		"func Plain() {",
-		"    fmt.Println(`// literal`)",
-		"}",
-		"// Simple is a receiver.",
-		"type Simple struct{}",
-		"func (Simple) Value() {}",
-		"// Pointer works on a pointer.",
-		"func (*Simple) Pointer() {}",
-		"type Box[A, B any] struct{}",
-		"func (*Box[A, B]) Generic() {}",
-		"func (Box[A, B]) Value() {}",
-		"// Limit is useful.",
-		"const Limit = 3",
-		"var (",
-		"    // State is shared.",
-		"    State, Other = 1, 2",
-		")",
-		"//line generated.go:200",
-		"var Adjusted = 4",
-		"",
-	}, "\r\n"))
-	source := topology.ParseSource("fixture.go", data)
-	for name, spans := range map[string][][2]int{
-		"Plain": {{7, 10}}, "Simple": {{11, 12}}, "Simple.Value": {{13, 13}}, "Simple.Pointer": {{14, 15}},
-		"Box": {{16, 16}}, "Box.Generic": {{17, 17}}, "Box.Value": {{18, 18}}, "Value": {{13, 13}, {18, 18}},
-		"Limit": {{19, 20}}, "State": {{22, 23}}, "Other": {{22, 23}}, "Adjusted": {{25, 26}},
+func TestLeafCoverageSubstantiveLineLimitsAcrossLanguages(t *testing.T) {
+	for _, fixture := range []struct {
+		path, comment, header, statement, footer string
+	}{
+		{"fixture.go", "// ignored", "func Run() {", "run()", "}"},
+		{"fixture.ts", "// ignored", "export function run() {", "act();", "};"},
+		{"fixture.py", "# ignored", "def run():", "act()", ""},
+		{"fixture.rs", "// ignored", "pub fn run() {", "act();", "}"},
 	} {
-		if got := source.SymbolSpans(name); !slices.Equal(got, spans) {
-			t.Errorf("symbol %s: spans=%v, want %v", name, got, spans)
-		}
-	}
-	for _, line := range []int{1, 2, 3, 4, 5, 7, 10, 14, 22, 24, 25} {
-		if source.Substantive[line-1] {
-			t.Errorf("line %d unexpectedly substantive", line)
-		}
-	}
-	if len(source.Lines) != 26 || !source.Substantive[25] || source.SymbolAt(17) != "Box.Generic" {
-		t.Fatalf("physical line mapping incorrect: %d lines, symbol %q", len(source.Lines), source.SymbolAt(17))
-	}
-	if declarations := topology.GoDeclarations("fixture.go", data, false); !declarations["Plain"] || declarations["Box.Generic"] || declarations["Value"] {
-		t.Fatalf("package-level declaration map includes methods: %v", declarations)
+		t.Run(fixture.path, func(t *testing.T) {
+			root := t.TempDir()
+			tree := &topology.Topology{Granularity: "leaf", Nodes: []topology.Node{{
+				ID: "owner", Anchors: []topology.Anchor{{Path: fixture.path, Symbols: []string{"searchable tag"}}},
+			}}}
+			anchor := &tree.Nodes[0].Anchors[0]
+			writeSource := func(substantive int) {
+				row := fmt.Sprintf("\t%s\n\t%s\n", fixture.comment, fixture.statement)
+				writeFixture(t, root, fixture.path, fixture.header+"\n"+strings.Repeat(row, substantive-1)+fixture.footer)
+			}
+			gaps := func() map[string]CoverageGap {
+				return coverageGapsByTarget(t, root, tree, []string{fixture.path})
+			}
+
+			writeSource(400)
+			if actual := gaps(); len(actual) != 0 {
+				t.Fatalf("400 substantive lines should allow a whole-file claim: %+v", actual)
+			}
+			writeSource(401)
+			actual := gaps()
+			coarse := actual["coarse_leaf_file:owner:"+fixture.path]
+			if len(actual) != 1 || !strings.Contains(coarse.Message, "401 substantive lines, limit 400") ||
+				!strings.Contains(coarse.Message, "Add explicit lines") {
+				t.Fatalf("401 substantive lines should require ranges: %+v", actual)
+			}
+			tree.WholeFileLineLimit = 401
+			if actual := gaps(); len(actual) != 0 {
+				t.Fatalf("custom limit should allow the whole-file claim: %+v", actual)
+			}
+			tree.WholeFileLineLimit = 0
+
+			anchor.Lines = [][2]int{{1, 399}, {402, 801}, {802, 900}}
+			actual = gaps()
+			missing := actual["unowned_lines:"+fixture.path+":401-401"]
+			invalid := actual[fmt.Sprintf("anchor_lines:owner:%s:802-900", fixture.path)]
+			if len(actual) != 2 || missing.Kind != "unowned_lines" || invalid.Kind != "invalid_anchor_lines" {
+				t.Fatalf("expected one missing substantive line and one invalid range: %+v", actual)
+			}
+			anchor.Lines = [][2]int{{1, 401}, {402, 801}}
+			if actual := gaps(); len(actual) != 0 {
+				t.Fatalf("explicit ranges should cover the large file: %+v", actual)
+			}
+		})
 	}
 }

@@ -8,9 +8,6 @@
       "code_anchors": [
         {
           "path": "internal/tray/tray_windows.go",
-          "lines": [
-            [22, 74]
-          ],
           "symbols": [
             "trayWindow",
             "point",

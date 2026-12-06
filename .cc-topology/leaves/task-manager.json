@@ -26,6 +26,16 @@
             "action",
             "round",
             "task"
+          ],
+          "lines": [
+            [
+              25,
+              121
+            ],
+            [
+              144,
+              185
+            ]
           ]
         }
       ]
@@ -50,6 +60,20 @@
             "turns",
             "validatePrompt",
             "Manager.find"
+          ],
+          "lines": [
+            [
+              186,
+              508
+            ],
+            [
+              691,
+              722
+            ],
+            [
+              757,
+              779
+            ]
           ]
         }
       ]
@@ -67,6 +91,12 @@
             "task.snapshot",
             "task.waitResult",
             "WaitTaskLimit"
+          ],
+          "lines": [
+            [
+              574,
+              690
+            ]
           ]
         }
       ]
@@ -90,6 +120,20 @@
             "ring.add",
             "ring.tail",
             "EventLimit"
+          ],
+          "lines": [
+            [
+              122,
+              143
+            ],
+            [
+              509,
+              573
+            ],
+            [
+              723,
+              756
+            ]
           ]
         }
       ]

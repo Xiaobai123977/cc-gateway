@@ -14,6 +14,12 @@
             "commitTopologyKey",
             "commitTopologyEntry",
             "commitTopologyCache"
+          ],
+          "lines": [
+            [
+              20,
+              161
+            ]
           ]
         }
       ]
@@ -28,6 +34,12 @@
           "symbols": [
             "TopologyView",
             "Manager.TopologyView"
+          ],
+          "lines": [
+            [
+              162,
+              243
+            ]
           ]
         }
       ]
@@ -48,6 +60,12 @@
             "reviewStatus",
             "Manager.applyDispositions",
             "DispositionRequest"
+          ],
+          "lines": [
+            [
+              262,
+              374
+            ]
           ]
         }
       ]
@@ -69,6 +87,16 @@
             "Manager.markCleaned",
             "Manager.Cleanup",
             "ReusedVerification"
+          ],
+          "lines": [
+            [
+              244,
+              261
+            ],
+            [
+              375,
+              572
+            ]
           ]
         }
       ]
@@ -89,7 +117,8 @@
             "Manager.checkTree",
             "Manager.OpenVerifyLog",
             "Manager.VerifyLogPath",
-            "Manager.runVerification"
+            "Manager.runVerification",
+            "declaredVerifyPlan"
           ]
         }
       ]

@@ -7,8 +7,6 @@ import (
 	"strings"
 )
 
-const smallSourceLineLimit = 80
-
 type indexHit struct {
 	ordinal int
 	anchor  *Anchor
@@ -108,9 +106,7 @@ func (idx *Index) lookupPath(path string, line int, load func(string) (*Source, 
 	var sourceRequested bool
 	lastLine := math.MaxInt
 	leafMode, sourcePath := idx.tree.IsLeafGranularity(), IsSourcePath(path)
-	var shortFile bool
-	var counted bool
-	var symbols map[string][2]int
+	var smallFile, counted bool
 	idx.visitPath(path, func(binding PathBinding, specificity int) {
 		ordinal := idx.position(binding.NodeID)
 		hit := indexHit{ordinal: ordinal, anchor: binding.Anchor, score: specificity}
@@ -132,24 +128,7 @@ func (idx *Index) lookupPath(path string, line int, load func(string) (*Source, 
 			keepIndexHit(best, hit)
 			return
 		}
-		if len(binding.Symbols) != 0 && sourcePath && source != nil {
-			if symbols == nil {
-				symbols = make(map[string][2]int)
-			}
-			for _, symbol := range binding.Symbols {
-				span, seen := symbols[symbol]
-				if !seen {
-					span = indexSpan(source.SymbolSpans(symbol), line, lastLine)
-					symbols[symbol] = span
-				}
-				if span[0] != 0 {
-					hit.span, hit.symbol, hit.score = span, symbol, hit.score+20
-					keepIndexHit(best, hit)
-					return
-				}
-			}
-		}
-		if len(binding.Lines) != 0 || len(binding.Symbols) != 0 {
+		if len(binding.Lines) != 0 {
 			return
 		}
 		if leafMode {
@@ -158,18 +137,9 @@ func (idx *Index) lookupPath(path string, line int, load func(string) (*Source, 
 			}
 			if !counted {
 				counted = true
-				lines := 0
-				for _, substantive := range source.Substantive {
-					if substantive {
-						lines++
-						if lines > smallSourceLineLimit {
-							break
-						}
-					}
-				}
-				shortFile = lines <= smallSourceLineLimit
+				smallFile = source.SubstantiveLineCount() <= idx.tree.EffectiveWholeFileLineLimit()
 			}
-			if !shortFile {
+			if !smallFile {
 				return
 			}
 			hit.span = [2]int{1, len(source.Lines)}

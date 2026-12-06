@@ -310,7 +310,9 @@ func TestAntiDriftWorkflow(t *testing.T) {
 			case "schema":
 				put(t, task.WorktreePath, topology.JSONFile, `{"nodes":[`)
 			case "anchor":
-				put(t, task.WorktreePath, "a.go", "package example\n\n/*\nfunc Alpha() int { return 1 }\n*/\nfunc Renamed() int { return 1 }\n")
+				if err := os.Remove(filepath.Join(task.WorktreePath, "a.go")); err != nil {
+					t.Fatal(err)
+				}
 			case "topology-sync":
 				data, err := os.ReadFile(filepath.Join(dir, topology.JSONFile))
 				if err != nil {

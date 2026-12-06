@@ -16,7 +16,6 @@
             "CoverageResult.checkSourceCoverage",
             "invalidLineGroups",
             "topologyQualityCode",
-            "wholeFileLineLimit",
             "coverageOwner",
             "coverageBinding",
             "coverageBinding.fine",

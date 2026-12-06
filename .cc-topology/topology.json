@@ -92,7 +92,7 @@
               "summary": "通过 /mcp 的 Streamable HTTP 提供拓扑查询、任务派发、等待、验收和合入。",
               "constraints": [
                 "wait 最长阻塞 600 秒，仅 peek: true 可即时巡检。每 18 秒发送的协议心跳不重置缓存保活倒计时。",
-                "每次 wait 独立计时，默认 220 秒后返回精简 keepalive。任务完成优先，阈值由 --cache-keepalive-sec 配置，0 关闭。",
+                "每次 wait 独立计时，默认 150 秒后返回精简 keepalive。任务完成优先，阈值由 --cache-keepalive-sec 配置，0 关闭。",
                 "就绪轮次按需返回最多 1024 字节的 diff_stat，包含未跟踪文件。",
                 "tools/list 固定按 topology、worker、wait、verify、merge 返回，五项描述均含 cc-gateway。",
                 "verify 与 merge 只返回有界的告警预览和待处理总数，完整报告可在仪表盘查阅。",

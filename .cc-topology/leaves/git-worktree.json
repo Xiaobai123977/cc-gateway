@@ -56,7 +56,11 @@
             "capped",
             "capped.Write",
             "stream",
-            "Git.Cleanup"
+            "Git.Cleanup",
+            "managedDirectory",
+            "removeCheckoutResidue",
+            "checkCleanupStatus",
+            "Workspace.hasSharedLink"
           ]
         }
       ]
@@ -120,7 +124,9 @@
           "symbols": [
             "WorkerSettingsPath",
             "Git.InstallWorkerHook",
-            "Git.excludeWorkerSettings"
+            "Git.excludeWorkerSettings",
+            "workerSettingsDir",
+            "checkIgnoredWorkerFiles"
           ]
         }
       ]

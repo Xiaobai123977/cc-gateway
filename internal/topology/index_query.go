@@ -15,21 +15,23 @@ const (
 	queryPayloadSize = MaxQueryBytes - 1024
 	queryEdgeBytes   = 7 << 10
 	queryAnchorBytes = 5 << 10
+	maxQueryNodeIDs  = 16
 )
 
 type QueryOptions struct {
-	Workdir string `json:"workdir,omitempty"`
-	TaskID  string `json:"task_id,omitempty"`
-	Mode    string `json:"mode,omitempty"`
-	NodeID  string `json:"node_id,omitempty"`
-	Depth   int    `json:"depth,omitempty"`
-	Path    string `json:"path,omitempty"`
-	Line    int    `json:"line,omitempty"`
-	Symbol  string `json:"symbol,omitempty"`
-	Query   string `json:"query,omitempty"`
-	Kind    string `json:"kind,omitempty"`
-	Limit   int    `json:"limit,omitempty"`
-	Offset  int    `json:"offset,omitempty"`
+	Workdir string   `json:"workdir,omitempty"`
+	TaskID  string   `json:"task_id,omitempty"`
+	Mode    string   `json:"mode,omitempty"`
+	NodeID  string   `json:"node_id,omitempty"`
+	NodeIDs []string `json:"node_ids,omitempty"`
+	Depth   int      `json:"depth,omitempty"`
+	Path    string   `json:"path,omitempty"`
+	Line    int      `json:"line,omitempty"`
+	Symbol  string   `json:"symbol,omitempty"`
+	Query   string   `json:"query,omitempty"`
+	Kind    string   `json:"kind,omitempty"`
+	Limit   int      `json:"limit,omitempty"`
+	Offset  int      `json:"offset,omitempty"`
 }
 
 func (opts QueryOptions) Normalized() (QueryOptions, error) {
@@ -58,6 +60,33 @@ func (opts QueryOptions) Normalized() (QueryOptions, error) {
 	if opts.NodeID != "" && blank(opts.NodeID) {
 		return QueryOptions{}, errors.New("node_id must not be blank")
 	}
+	if len(opts.NodeIDs) > 0 {
+		if opts.Mode != "node" {
+			return QueryOptions{}, errors.New("node_ids is only supported for node mode")
+		}
+		if len(opts.NodeIDs) > maxQueryNodeIDs {
+			return QueryOptions{}, errors.New("node_ids accepts at most 16 entries")
+		}
+		var ids []string
+		if opts.NodeID != "" {
+			ids = append(ids, opts.NodeID)
+		}
+		for _, id := range opts.NodeIDs {
+			if blank(id) {
+				return QueryOptions{}, errors.New("node_ids entries must not be blank")
+			}
+			if !slices.Contains(ids, id) {
+				ids = append(ids, id)
+			}
+		}
+		if len(ids) > maxQueryNodeIDs {
+			return QueryOptions{}, errors.New("node mode accepts at most 16 node IDs")
+		}
+		opts.NodeID, opts.NodeIDs = ids[0], nil
+		if len(ids) > 1 {
+			opts.NodeIDs = ids
+		}
+	}
 	if opts.Mode != "deps" && opts.Kind != "" {
 		return QueryOptions{}, errors.New("kind is only supported for deps mode")
 	}
@@ -70,7 +99,11 @@ func (opts QueryOptions) Normalized() (QueryOptions, error) {
 	switch opts.Mode {
 	case "shallow", "node":
 		if opts.Mode == "node" && opts.NodeID == "" {
-			return QueryOptions{}, errors.New("node mode requires node_id")
+			return QueryOptions{}, errors.New("node mode requires node_id or node_ids")
+		}
+	case "schema":
+		if opts.NodeID != "" || opts.Depth != 1 || opts.Offset != 0 {
+			return QueryOptions{}, errors.New("schema mode does not accept node_id, depth, or offset")
 		}
 	case "lookup", "coverage":
 		if opts.NodeID != "" || opts.Depth != 1 {
@@ -87,7 +120,7 @@ func (opts QueryOptions) Normalized() (QueryOptions, error) {
 			return QueryOptions{}, errors.New("kind must be runtime, native_lib, library, cli, service, or env")
 		}
 	default:
-		return QueryOptions{}, errors.New("mode must be shallow, node, lookup, coverage, or deps")
+		return QueryOptions{}, errors.New("mode must be shallow, node, lookup, coverage, deps, or schema")
 	}
 	if opts.Mode == "lookup" {
 		if selectors != 1 || opts.Line > 0 && opts.Path == "" {
@@ -152,15 +185,23 @@ type QueryEdge struct {
 
 type QueryNode struct {
 	NodeSummary
-	Constraints           []string     `json:"constraints,omitempty"`
-	Anchors               []Anchor     `json:"code_anchors,omitempty"`
-	Verify                *VerifySpec  `json:"verify,omitempty"`
-	Ancestors             []NodeRef    `json:"ancestors"`
-	RelatedEdges          []QueryEdge  `json:"related_edges"`
-	RelatedEdgesTruncated bool         `json:"related_edges_truncated,omitempty"`
-	Dependencies          []Dependency `json:"dependencies,omitempty"`
-	DependenciesTruncated bool         `json:"dependencies_truncated,omitempty"`
-	Truncated             bool         `json:"truncated,omitempty"`
+	Constraints           []string         `json:"constraints,omitempty"`
+	Anchors               []Anchor         `json:"code_anchors,omitempty"`
+	Verify                *VerifySpec      `json:"verify,omitempty"`
+	EffectiveVerify       []VerifyStep     `json:"effective_verify,omitempty"`
+	VerifyInherited       bool             `json:"verify_inherited,omitempty"`
+	Probe                 *ProbeSpec       `json:"probe,omitempty"`
+	Ancestors             []NodeRef        `json:"ancestors"`
+	RelatedEdges          []QueryEdge      `json:"related_edges"`
+	RelatedEdgesTruncated bool             `json:"related_edges_truncated,omitempty"`
+	Dependencies          []NodeDependency `json:"dependencies,omitempty"`
+	DependenciesTruncated bool             `json:"dependencies_truncated,omitempty"`
+	Truncated             bool             `json:"truncated,omitempty"`
+}
+
+type NodeDependency struct {
+	Dependency
+	Inherited bool `json:"inherited,omitempty"`
 }
 
 // DependencyView adds resolved consumer modules and the declaration source to
@@ -192,6 +233,8 @@ type QueryResult struct {
 	*QueryPage
 	Stats             *IndexStats      `json:"stats,omitempty"`
 	Node              *QueryNode       `json:"node,omitempty"`
+	NodeDetails       []QueryNode      `json:"node_details,omitempty"`
+	Schema            json.RawMessage  `json:"schema,omitempty"`
 	Nodes             []NodeSummary    `json:"nodes,omitzero"`
 	Edges             []QueryEdge      `json:"edges,omitzero"`
 	Matches           []LookupMatch    `json:"matches,omitzero"`
@@ -202,10 +245,13 @@ type QueryResult struct {
 	SourceUnavailable bool             `json:"source_unavailable,omitempty"`
 }
 
-func (idx *Index) Query(opts QueryOptions, occupied func(string) bool, load func(string) (*Source, error)) (QueryResult, error) {
+func (idx *Index) Query(opts QueryOptions, occupied func(string) bool, load func(string) (*Source, error), probes ProbeDocument) (QueryResult, error) {
 	opts, err := opts.Normalized()
 	if err != nil {
 		return QueryResult{}, err
+	}
+	if opts.Mode == "schema" {
+		return QuerySchema(), nil
 	}
 	result := QueryResult{Mode: opts.Mode, QueryPage: &QueryPage{Limit: opts.Limit, Offset: opts.Offset}}
 	if opts.Mode == "lookup" {
@@ -224,6 +270,31 @@ func (idx *Index) Query(opts QueryOptions, occupied func(string) bool, load func
 		return result, nil
 	}
 	budget := queryBudget(queryPayloadSize)
+	if len(opts.NodeIDs) > 1 {
+		ordinals := make([]int, 0, len(opts.NodeIDs))
+		for _, id := range opts.NodeIDs {
+			ordinal := idx.position(id)
+			if ordinal < 0 {
+				return QueryResult{}, fmt.Errorf("unknown node %q", clipQueryText(id, 256, nil))
+			}
+			ordinals = append(ordinals, ordinal)
+		}
+		first := min(opts.Offset, len(ordinals))
+		result.Total = len(ordinals)
+		for _, ordinal := range ordinals[first:] {
+			if len(result.NodeDetails) == opts.Limit {
+				break
+			}
+			detail := idx.queryNode(ordinal, opts.Limit, occupied, probes)
+			if !budget.take(detail) {
+				break
+			}
+			result.NodeDetails = append(result.NodeDetails, *detail)
+			result.Truncated = result.Truncated || detail.Truncated
+		}
+		result.finishPage(len(result.NodeDetails))
+		return result, nil
+	}
 	if opts.Mode == "shallow" {
 		stats := idx.stats
 		result.Stats = &stats
@@ -238,14 +309,8 @@ func (idx *Index) Query(opts QueryOptions, occupied func(string) bool, load func
 		result.Truncated = result.EdgesTruncated
 		budget.take(result.Edges)
 	} else {
-		result.Node = idx.queryNode(parent, opts.Limit, occupied)
-		if !budget.take(result.Node) {
-			// Source paths and escaped summary text can exceed the space
-			// reserved around the independently bounded detail sections.
-			result.Node.Shards, result.Node.SourceFile, result.Node.Summary = nil, "", ""
-			result.Node.Truncated = true
-			budget.take(result.Node)
-		}
+		result.Node = idx.queryNode(parent, opts.Limit, occupied, probes)
+		budget.take(result.Node)
 		result.Truncated = result.Node.Truncated
 	}
 	levels := idx.visibleLevels(parent, opts.Depth)
@@ -398,7 +463,7 @@ func (idx *Index) queryMatches(result *QueryResult, opts QueryOptions, occupied 
 	result.finishPage(len(result.Matches))
 }
 
-func (idx *Index) queryNode(ordinal, limit int, occupied func(string) bool) *QueryNode {
+func (idx *Index) queryNode(ordinal, limit int, occupied func(string) bool, probes ProbeDocument) *QueryNode {
 	entry := idx.nodes[ordinal]
 	node := entry.node
 	detail := &QueryNode{}
@@ -411,6 +476,28 @@ func (idx *Index) queryNode(ordinal, limit int, occupied func(string) bool) *Que
 		return compactQueryAnchor(&anchor, "", [2]int{}, truncated)
 	})
 	detail.Verify = compactQueryVerify(node.Verify, limit, &detail.Truncated)
+	if plan, err := idx.tree.ResolveTaskVerifyPlan([]string{node.ID}); err == nil && len(plan) > 0 {
+		detail.VerifyInherited = true
+		if node.Verify != nil {
+			for _, local := range node.Verify.Steps {
+				if slices.ContainsFunc(plan, func(step VerifyStep) bool { return local.Name == step.Name }) {
+					detail.VerifyInherited = false
+					break
+				}
+			}
+		}
+		for i := range plan {
+			plan[i].TimeoutSec, plan[i].WorkdirRel = nil, ""
+		}
+		detail.EffectiveVerify = compactQueryVerify(&VerifySpec{Steps: plan}, MaxVerifySteps, &detail.Truncated).Steps
+	}
+	probe := probes.Nodes[node.ID]
+	if !probe.Valid() {
+		probe = node.Probe
+	}
+	if probe.Valid() {
+		detail.Probe = &ProbeSpec{Status: probe.Status, Note: clipQueryText(probe.Note, 256, &detail.Truncated)}
+	}
 	detail.RelatedEdges = make([]QueryEdge, 0)
 	budget := queryBudget(queryEdgeBytes)
 	idx.visitEdges(ordinal, entry.end, func(number int) bool {
@@ -424,10 +511,19 @@ func (idx *Index) queryNode(ordinal, limit int, occupied func(string) bool) *Que
 		detail.RelatedEdgesTruncated = true
 		return false
 	})
-	detail.Dependencies = queryList(idx.SubtreeDeps(node.ID), limit, 8<<10, &detail.DependenciesTruncated, func(dep Dependency, truncated *bool) Dependency {
-		return compactDependency(dep, truncated)
+	detail.Dependencies = queryList(idx.SubtreeDeps(node.ID), limit, 4<<10, &detail.DependenciesTruncated, func(dep Dependency, truncated *bool) NodeDependency {
+		direct := slices.ContainsFunc(dep.Consumers, func(consumer string) bool {
+			pos := idx.position(consumer)
+			return pos >= ordinal && pos < entry.end
+		})
+		return NodeDependency{Dependency: compactDependency(dep, truncated), Inherited: !direct}
 	})
 	detail.Truncated = detail.Truncated || detail.RelatedEdgesTruncated || detail.DependenciesTruncated
+	budget = queryBudget(queryPayloadSize)
+	if !budget.take(detail) {
+		detail.Shards, detail.SourceFile, detail.Summary = nil, "", ""
+		detail.Truncated = true
+	}
 	return detail
 }
 

@@ -39,17 +39,27 @@ func workerProtocol() string {
 	bash, ps := runner.WorkerCommands()
 	return "Gateway worker protocol. Use the prefix for your shell:\nBash: " + bash + "\nPowerShell: " + ps +
 		workerTopologyProtocol +
-		"\nWork only in your assigned worktree. Use its files and the worker CLI's stdout and stderr to resolve findings. Do not inspect the gateway installation, source, or data directories. Before editing outside the planned file scope within the worktree, append explain --file PATH --reason REASON. Explain soft warnings by ID. Run submit and resolve its findings before ending. Do not use the cc-gateway MCP tools or merge into the base branch."
+		"\nWork only in your assigned worktree. Use its files and the worker CLI's stdout and stderr to resolve findings. Do not inspect the gateway installation, source, or data directories. Before editing outside the planned file scope within the worktree, append explain --file PATH --reason REASON. Explain soft warnings by ID. Run submit and resolve its findings before ending. Do not use the cc-gateway MCP tools or merge into the base branch." +
+		workerCLISyntax
 }
 
 func nonIsolatedWorkerProtocol() string {
 	bash, ps := runner.WorkerCommands()
 	return "Gateway worker protocol. Use the prefix for your shell:\nBash: " + bash + "\nPowerShell: " + ps +
 		workerTopologyProtocol +
-		"\nWork only in the target repository. This task has no edit-scope hook. Do not inspect the gateway installation, source, or data directories. Run worker submit before ending. Resolve hard findings and explain each remaining soft warning with worker explain --warning ID --reason REASON, then submit again. Do not call cc-gateway MCP tools directly."
+		"\nWork only in the target repository. This task has no edit-scope hook. Do not inspect the gateway installation, source, or data directories. Run worker submit before ending. Resolve hard findings and explain each remaining soft warning with worker explain --warning ID --reason REASON, then submit again. Do not call cc-gateway MCP tools directly." +
+		workerCLISyntax
 }
 
 const workerTopologyProtocol = "\nUse worker topology for shallow navigation, indexed lookups and paginated coverage gaps. Use source_file or suggested_shard to read and edit the specific topology file. Do not bulk-read the leaves directory. Reading source files in the assigned repository is unrestricted. In leaf mode, keep readable Chinese names, summaries and real flow edges for architecture nodes. Under modules, code leaves use file names, symbols or line intervals directly; omit prose summaries and descriptions, and add edges only for real flows. When investigating or changing external dependencies, versions, DLLs, or runtime prerequisites, query with worker topology --mode deps and maintain .cc-topology/dependencies.json."
+
+const workerCLISyntax = `
+CLI syntax:
+- worker topology --mode shallow|node|lookup|coverage|deps|schema [--node-id ID | --node-ids A,B] [--path P] [--symbol S] [--query Q]
+- worker explain --file REL_PATH --reason TEXT   (or --warning ID --reason TEXT)
+- worker submit [--reason ID=TEXT ...]
+Implicitly allowed without explain --file: same-package test files (*_test.go) and .cc-topology/probe.json (legacy: .cc-probe.json).
+`
 
 type WorkerReason struct {
 	ID     string `json:"id"`

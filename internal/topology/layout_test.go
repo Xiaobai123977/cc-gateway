@@ -33,11 +33,11 @@ func TestDirectoryTopologyIndexAndScope(t *testing.T) {
 		!slices.Equal(tree.SubtreeShards("a"), []string{a, nested}) || idx.ByID["a"].Children[1].ID != "second" {
 		t.Fatalf("unexpected topology: %+v", idx.Stats())
 	}
-	q, err := idx.Query(QueryOptions{Mode: "lookup", Symbol: "First"}, nil, nil)
+	q, err := idx.Query(QueryOptions{Mode: "lookup", Symbol: "First"}, nil, nil, ProbeDocument{})
 	if err != nil || len(q.Matches) != 1 || q.Matches[0].SourceFile != a {
 		t.Fatalf("lookup: %+v, %v", q, err)
 	}
-	q, err = idx.Query(QueryOptions{Mode: "lookup", Query: "First"}, nil, nil)
+	q, err = idx.Query(QueryOptions{Mode: "lookup", Query: "First"}, nil, nil, ProbeDocument{})
 	if err != nil || len(q.Matches) != 1 || q.Matches[0].Anchor == nil || len(q.Matches[0].Anchor.Symbols) == 0 || q.Matches[0].Anchor.Symbols[0] != "First" {
 		t.Fatalf("keyword lookup omitted the matching symbol: %+v, %v", q, err)
 	}

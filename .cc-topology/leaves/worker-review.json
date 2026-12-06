@@ -18,7 +18,8 @@
             "workerPathMask",
             "maskWorkerPath",
             "Manager.WorkerDiagnostic",
-            "nonIsolatedSettings"
+            "nonIsolatedSettings",
+            "workerCLISyntax"
           ]
         }
       ]

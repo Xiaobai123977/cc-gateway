@@ -295,14 +295,15 @@ func (m *Manager) finishReview(t *task) {
 	m.workers.Done()
 }
 
-func (m *Manager) review(ctx context.Context, t *task, confirmed bool) (worktree.Diff, gate.Report, *topology.Topology, error) {
+func (m *Manager) review(ctx context.Context, t *task, confirmed bool) (worktree.Diff, gate.Report, *topology.Topology, bool, error) {
 	w := *t.workspace
 	original, err := m.trackedTopology(ctx, w.Repo, w.BaseCommit)
 	if err != nil && !errors.Is(err, topology.ErrMissing) && len(t.NodeIDs) != 0 {
-		return worktree.Diff{}, gate.Report{}, nil, err
+		return worktree.Diff{}, gate.Report{}, nil, false, err
 	}
+	missing := errors.Is(err, topology.ErrMissing)
 	diff, report, err := (gate.Gate{Git: &m.git}).Review(ctx, w, original, t.NodeIDs, 0, confirmed)
-	return diff, report, original, err
+	return diff, report, original, missing, err
 }
 
 func (m *Manager) saveReview(t *task, status string, report *gate.Report, conflict *worktree.MergeResult) {
@@ -392,7 +393,7 @@ func (m *Manager) Merge(ctx context.Context, id, message string, options MergeOp
 	w := *t.workspace
 	unlock := m.git.Lock(w.Repo)
 	defer unlock()
-	diff, report, original, err := m.review(ctx, t, options.Confirmed)
+	diff, report, original, missing, err := m.review(ctx, t, options.Confirmed)
 	if err != nil {
 		m.saveReview(t, reviewStatus(report), &report, nil)
 		return ReviewMerge{}, err
@@ -400,7 +401,15 @@ func (m *Manager) Merge(ctx context.Context, id, message string, options MergeOp
 	if len(report.HardErrors) != 0 {
 		return m.rejectMerge(t, &report, "static", diff.Conflict), nil
 	}
-	plan, err := original.ResolveTaskVerifyPlan(t.NodeIDs)
+	plan, source, err := declaredVerifyPlan(w.Path, original, missing, t.NodeIDs)
+	report.VerifySource = source
+	if err == nil && source == "candidate" && !options.SkipVerify {
+		prior := t.receipt
+		if prior == nil || prior.VerifySource != source || prior.VerifyStatus != "passed" || prior.VerifySkipped ||
+			!prior.Matches(report.TreeHash, gate.PlanHash(plan)) || prior.VerifyEnv != gate.VerificationEnvironment() {
+			err = errors.New("first-topology verification requires a passing receipt; review the candidate plan and call verify with approve_candidate_verify")
+		}
+	}
 	if err != nil && !options.SkipVerify {
 		report.HardErrors = append(report.HardErrors, runner.Clip("Cannot resolve merge verification: "+err.Error(), 512))
 		report.ApplyDispositions(t.dispositions)

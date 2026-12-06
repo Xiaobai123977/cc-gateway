@@ -103,11 +103,12 @@ func TestDirectoryDependenciesLoadAndQuery(test *testing.T) {
 
 	node := runIndexQuery(test, index, QueryOptions{Mode: "node", NodeID: "stdio", Limit: 2}, nil, nil)
 	if node.Node == nil || len(node.Node.Dependencies) != 2 || !node.Node.DependenciesTruncated ||
-		dependencyIDs(node.Node.Dependencies)[0] != "go-runtime" {
+		node.Node.Dependencies[0].ID != "go-runtime" {
 		test.Fatalf("node dependencies: %+v", node.Node)
 	}
 	tray := runIndexQuery(test, index, QueryOptions{Mode: "node", NodeID: "tray"}, nil, nil)
-	if tray.Node == nil || !slices.Equal(dependencyIDs(tray.Node.Dependencies), []string{"go-runtime", "user32", "git"}) || tray.Node.DependenciesTruncated {
+	if tray.Node == nil || len(tray.Node.Dependencies) != 3 || tray.Node.Dependencies[0].ID != "go-runtime" ||
+		tray.Node.Dependencies[1].ID != "user32" || tray.Node.Dependencies[2].ID != "git" || tray.Node.DependenciesTruncated {
 		test.Fatalf("inherited node dependencies: %+v", tray.Node)
 	}
 }

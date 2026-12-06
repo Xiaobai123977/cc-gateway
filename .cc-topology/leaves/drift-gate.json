@@ -41,12 +41,10 @@
             "signatures.line",
             "signatures.lines",
             "reviewTarget",
-            "openRegular",
             "anchorCheck",
             "anchorKey",
             "anchorFailure",
             "anchorFailure.target",
-            "anchorOwnerID",
             "DiffProvider"
           ]
         }

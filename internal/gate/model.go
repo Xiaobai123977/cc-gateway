@@ -29,6 +29,7 @@ type Report struct {
 	CheckedAt       time.Time             `json:"checked_at,omitzero"`
 	StaticChecks    []Check               `json:"static_checks"`
 	VerifyStatus    string                `json:"verify_status"`
+	VerifySource    string                `json:"verify_source,omitempty"`
 	VerifySkipped   bool                  `json:"verify_skipped,omitempty"`
 	VerifyError     string                `json:"verify_error,omitempty"`
 	VerifySteps     []StepResult          `json:"verify_steps"`

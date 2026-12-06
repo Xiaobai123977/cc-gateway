@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -225,5 +227,209 @@ func TestMergeUnoccupiedBranchWithoutCandidateWorktree(t *testing.T) {
 	if err != nil || result.Status != "merged" || git("rev-parse", "release") != result.Commit ||
 		git("rev-parse", "HEAD") != base || git("worktree", "list", "--porcelain") != checkouts {
 		t.Fatalf("merge to unoccupied branch: %+v, %v", result, err)
+	}
+}
+
+func cleanupFixture(t *testing.T, ignore string, hook bool) (*Git, Workspace) {
+	t.Helper()
+	root := t.TempDir()
+	cleanupGit(t, root, "init", "-b", "main")
+	writeCleanupFile(t, root, ".gitignore", ignore)
+	writeCleanupFile(t, root, "subdir/base.txt", "base\n")
+	cleanupGit(t, root, "add", "-A")
+	cleanupGit(t, root, "commit", "-m", "base")
+	g := &Git{}
+	w, err := g.Create(t.Context(), Repo{Root: root, BaseBranch: "main"}, "0123456789abcdef", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := g.Cleanup(context.Background(), w, true); err != nil {
+			t.Error(err)
+		}
+	})
+	w.RunDir = filepath.Join(w.Path, "subdir")
+	if hook {
+		if err := g.InstallWorkerHook(t.Context(), w, []byte("{}")); err != nil {
+			t.Fatal(err)
+		}
+		w.WorkerHook = true
+	}
+	return g, w
+}
+
+func cleanupGit(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := runWithIdentity(t.Context(), dir, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return line(out)
+}
+
+func writeCleanupFile(t *testing.T, dir, name, contents string) {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCleanupAfterMergeWithIgnoredWorkerHook(t *testing.T) {
+	for _, tc := range []struct{ name, ignore string }{
+		{"ignored settings directory", ".claude/\nbuild/\n"},
+		{"re-included settings file", "!" + WorkerSettingsPath + "\nbuild/\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g, w := cleanupFixture(t, tc.ignore, true)
+			writeCleanupFile(t, w.Path, "subdir/base.txt", "merged\n")
+			writeCleanupFile(t, w.Path, ".claude/committed.txt", "committed\n")
+			cleanupGit(t, w.Path, "add", "-f", "--", ".claude/committed.txt")
+			if err := g.CommitSnapshot(t.Context(), w, "task", false); err != nil {
+				t.Fatal(err)
+			}
+			if result, err := g.Merge(t.Context(), w, "", MergeChecks{}); err != nil || result.Status != "merged" {
+				t.Fatalf("merge: %+v, %v", result, err)
+			}
+			writeCleanupFile(t, w.Path, "build/output.bin", "generated")
+			if err := g.Cleanup(t.Context(), w, false); err != nil {
+				t.Fatal(err)
+			}
+			if list := cleanupGit(t, w.Root, "worktree", "list", "--porcelain"); strings.Contains(list, "refs/heads/"+w.Branch) {
+				t.Fatalf("task worktree is still registered: %s", list)
+			}
+			if ref := cleanupGit(t, w.Root, "branch", "--list", w.Branch); ref != "" {
+				t.Fatalf("task branch still exists: %s", ref)
+			}
+			for _, path := range []string{w.RunDir, w.Path, filepath.Dir(w.Path)} {
+				if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("path %q was not reclaimed: %v", path, err)
+				}
+			}
+		})
+	}
+}
+
+func TestCleanupPreservesLocalFiles(t *testing.T) {
+	type testCase struct {
+		name, path, ignore string
+		hook, stage        bool
+	}
+	cases := []testCase{
+		{"ignored Claude file", ".claude/nested/extra.txt", ".claude/\n", true, false},
+		{"untracked Claude file", ".claude/extra.txt", "", true, false},
+		{"ignored Claude file without hook", ".claude/extra.txt", ".claude/\n", false, false},
+		{"untracked file", "extra.txt", ".claude/\n", true, false},
+		{"tracked edit", "subdir/base.txt", ".claude/\n", true, false},
+		{"staged settings", WorkerSettingsPath, ".claude/\n", true, true},
+	}
+	if runtime.GOOS == "windows" {
+		cases = append(cases, testCase{"case variant of Claude directory", ".CLAUDE/extra.txt", ".CLAUDE/\n", false, false})
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			g, w := cleanupFixture(t, tc.ignore, tc.hook)
+			writeCleanupFile(t, w.Path, tc.path, "local content\n")
+			if tc.stage {
+				cleanupGit(t, w.Path, "add", "-f", "--", tc.path)
+			}
+			if err := g.Cleanup(t.Context(), w, false); err == nil || !strings.Contains(err.Error(), "local files") {
+				t.Fatalf("expected dirty worktree error, got %v", err)
+			}
+			if data, err := os.ReadFile(filepath.Join(w.Path, tc.path)); err != nil || string(data) != "local content\n" {
+				t.Fatalf("local content: %q, %v", data, err)
+			}
+			if ref := cleanupGit(t, w.Root, "rev-parse", w.Branch); ref != w.BaseCommit {
+				t.Fatalf("task branch changed: %s", ref)
+			}
+		})
+	}
+}
+
+func TestCleanupRejectsLinkedClaudeDirectory(t *testing.T) {
+	g, w := cleanupFixture(t, ".claude/\n", false)
+	target := t.TempDir()
+	writeCleanupFile(t, target, "keep.txt", "outside")
+	link := filepath.Join(w.Path, workerSettingsDir)
+	makeCleanupDirectoryLink(t, link, target)
+	defer func() {
+		if err := os.Remove(link); err != nil {
+			t.Error(err)
+		}
+	}()
+	if err := g.InstallWorkerHook(t.Context(), w, []byte("{}")); err == nil {
+		t.Fatal("installed settings through a directory link")
+	}
+	w.WorkerHook = true
+	if err := g.Cleanup(t.Context(), w, false); err == nil || !strings.Contains(err.Error(), "regular directory") {
+		t.Fatalf("expected Claude directory link to block cleanup, got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(target, filepath.Base(WorkerSettingsPath))); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("worker settings reached link target: %v", err)
+	}
+}
+
+func TestCleanupPreservesTargetOfIgnoredBuildLink(t *testing.T) {
+	g, w := cleanupFixture(t, "/build\n", true)
+	target := t.TempDir()
+	writeCleanupFile(t, target, "keep.txt", "outside")
+	link := filepath.Join(w.Path, "build")
+	makeCleanupDirectoryLink(t, link, target)
+	t.Cleanup(func() {
+		if err := os.Remove(link); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Error(err)
+		}
+	})
+	cleanupErr := g.Cleanup(t.Context(), w, false)
+	if data, err := os.ReadFile(filepath.Join(target, "keep.txt")); err != nil || string(data) != "outside" {
+		t.Errorf("ignored build link target: %q, %v", data, err)
+	}
+	if cleanupErr != nil {
+		t.Fatal(cleanupErr)
+	}
+}
+
+func TestCleanupRejectsReplacedManagedParent(t *testing.T) {
+	g, w := cleanupFixture(t, "", false)
+	parent := filepath.Dir(w.Path)
+	moved := parent + "-moved"
+	if err := os.Rename(parent, moved); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := os.Rename(moved, parent); err != nil {
+			t.Error(err)
+		}
+	}()
+	makeCleanupDirectoryLink(t, parent, moved)
+	defer func() {
+		if err := os.Remove(parent); err != nil {
+			t.Error(err)
+		}
+	}()
+	if err := g.Cleanup(t.Context(), w, true); err == nil || !strings.Contains(err.Error(), "managed worktree") {
+		t.Fatalf("expected managed directory link to block force cleanup, got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(moved, "checkout", "subdir", "base.txt")); err != nil {
+		t.Fatalf("linked checkout contents: %v", err)
+	}
+}
+
+func makeCleanupDirectoryLink(t *testing.T, name, target string) {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		if err := os.Symlink(target, name); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	cmd := exec.CommandContext(t.Context(), "powershell", "-NoProfile", "-NonInteractive", "-Command",
+		"$ErrorActionPreference = 'Stop'; New-Item -ItemType Junction -Path $env:CC_TEST_LINK -Target $env:CC_TEST_TARGET | Out-Null")
+	cmd.Env = append(cmd.Environ(), "CC_TEST_LINK="+name, "CC_TEST_TARGET="+target)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("create junction: %v\n%s", err, out)
 	}
 }

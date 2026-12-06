@@ -69,12 +69,13 @@ func deepCodeLeaves(t *Topology) map[*Node]bool {
 				walk(node.Children)
 				continue
 			}
-			switch strings.ToLower(strings.TrimSpace(node.Kind)) {
+			kind := strings.ToLower(strings.TrimSpace(node.Kind))
+			switch kind {
 			case "file", "symbol", "block", "code":
 				leaves[node] = true
 			default:
 				if slices.ContainsFunc(node.Anchors, func(anchor Anchor) bool {
-					return len(anchor.Lines) != 0 || slices.ContainsFunc(anchor.Symbols, func(symbol string) bool { return !blank(symbol) })
+					return len(anchor.Lines) != 0 || kind == "" && IsSourcePath(anchor.Path)
 				}) {
 					leaves[node] = true
 				}
@@ -94,6 +95,10 @@ func qualityDiagnostics(t *Topology, nodes map[string]*Node, codeLeaves map[*Nod
 	}
 	if err := t.Verify.validate(); err != nil {
 		add("invalid_verify", "", "verify", err.Error())
+	}
+	if limit := t.WholeFileLineLimit; limit != 0 && !validWholeFileLineLimit(limit) {
+		add("invalid_whole_file_line_limit", "", "whole_file_line_limit",
+			fmt.Sprintf("whole_file_line_limit %d must be between %d and %d. Using %d.", limit, MinWholeFileLineLimit, MaxWholeFileLineLimit, DefaultWholeFileLineLimit))
 	}
 	for _, name := range t.AuxiliaryPaths {
 		if _, err := CompilePath(name); err != nil {
@@ -173,9 +178,6 @@ func qualityDiagnostics(t *Topology, nodes map[string]*Node, codeLeaves map[*Nod
 				if _, err := CompilePath(a.Path); err != nil {
 					add("invalid_anchor", n.ID, target, err.Error(), a.Path)
 					continue
-				}
-				if slices.ContainsFunc(a.Symbols, blank) {
-					add("blank_anchor_symbol", n.ID, target, "anchor contains a blank symbol", a.Path)
 				}
 				if root != nil && !strings.ContainsAny(a.Path, "*?") && !strings.HasSuffix(a.Path, "/") {
 					if info, err := root.Stat(a.Path); err != nil || !info.Mode().IsRegular() {

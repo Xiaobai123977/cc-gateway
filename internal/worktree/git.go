@@ -423,9 +423,28 @@ func stream(ctx context.Context, dir, index string, output io.Writer, args ...st
 }
 
 func (g *Git) Cleanup(ctx context.Context, w Workspace, force bool) error {
+	parent := filepath.Dir(w.Path)
 	if !taskID.MatchString(w.ID) || w.Branch != "cc-task/"+w.ID ||
-		filepath.Base(w.Path) != "checkout" || !strings.HasPrefix(filepath.Base(filepath.Dir(w.Path)), "cc-gateway-"+w.ID+"-") {
+		!filepath.IsAbs(w.Path) || filepath.Clean(w.Path) != w.Path || filepath.Base(w.Path) != "checkout" ||
+		!strings.HasPrefix(filepath.Base(parent), "cc-gateway-"+w.ID+"-") {
 		return errors.New("invalid managed worktree identity")
+	}
+	parentExists, err := managedDirectory(parent)
+	if err != nil {
+		return err
+	}
+	if parentExists {
+		resolved, err := filepath.EvalSymlinks(parent)
+		if err != nil {
+			return err
+		}
+		if !samePath(resolved, parent) {
+			return fmt.Errorf("managed worktree parent resolves through a link: %q", parent)
+		}
+	}
+	checkoutExists, err := managedDirectory(w.Path)
+	if err != nil {
+		return err
 	}
 	if !force {
 		branch := "refs/heads/" + w.Branch
@@ -444,25 +463,32 @@ func (g *Git) Cleanup(ctx context.Context, w Workspace, force bool) error {
 		if !ok || !samePath(name, w.Path) {
 			continue
 		}
-		args := []string{"worktree", "remove"}
-		// Shared links were injected by the gateway. Git considers these
-		// untracked, so inspect all other content before force-removing.
-		if !force {
-			dirty, err := run(ctx, w.Path, "", append([]string{"status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=matching"}, exclusions(w.ExcludedPaths())...)...)
+		forceRemove := force
+		if !force && checkoutExists {
+			forceRemove, err = checkCleanupStatus(ctx, w)
 			if err != nil {
 				return err
 			}
-			if len(dirty) > 0 {
-				return errors.New("worktree has local files or edits; use force to discard them")
-			}
 		}
-		if force || len(w.ExcludedPaths()) > 0 {
+		args := []string{"worktree", "remove"}
+		if forceRemove {
 			args = append(args, "--force")
 		}
 		if _, err := run(ctx, w.Root, "", append(args, "--", w.Path)...); err != nil {
 			return err
 		}
+		// Git for Windows can unregister a checkout while leaving a junction
+		// behind. Remove only the residue of this registered checkout.
+		if checkoutExists {
+			if err := removeCheckoutResidue(parent, w.Path); err != nil {
+				return err
+			}
+		}
+		checkoutExists = false
 		break
+	}
+	if checkoutExists {
+		return errors.New("managed worktree checkout exists without a matching Git registration")
 	}
 	_, err = run(ctx, w.Root, "", "show-ref", "--verify", "--", "refs/heads/"+w.Branch)
 	if err == nil {
@@ -473,8 +499,75 @@ func (g *Git) Cleanup(ctx context.Context, w Workspace, force bool) error {
 			err = nil
 		}
 	}
-	if err == nil {
-		_ = os.Remove(filepath.Dir(w.Path))
+	if err != nil {
+		return err
 	}
-	return err
+	// Removing the checkout also removes RunDir when it is a subdirectory.
+	// Reclaim only the empty parent created by Create.
+	if err := os.Remove(parent); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove managed worktree parent: %w", err)
+	}
+	return nil
+}
+
+func managedDirectory(name string) (bool, error) {
+	info, err := os.Lstat(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if info.Mode().Type() != os.ModeDir {
+		return false, fmt.Errorf("managed worktree path must be a regular directory: %q", name)
+	}
+	return true, nil
+}
+
+func removeCheckoutResidue(parent, checkout string) error {
+	exists, err := managedDirectory(checkout)
+	if err != nil || !exists {
+		return err
+	}
+	root, err := os.OpenRoot(parent)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if err := root.RemoveAll(filepath.Base(checkout)); err != nil {
+		return fmt.Errorf("remove managed worktree checkout residue: %w", err)
+	}
+	return nil
+}
+
+func checkCleanupStatus(ctx context.Context, w Workspace) (bool, error) {
+	if err := w.Check(ctx); err != nil {
+		return false, err
+	}
+	workerSettings, err := checkIgnoredWorkerFiles(ctx, w)
+	if err != nil {
+		return false, err
+	}
+	status, err := run(ctx, w.Path, "", "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=none")
+	if err != nil {
+		return false, err
+	}
+	forceRemove := false
+	for _, entry := range fields(status) {
+		name, untracked := strings.CutPrefix(entry, "?? ")
+		if !untracked || !(workerSettings && samePath(name, WorkerSettingsPath) || w.hasSharedLink(name)) {
+			return false, errors.New("worktree has local files or edits; use force to discard them")
+		}
+		// Git requires --force to remove these untracked gateway files.
+		forceRemove = true
+	}
+	return forceRemove, nil
+}
+
+func (w Workspace) hasSharedLink(name string) bool {
+	if !slices.ContainsFunc(w.LinkedPaths, func(link string) bool { return samePath(link, name) }) {
+		return false
+	}
+	info, err := os.Lstat(filepath.Join(w.Path, name))
+	return err == nil && info.Mode().Type() == os.ModeSymlink
 }

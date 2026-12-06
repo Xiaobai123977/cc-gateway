@@ -11,14 +11,10 @@ import (
 	"slices"
 	"strings"
 
-	"cc-gateway/internal/runner"
 	"cc-gateway/internal/topology"
 )
 
-const (
-	topologyQualityCode = "topology_quality"
-	wholeFileLineLimit  = 80
-)
+const topologyQualityCode = "topology_quality"
 
 type CoverageResult struct {
 	UnownedFiles  int           `json:"unowned_files"`
@@ -51,7 +47,7 @@ type coverageBinding struct {
 }
 
 func (binding *coverageBinding) fine() bool {
-	return len(binding.anchor.Symbols) != 0 || len(binding.anchor.Lines) != 0
+	return len(binding.anchor.Lines) != 0
 }
 
 func collectCoverageBindings(nodes []topology.Node) pathBindings[*coverageBinding] {
@@ -144,6 +140,7 @@ func scanLeafCoverage(ctx context.Context, scan *sourceScan, tree *topology.Topo
 		}
 	}
 	invalidLines := make(invalidLineGroups)
+	wholeFileLineLimit := tree.EffectiveWholeFileLineLimit()
 	for _, file := range files {
 		if err := ctx.Err(); err != nil {
 			return CoverageResult{}, err
@@ -161,7 +158,7 @@ func scanLeafCoverage(ctx context.Context, scan *sourceScan, tree *topology.Topo
 				"unowned_file:"+name)
 			continue
 		}
-		lineAnchors := slices.ContainsFunc(file.bindings, func(binding *coverageBinding) bool { return len(binding.anchor.Lines) > 0 })
+		lineAnchors := slices.ContainsFunc(file.bindings, (*coverageBinding).fine)
 		if !file.source && !lineAnchors {
 			continue
 		}
@@ -171,7 +168,7 @@ func scanLeafCoverage(ctx context.Context, scan *sourceScan, tree *topology.Topo
 		}
 		invalidLines.collect(file, totalLines)
 		if source != nil {
-			result.checkSourceCoverage(file, source)
+			result.checkSourceCoverage(file, source, wholeFileLineLimit)
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -272,15 +269,10 @@ func (groups invalidLineGroups) addGaps(result *CoverageResult) {
 	}
 }
 
-func (result *CoverageResult) checkSourceCoverage(file coverageFile, source *topology.Source) {
+func (result *CoverageResult) checkSourceCoverage(file coverageFile, source *topology.Source, wholeFileLineLimit int) {
 	wholeFile := func(binding *coverageBinding) bool { return binding.owner.leaf && !binding.fine() }
 	if slices.ContainsFunc(file.bindings, wholeFile) {
-		substantive := 0
-		for _, line := range source.Substantive {
-			if line {
-				substantive++
-			}
-		}
+		substantive := source.SubstantiveLineCount()
 		if substantive <= wholeFileLineLimit {
 			return
 		}
@@ -293,7 +285,7 @@ func (result *CoverageResult) checkSourceCoverage(file coverageFile, source *top
 				}
 				seen[owner.id] = true
 				result.addGap(CoverageGap{Kind: "coarse_leaf_file", Path: file.name,
-					Message: fmt.Sprintf("Node %q claims %s by path alone (%d substantive lines, limit %d). Split it into functions or code blocks, or explain why it must remain whole.",
+					Message: fmt.Sprintf("Node %q claims %s without explicit lines (%d substantive lines, limit %d). Add explicit lines ranges for its code blocks.",
 						owner.id, file.name, substantive, wholeFileLineLimit)},
 					"coarse_leaf_file:"+owner.id+":"+file.name)
 			}
@@ -308,17 +300,9 @@ func (result *CoverageResult) checkSourceCoverage(file coverageFile, source *top
 			deltas[span[1]]--
 		}
 	}
-	isGo := strings.EqualFold(path.Ext(file.name), ".go")
-	declarationOnly := false
 	for _, binding := range file.bindings {
 		for _, span := range binding.anchor.Lines {
 			cover(span)
-		}
-		for _, symbol := range binding.anchor.Symbols {
-			for _, span := range source.SymbolSpans(symbol) {
-				cover(span)
-				declarationOnly = declarationOnly || !isGo && span[0] == span[1]
-			}
 		}
 	}
 	var active, start, end int
@@ -327,15 +311,8 @@ func (result *CoverageResult) checkSourceCoverage(file coverageFile, source *top
 			return
 		}
 		symbol := source.SymbolAt(start)
-		location := file.name
-		if symbol != "" {
-			location += " (" + symbol + ")"
-		}
-		preview := runner.Clip(strings.TrimSpace(source.Lines[start-1]), 120)
-		message := fmt.Sprintf("Substantive lines %d-%d in %s have no owner: %q. Add a symbol or explicit lines range.", start, end, location, preview)
-		if declarationOnly {
-			message += " A non-Go symbol resolved to its declaration line only; use explicit lines to cover its body."
-		}
+		message := fmt.Sprintf("Substantive lines %d-%d in %s have no owner. Add explicit lines range or claim the file (<=%d substantive lines).",
+			start, end, file.name, wholeFileLineLimit)
 		result.UnownedBlocks++
 		result.addGap(CoverageGap{Kind: "unowned_lines", Path: file.name, Start: start, End: end, Symbol: symbol, Message: message},
 			fmt.Sprintf("unowned_lines:%s:%d-%d", file.name, start, end))

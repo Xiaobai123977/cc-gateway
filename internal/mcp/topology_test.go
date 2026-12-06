@@ -21,9 +21,10 @@ import (
 func TestMCPTopologyToolAndWorkerCLI(t *testing.T) {
 	dir := t.TempDir()
 	for name, data := range map[string]string{
-		topology.JSONFile: `{"granularity":"leaf","nodes":[{"id":"server","name":"Server","description":"not part of the shallow response","children":[{"id":"listen","name":"Listen","summary":"Accepts connections","code_anchors":[{"path":"server.go","symbols":["Server.Listen"]}]},{"id":"store","name":"Store","summary":"Persists records"}]}],"dependencies":[{"id":"go","kind":"runtime","name":"go","version":"1.25.0"},{"id":"sdk","kind":"library","name":"github.com/modelcontextprotocol/go-sdk","version":"v1.8.0","manifest":"go.mod","consumers":["listen"]},{"id":"user32","kind":"native_lib","name":"user32.dll","platforms":["windows"],"probeability":"platform_only","consumers":["server"]},{"id":"git","kind":"cli","name":"git","consumers":["store"]}]}`,
-		"server.go":       "package fixture\n\ntype Server struct{}\n\nfunc (Server) Listen() {}\n",
-		"notes.txt":       "This file has no owner.\n",
+		topology.JSONFile:      `{"granularity":"leaf","nodes":[{"id":"server","name":"Server","description":"not part of the shallow response","children":[{"id":"listen","name":"Listen","summary":"Accepts connections","code_anchors":[{"path":"server.go","symbols":["Server.Listen"]}]},{"id":"store","name":"Store","summary":"Persists records"}]}],"dependencies":[{"id":"go","kind":"runtime","name":"go","version":"1.25.0"},{"id":"sdk","kind":"library","name":"github.com/modelcontextprotocol/go-sdk","version":"v1.8.0","manifest":"go.mod","consumers":["listen"]},{"id":"user32","kind":"native_lib","name":"user32.dll","platforms":["windows"],"probeability":"platform_only","consumers":["server"]},{"id":"git","kind":"cli","name":"git","consumers":["store"]}]}`,
+		"server.go":            "package fixture\n\ntype Server struct{}\n\nfunc (Server) Listen() {}\n",
+		"notes.txt":            "This file has no owner.\n",
+		topology.ProbeJSONFile: `{"nodes":{"listen":{"status":"probed","note":"Accepted a local test connection"}}}`,
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0600); err != nil {
 			t.Fatal(err)
@@ -71,7 +72,9 @@ func TestMCPTopologyToolAndWorkerCLI(t *testing.T) {
 	}
 	query := func(args map[string]any, target any) []byte {
 		t.Helper()
-		args["workdir"] = dir
+		if args["mode"] != "schema" {
+			args["workdir"] = dir
+		}
 		out, err := client.CallTool(ctx, &sdk.CallToolParams{Name: "topology", Arguments: args})
 		if err != nil || out.IsError {
 			t.Fatalf("topology %v: %+v, %v", args, out, err)
@@ -121,6 +124,17 @@ func TestMCPTopologyToolAndWorkerCLI(t *testing.T) {
 		len(detail.Node.Ancestors) != 1 || detail.Node.Ancestors[0].ID != "server" ||
 		!slices.Equal(dependencyIDs(detail.Node.Dependencies), []string{"go", "user32", "sdk"}) || detail.Node.DependenciesTruncated {
 		t.Fatalf("node query: %s", data)
+	}
+	var batch manager.TopologyQueryResult
+	data = query(map[string]any{"mode": "node", "node_id": "listen", "node_ids": []string{"store", "listen"}}, &batch)
+	if batch.Node != nil || len(batch.NodeDetails) != 2 || batch.NodeDetails[0].ID != "listen" ||
+		batch.NodeDetails[1].ID != "store" || batch.NodeDetails[0].Probe == nil || batch.NodeDetails[0].Probe.Status != "probed" {
+		t.Fatalf("batch node query: %s", data)
+	}
+	var contract manager.TopologyQueryResult
+	data = query(map[string]any{"mode": "schema"}, &contract)
+	if contract.Mode != "schema" || !bytes.Contains(contract.Schema, []byte(`"roundtrip"`)) {
+		t.Fatalf("schema without repository: %s", data)
 	}
 	var allDeps manager.TopologyQueryResult
 	data = query(map[string]any{"mode": "deps"}, &allDeps)
@@ -176,8 +190,8 @@ func TestMCPTopologyToolAndWorkerCLI(t *testing.T) {
 		var out manager.TopologyQueryResult
 		data := query(map[string]any{"mode": "coverage", "limit": 1, "offset": offset}, &out)
 		if out.Mode != "coverage" || out.Coverage == nil || out.Coverage.Granularity != "leaf" || out.Coverage.UnownedFiles != 1 ||
-			out.Coverage.UnownedBlocks != 1 || out.Coverage.Total != 2 || out.Coverage.Offset != offset || len(out.Coverage.Gaps) != 1 ||
-			out.Coverage.NextOffset != 1-offset {
+			out.Coverage.UnownedBlocks != 0 || out.Coverage.Total != 1 || out.Coverage.Offset != offset || len(out.Coverage.Gaps) != 1-offset ||
+			out.Coverage.NextOffset != 0 {
 			t.Fatalf("coverage page %d: %s", offset, data)
 		}
 	}

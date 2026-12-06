@@ -42,7 +42,8 @@
             "DependencyDocument",
             "Dependency",
             "Topology.DepsFile",
-            "Topology.DependenciesDeclared"
+            "Topology.DependenciesDeclared",
+            "Topology.EffectiveWholeFileLineLimit"
           ]
         },
         {

@@ -91,7 +91,22 @@
             "queryBudget.take",
             "queryStringSize",
             "queryList",
-            "clipQueryText"
+            "clipQueryText",
+            "NodeDependency",
+            "maxQueryNodeIDs"
+          ],
+          "lines": [
+            [
+              12,
+              731
+            ]
+          ]
+        },
+        {
+          "path": "internal/topology/query_schema.go",
+          "symbols": [
+            "QuerySchema",
+            "querySchema"
           ]
         }
       ]
@@ -105,7 +120,6 @@
           "path": "internal/topology/index_lookup.go",
           "symbols": [
             "indexHit",
-            "smallSourceLineLimit",
             "Index.leaf",
             "Index.lookup",
             "keepIndexHit",

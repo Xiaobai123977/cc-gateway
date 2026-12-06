@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"go/ast"
+	"go/parser"
 	"go/token"
 	"os"
 	"path"
@@ -152,10 +153,8 @@ func dependencyScanFile(scan *sourceScan, name string) ([]DependencyObservation,
 	if !bytes.Contains(data, []byte("syscall")) && !bytes.Contains(data, []byte("x/sys/windows")) && !bytes.Contains(data, []byte(`\`)) {
 		return nil, nil
 	}
-	source, positions, syntax, err := topology.ParseGoSource(name, data)
-	if file.loaded {
-		file.source = source
-	}
+	positions := token.NewFileSet()
+	syntax, err := parser.ParseFile(positions, name, data, parser.SkipObjectResolution)
 	if err != nil {
 		return nil, nil
 	}

@@ -96,7 +96,7 @@
     },
     {
       "id": "topology-engine-topo-source",
-      "name": "source.go ParseSource,GoDeclarations",
+      "name": "source.go ParseSource",
       "kind": "symbol",
       "code_anchors": [
         {
@@ -104,27 +104,15 @@
           "symbols": [
             "Source",
             "sourceDeclaration",
+            "IsSourcePath",
             "ParseSource",
-            "Source.SymbolSpans",
+            "Source.SubstantiveLineCount",
             "Source.SymbolAt",
-            "GoDeclarations",
-            "parseGo",
-            "goSymbolSpans",
-            "specDoc",
-            "receiverName",
-            "Source.classifyGo",
-            "textDeclarations",
-            "shellFunction",
-            "typedFunction",
             "Source.classifyText",
             "sourceMask",
             "sourceMask.clean",
             "braceEnd",
-            "indentationEnd",
-            "IsSourcePath",
-            "ParseGoSource",
-            "newSource",
-            "Source.indexDeclarations"
+            "indentationEnd"
           ]
         }
       ]

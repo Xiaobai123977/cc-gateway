@@ -53,7 +53,7 @@ func TestStreamableHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer client.Close()
-	if got := client.InitializeResult().ServerInfo.Version; got != "0.9.0" {
+	if got := client.InitializeResult().ServerInfo.Version; got != "0.9.1" {
 		t.Fatalf("server version = %q", got)
 	}
 	var previous []byte
@@ -122,6 +122,12 @@ func TestStreamableHTTP(t *testing.T) {
 	body, _ := json.Marshal(errorResult.StructuredContent)
 	if !errorResult.IsError || string(body) != `{"error":"task not found"}` {
 		t.Fatalf("tool error: %s", body)
+	}
+}
+
+func TestDefaultCacheKeepalive(t *testing.T) {
+	if got := DefaultCacheKeepalive; got != 150*time.Second {
+		t.Fatalf("DefaultCacheKeepalive = %v, want 150s", got)
 	}
 }
 
@@ -518,7 +524,7 @@ func TestNonIsolatedTaskWorkerProtocolAndFullAnchorGate(t *testing.T) {
 	}
 	for name, text := range map[string]string{
 		"fixture.go":      "package fixture\n",
-		topology.JSONFile: `{"verify":{"steps":[{"name":"Draft plan","argv":["cc-gateway-test-missing-command"]}]},"nodes":[{"id":"main","name":"Main","summary":"Documents the fixture","code_anchors":[{"path":"fixture.go","symbols":["Deferred"]}]}]}`,
+		topology.JSONFile: `{"verify":{"steps":[{"name":"Draft plan","argv":["cc-gateway-test-missing-command"]}]},"nodes":[{"id":"main","name":"Main","summary":"Documents the fixture","code_anchors":[{"path":"fixture.go"},{"path":"missing.go","symbols":["Deferred"]}]}]}`,
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0600); err != nil {
 			t.Fatal(err)
@@ -528,7 +534,7 @@ func TestNonIsolatedTaskWorkerProtocolAndFullAnchorGate(t *testing.T) {
 	before := workerCall("submit", workerapi.WorkerInput{}, http.StatusOK)
 	if before.Submission == nil || before.Submission.Submitted || before.Submission.VerifyStatus != "skipped" ||
 		len(before.HardErrors) != 0 || len(before.Warnings) != 1 ||
-		before.Warnings[0].Target != "anchor:main:fixture.go#Deferred" || before.Warnings[0].ID == "" {
+		before.Warnings[0].Target != "anchor:main:missing.go" || before.Warnings[0].ID == "" {
 		t.Fatalf("initial submit did not check anchors: %+v", before)
 	}
 	warn := before.Warnings[0]

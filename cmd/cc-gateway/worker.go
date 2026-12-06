@@ -162,8 +162,18 @@ func workerTopology(ctx context.Context, args []string, stdout io.Writer) error 
 	var query topology.QueryOptions
 	flags := flag.NewFlagSet("worker topology", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	flags.StringVar(&query.Mode, "mode", "", "shallow (default), node, lookup, coverage, or deps")
+	flags.StringVar(&query.Mode, "mode", "", "shallow (default), node, lookup, coverage, deps, or schema")
 	flags.StringVar(&query.NodeID, "node", "", "node ID to inspect")
+	flags.Func("node-id", "node ID to inspect (repeatable)", func(id string) error {
+		query.NodeIDs = append(query.NodeIDs, id)
+		return nil
+	})
+	flags.Func("node-ids", "comma-separated node IDs to inspect", func(ids string) error {
+		for _, id := range strings.Split(ids, ",") {
+			query.NodeIDs = append(query.NodeIDs, strings.TrimSpace(id))
+		}
+		return nil
+	})
 	flags.IntVar(&query.Depth, "depth", 0, "view depth (default 1, maximum 3)")
 	flags.StringVar(&query.Path, "path", "", "repository-relative path to look up")
 	flags.IntVar(&query.Line, "line", 0, "1-based line number for a path lookup")
@@ -181,6 +191,13 @@ func workerTopology(ctx context.Context, args []string, stdout io.Writer) error 
 	}
 	if flags.NArg() != 0 {
 		return errors.New("unexpected worker topology arguments")
+	}
+	options, err := query.Normalized()
+	if err != nil {
+		return err
+	}
+	if options.Mode == "schema" {
+		return json.NewEncoder(stdout).Encode(topology.QuerySchema())
 	}
 	var result json.RawMessage
 	if err := callWorker(ctx, "topology", query, &result); err != nil {

@@ -34,6 +34,13 @@ type CoveragePage struct {
 }
 
 func (m *Manager) QueryTopology(ctx context.Context, options topology.QueryOptions) (TopologyQueryResult, error) {
+	options, err := options.Normalized()
+	if err != nil {
+		return TopologyQueryResult{}, err
+	}
+	if options.Mode == "schema" {
+		return TopologyQueryResult{QueryResult: topology.QuerySchema()}, ctx.Err()
+	}
 	if (options.Workdir == "") == (options.TaskID == "") {
 		return TopologyQueryResult{}, errors.New("specify exactly one of workdir or task_id")
 	}
@@ -103,6 +110,9 @@ func (m *Manager) queryTopology(ctx context.Context, target taskTree, options to
 	if err := ctx.Err(); err != nil {
 		return TopologyQueryResult{}, err
 	}
+	if options.Mode == "schema" {
+		return TopologyQueryResult{QueryResult: topology.QuerySchema()}, nil
+	}
 	index, err := m.topologyIndex.Load(target.root)
 	if err != nil {
 		return TopologyQueryResult{}, err
@@ -112,9 +122,13 @@ func (m *Manager) queryTopology(ctx context.Context, target taskTree, options to
 		return TopologyQueryResult{QueryResult: topology.QueryResult{Mode: options.Mode}, Coverage: page}, err
 	}
 	occupied := m.topologyOccupancy(target.root)
+	var probes topology.ProbeDocument
+	if options.Mode == "node" {
+		probes = topology.LoadProbeDocument(target.root)
+	}
 	result, err := index.Query(options, func(id string) bool { return occupied[id] }, func(name string) (*topology.Source, error) {
 		return m.topologySources.load(ctx, target.root, name)
-	})
+	}, probes)
 	return TopologyQueryResult{QueryResult: result}, err
 }
 

@@ -14,9 +14,9 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-var Version = "0.9.0"
+var Version = "0.9.1"
 
-const DefaultCacheKeepalive = 220 * time.Second
+const DefaultCacheKeepalive = 150 * time.Second
 const maxWaitSeconds = 600
 const protocolHeartbeat = 18 * time.Second
 
@@ -234,7 +234,7 @@ func newServer(tasks *manager.Manager, heartbeat, cacheKeepalive time.Duration) 
 	add(s, "worker", "cc-gateway: Start or resume a task. An active round requires interrupt: true to stop or redirect.", func(ctx context.Context, _ *sdk.CallToolRequest, in WorkerArgs) (workerResult, error) {
 		return worker(ctx, tasks, in)
 	})
-	add(s, "wait", "cc-gateway: Wait for a finished task and its submission for up to 600s, with automatic keepalive after 220s by default. On keepalive, immediately call wait again with the returned task_ids. Use peek: true only to inspect current status immediately.", func(ctx context.Context, req *sdk.CallToolRequest, in waitArgs) (any, error) {
+	add(s, "wait", "cc-gateway: Wait for a finished task and its submission for up to 600s, with automatic keepalive after 150s by default. On keepalive, immediately call wait again with the returned task_ids. Use peek: true only to inspect current status immediately.", func(ctx context.Context, req *sdk.CallToolRequest, in waitArgs) (any, error) {
 		return wait(ctx, tasks, req, in, heartbeat, cacheKeepalive)
 	})
 	registerReview(s, tasks)

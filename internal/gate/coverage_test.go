@@ -23,7 +23,7 @@ func TestDirectoryCoverageSuggestsUnambiguousShard(t *testing.T) {
 	const beta = topology.LeavesDir + "/beta.json"
 	fixture := map[string]string{
 		topology.DirJSONFile: `{"granularity":"leaf","nodes":[{"id":"alpha","name":"Alpha"},{"id":"beta","name":"Beta"}]}`,
-		alpha:                `{"parent":"alpha","nodes":[{"id":"a","name":"Kept","code_anchors":[{"path":"pkg/a.go","symbols":["Kept"]}]}]}`,
+		alpha:                `{"parent":"alpha","nodes":[{"id":"a","name":"Kept","code_anchors":[{"path":"pkg/a.go","lines":[[3,3]],"symbols":["Kept"]}]}]}`,
 		beta:                 `{"parent":"beta","nodes":[{"id":"b","name":"Beta","kind":"file","code_anchors":[{"path":"pkg/b.go"}]}]}`,
 		"pkg/a.go":           "package fixture\n\nfunc Kept() {}\n\nfunc Unowned() {}\n",
 		"pkg/new.go":         "package fixture\n",
@@ -56,8 +56,8 @@ func TestDirectoryCoverageSuggestsUnambiguousShard(t *testing.T) {
 
 func TestLeafGranularityUnownedFileAndLinesWarnings(t *testing.T) {
 	root := t.TempDir()
-	large := "package example\nfunc Body() {\n" + strings.Repeat("\tprintln(0)\n", 80) + "}\n"
-	small := "package example\nfunc Body() {\n" + strings.Repeat("\tprintln(0)\n", 79) + "}\n"
+	large := "package example\nfunc Body() {\n" + strings.Repeat("\tprintln(0)\n", 400) + "}\n"
+	small := "package example\nfunc Body() {\n" + strings.Repeat("\tprintln(0)\n", 399) + "}\n"
 	names := writeCoverageFixture(t, root, map[string]string{
 		"pkg/partial.go": `// Package example is a fixture.
 package example
@@ -106,7 +106,7 @@ func LastGap() {}
 		"auxiliary_paths":["docs/"],
 		"nodes":[
 			{"id":"module","name":"App architecture","code_anchors":[{"path":"pkg/container.go"},{"path":"pkg/partial.go","lines":[[24,24]]}],"children":[
-				{"id":"kept","name":"Kept","code_anchors":[{"path":"pkg/partial.go","symbols":["Kept"]}]},
+				{"id":"kept","name":"Kept","code_anchors":[{"path":"pkg/partial.go","lines":[[8,8]],"symbols":["Kept"]}]},
 				{"id":"range-block","name":"ClaimedByRange","summary":"Owns the designated block","code_anchors":[{"path":"pkg/partial.go","lines":[[22,22]]}]}
 			]},
 			{"id":"coarse","name":"Coarse","summary":"Owns the large fixture","code_anchors":[{"path":"coarse.go"}]},
@@ -119,8 +119,8 @@ func LastGap() {}
 	}`
 	want := []string{
 		"unowned_file:asset.bin", "coarse_leaf_file:coarse:coarse.go", "unowned_file:isolated/standalone_test.go", "unowned_file:loose.go",
-		"unowned_lines:mixed.go:3-82", "unowned_lines:pkg/container.go:2-2", "unowned_lines:pkg/partial.go:11-20", "unowned_lines:pkg/partial.go:26-26",
-		"anchor_lines:range:range.go:1-99",
+		"unowned_lines:mixed.go:3-402", "unowned_lines:pkg/container.go:2-2", "unowned_lines:pkg/partial.go:11-20", "unowned_lines:pkg/partial.go:26-26",
+		"anchor_lines:range:range.go:1-99", "unowned_lines:range.go:2-2",
 	}
 	names = append(names, topology.JSONFile, "loose.go")
 	gate := Gate{Git: fixtureDiff{diff: worktree.Diff{
@@ -167,7 +167,7 @@ func LastGap() {}
 				}
 				return
 			}
-			if !slices.Equal(targets, want) || len(result.Gaps) != len(want) || result.UnownedFiles != 3 || result.UnownedBlocks != 4 || orphan {
+			if !slices.Equal(targets, want) || len(result.Gaps) != len(want) || result.UnownedFiles != 3 || result.UnownedBlocks != 5 || orphan {
 				t.Fatalf("leaf coverage: %+v, targets %v, orphan %t", result, targets, orphan)
 			}
 			if _, present := warnings["vague_summary:kept"]; present || warnings["vague_summary:module"].ID == "" {
@@ -183,8 +183,8 @@ func LastGap() {}
 					warning.Code != "topology_quality" || warning.Message != gap.Message || warning.Status != "open" {
 					t.Fatalf("gap/report mismatch: %+v, %+v", gap, warning)
 				}
-				if gap.target == "unowned_lines:pkg/partial.go:11-20" && (gap.Symbol != "Unclaimed" || !strings.Contains(gap.Message, "func Unclaimed()")) {
-					t.Fatalf("missing declaration preview: %+v", gap)
+				if gap.target == "unowned_lines:pkg/partial.go:11-20" && (gap.Symbol != "Unclaimed" || !strings.Contains(gap.Message, "Add explicit lines range")) {
+					t.Fatalf("missing declaration hint or range guidance: %+v", gap)
 				}
 			}
 		})
@@ -228,22 +228,22 @@ func TestLeafCoverageInvalidGlobRangesAreAtomic(t *testing.T) {
 	}
 }
 
-func TestLeafCoverageNonGoSymbolFallbackAndGapJSON(t *testing.T) {
+func TestLeafCoverageExplicitRangeAndGapJSON(t *testing.T) {
 	root := t.TempDir()
 	names := writeCoverageFixture(t, root, map[string]string{
 		"run.sh":    "run() {\n  echo start\n}\n\nlegacy() {\n  echo pending\n",
 		"work.py":   "# comment\ndef handled():\n    print('covered')\n",
 		"loose.txt": "Unowned text\n",
 	})
-	writeFixture(t, root, topology.JSONFile, `{"granularity":"leaf","nodes":[{"id":"scripts","name":"Scripts","summary":"Script entry points","code_anchors":[{"path":"run.sh","symbols":["run","legacy"]},{"path":"work.py","symbols":["handled"]}]}]}`)
+	writeFixture(t, root, topology.JSONFile, `{"granularity":"leaf","nodes":[{"id":"scripts","name":"Scripts","summary":"Script entry points","code_anchors":[{"path":"run.sh","lines":[[1,5]],"symbols":["run","legacy"]},{"path":"work.py","symbols":["handled"]}]}]}`)
 	tree, report, err := ReviewTopology(t.Context(), root, "fixture", nil, names)
 	if err != nil || len(report.AnchorErrors) != 0 || report.OpenWarningCount != 2 {
 		t.Fatalf("expected one source gap and one unowned file: %+v, %v", report, err)
 	}
 	gaps := coverageGapsByTarget(t, root, tree, names)
 	gap := gaps["unowned_lines:run.sh:6-6"]
-	if gap.Kind != "unowned_lines" || gap.Symbol != "" || !strings.Contains(gap.Message, "declaration line only") || !strings.Contains(gap.Message, "explicit lines") {
-		t.Fatalf("missing explicit-lines cue for an incomplete symbol span: %+v", gap)
+	if gap.Kind != "unowned_lines" || gap.Symbol != "" || !strings.Contains(gap.Message, "explicit lines") {
+		t.Fatalf("missing explicit-lines cue for the uncovered line: %+v", gap)
 	}
 	for _, sample := range []struct {
 		gap  CoverageGap
@@ -268,11 +268,11 @@ func TestLeafCoverageNonGoSymbolFallbackAndGapJSON(t *testing.T) {
 	}
 	for index := range tree.Nodes[0].Anchors {
 		if tree.Nodes[0].Anchors[index].Path == "run.sh" {
-			tree.Nodes[0].Anchors[index].Lines = [][2]int{{6, 6}}
+			tree.Nodes[0].Anchors[index].Lines = [][2]int{{1, 6}}
 		}
 	}
 	if after := coverageGapsByTarget(t, root, tree, names); len(after) != 1 || after["unowned_file:loose.txt"].WarningID == "" {
-		t.Fatalf("explicit lines failed to fill the heuristic gap: %+v", after)
+		t.Fatalf("explicit lines failed to fill the gap: %+v", after)
 	}
 }
 

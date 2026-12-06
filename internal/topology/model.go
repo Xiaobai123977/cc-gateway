@@ -18,24 +18,29 @@ const (
 	LeavesDir        = Dir + "/leaves"
 	DirProbeJSONFile = Dir + "/probe.json"
 	DirProbeYAMLFile = Dir + "/probe.yaml"
+
+	DefaultWholeFileLineLimit = 400
+	MinWholeFileLineLimit     = 80
+	MaxWholeFileLineLimit     = 2000
 )
 
 type Topology struct {
-	Granularity       string       `json:"granularity,omitempty" yaml:"granularity,omitempty"`
-	Legend            Legend       `json:"legend,omitzero" yaml:"legend,omitempty"`
-	Nodes             []Node       `json:"nodes" yaml:"nodes"`
-	Edges             []Edge       `json:"edges,omitempty" yaml:"edges,omitempty"`
-	Verify            *VerifySpec  `json:"verify,omitempty" yaml:"verify,omitempty"`
-	AuxiliaryPaths    []string     `json:"auxiliary_paths,omitempty" yaml:"auxiliary_paths,omitempty"`
-	Dependencies      []Dependency `json:"dependencies,omitempty" yaml:"dependencies,omitempty"`
-	sourceDiagnostics []Diagnostic
-	rootFile          string
-	sourceFiles       []string
-	nodeSources       map[string]string
-	subtreeShards     map[string][]string
-	shardParents      map[string]string
-	depsFile          string
-	depsDeclared      bool
+	Granularity        string       `json:"granularity,omitempty" yaml:"granularity,omitempty"`
+	WholeFileLineLimit int          `json:"whole_file_line_limit,omitempty" yaml:"whole_file_line_limit,omitempty"`
+	Legend             Legend       `json:"legend,omitzero" yaml:"legend,omitempty"`
+	Nodes              []Node       `json:"nodes" yaml:"nodes"`
+	Edges              []Edge       `json:"edges,omitempty" yaml:"edges,omitempty"`
+	Verify             *VerifySpec  `json:"verify,omitempty" yaml:"verify,omitempty"`
+	AuxiliaryPaths     []string     `json:"auxiliary_paths,omitempty" yaml:"auxiliary_paths,omitempty"`
+	Dependencies       []Dependency `json:"dependencies,omitempty" yaml:"dependencies,omitempty"`
+	sourceDiagnostics  []Diagnostic
+	rootFile           string
+	sourceFiles        []string
+	nodeSources        map[string]string
+	subtreeShards      map[string][]string
+	shardParents       map[string]string
+	depsFile           string
+	depsDeclared       bool
 }
 
 // DependencyDocument is the strict schema of .cc-topology/dependencies.json.
@@ -80,6 +85,18 @@ type LeafShard struct {
 }
 
 func (t *Topology) IsLeafGranularity() bool { return t != nil && t.Granularity == "leaf" }
+
+// EffectiveWholeFileLineLimit returns the limit used for whole-file ownership.
+func (t *Topology) EffectiveWholeFileLineLimit() int {
+	if t != nil && validWholeFileLineLimit(t.WholeFileLineLimit) {
+		return t.WholeFileLineLimit
+	}
+	return DefaultWholeFileLineLimit
+}
+
+func validWholeFileLineLimit(limit int) bool {
+	return limit >= MinWholeFileLineLimit && limit <= MaxWholeFileLineLimit
+}
 
 type Node struct {
 	ID          string         `json:"id" yaml:"id"`

@@ -80,7 +80,7 @@ func TestOrphanCodeWarning(t *testing.T) {
 			continue
 		}
 		if len(report.Warnings) != 1 || report.Warnings[0].Code != "orphan_code" || report.Warnings[0].Severity != "high" ||
-			!slices.Equal(report.Warnings[0].Evidence, []string{"feature.go", "Exported", "Feature"}) {
+			!slices.Equal(report.Warnings[0].Evidence, []string{"feature.go"}) {
 			t.Fatalf("orphan warning: %+v", report.Warnings)
 		}
 	}
@@ -144,7 +144,7 @@ func TestAtomicWarningIDsPerNodeAnchorAndDiagnostic(t *testing.T) {
 		tracked = append(tracked, name)
 	}
 	_, report, err := ReviewTopology(context.Background(), root, "fixture", nil, tracked)
-	if err != nil || len(report.HardErrors) != 0 || len(report.AnchorErrors) != 4 {
+	if err != nil || len(report.HardErrors) != 0 || len(report.AnchorErrors) != 1 {
 		t.Fatalf("review: %+v, %v", report, err)
 	}
 	var targets []string
@@ -162,7 +162,7 @@ func TestAtomicWarningIDsPerNodeAnchorAndDiagnostic(t *testing.T) {
 	}
 	slices.Sort(targets)
 	want := []string{
-		"anchor:first:absent.go", "anchor:first:source.go#Another", "anchor:first:source.go#Missing", "anchor:second:source.go#Missing",
+		"anchor:first:absent.go",
 		"flow_dead_end:first", "unclaimed_sibling_file:first:source_first.go", "unclaimed_sibling_file:first:source_second.go",
 		"unclaimed_sibling_file:second:source_first.go", "unclaimed_sibling_file:second:source_second.go",
 	}

@@ -37,6 +37,7 @@ type mergeResult struct {
 	Status                string                 `json:"status"`
 	Commit                string                 `json:"merge_commit,omitempty"`
 	Cleaned               bool                   `json:"cleaned_up"`
+	CleanupError          string                 `json:"cleanup_error,omitempty"`
 	VerifySkipped         bool                   `json:"verify_skipped"`
 	HardErrors            []string               `json:"hard_errors,omitempty"`
 	OpenWarningCount      int                    `json:"open_warning_count"`
@@ -60,12 +61,13 @@ type reusedVerify struct {
 }
 
 type verifyArgs struct {
-	ID                   string                       `json:"task_id"`
-	ForceRerun           bool                         `json:"force_rerun,omitempty"`
-	ExtraCommands        []string                     `json:"extra_commands,omitempty"`
-	Steps                []topology.VerifyStep        `json:"verify_steps,omitempty"`
-	Dispositions         []manager.DispositionRequest `json:"dispositions,omitempty"`
-	ApproveWorkerReasons bool                         `json:"approve_worker_reasons,omitempty"`
+	ID                     string                       `json:"task_id"`
+	ForceRerun             bool                         `json:"force_rerun,omitempty"`
+	ExtraCommands          []string                     `json:"extra_commands,omitempty"`
+	Steps                  []topology.VerifyStep        `json:"verify_steps,omitempty"`
+	Dispositions           []manager.DispositionRequest `json:"dispositions,omitempty"`
+	ApproveWorkerReasons   bool                         `json:"approve_worker_reasons,omitempty"`
+	ApproveCandidateVerify string                       `json:"approve_candidate_verify,omitempty" jsonschema:"After inspecting the first-topology candidate plan, pass the exact tree_hash to authorize running it."`
 }
 
 type verifyStep struct {
@@ -81,6 +83,7 @@ type verifyResult struct {
 	PlanHash          string       `json:"plan_hash"`
 	Cached            bool         `json:"cached"`
 	VerifyStatus      string       `json:"verify_status"`
+	VerifySource      string       `json:"verify_source,omitempty"`
 	OpenWarningCount  int          `json:"open_warning_count"`
 	HardErrors        []string     `json:"hard_errors"`
 	Warnings          []warning    `json:"warnings"`
@@ -106,8 +109,9 @@ func warningsForMCP(items []gate.Warning) []warning {
 func registerReview(s *sdk.Server, tasks *manager.Manager) {
 	add(s, "verify", "cc-gateway: Verify a task tree, report findings and failed-step logs, or approve reviewed warnings.", func(ctx context.Context, _ *sdk.CallToolRequest, args verifyArgs) (verifyResult, error) {
 		r, err := tasks.Verify(ctx, args.ID, manager.VerifyOptions{ForceRerun: args.ForceRerun, ExtraCommands: args.ExtraCommands, Steps: args.Steps,
-			Dispositions: args.Dispositions, ApproveWorkerReasons: args.ApproveWorkerReasons})
+			Dispositions: args.Dispositions, ApproveWorkerReasons: args.ApproveWorkerReasons, ApproveCandidateVerify: args.ApproveCandidateVerify})
 		out := verifyResult{ID: args.ID, TreeHash: r.TreeHash, PlanHash: r.PlanHash, Cached: r.Cached, VerifyStatus: r.VerifyStatus,
+			VerifySource:     r.VerifySource,
 			OpenWarningCount: r.OpenWarningCount,
 			HardErrors:       append([]string{}, r.HardErrors...), Warnings: warningsForMCP(r.Warnings), Steps: make([]verifyStep, 0, len(r.VerifySteps))}
 		if len(r.Warnings) > len(out.Warnings) {
@@ -129,7 +133,7 @@ func registerReview(s *sdk.Server, tasks *manager.Manager) {
 		}
 		r, err := tasks.Merge(ctx, args.ID, args.Message, manager.MergeOptions{Cleanup: args.Cleanup == nil || *args.Cleanup,
 			Dispositions: args.Dispositions, ApproveWorkerReasons: args.ApproveWorkerReasons, SkipVerify: args.SkipVerify})
-		out := mergeResult{Status: r.Status, Commit: r.Commit, Cleaned: r.Cleaned, VerifySkipped: r.VerifySkipped,
+		out := mergeResult{Status: r.Status, Commit: r.Commit, Cleaned: r.Cleaned, CleanupError: runner.Clip(r.CleanupError, 512), VerifySkipped: r.VerifySkipped,
 			HardErrors: r.HardErrors, OpenWarnings: warningsForMCP(r.OpenWarnings)}
 		if r.Gate != nil {
 			out.OpenWarningCount = r.Gate.OpenWarningCount

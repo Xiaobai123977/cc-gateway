@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -19,7 +20,7 @@ func TestTopologyIndexShallowDrilldownAndLookup(test *testing.T) {
 			{ID: "gateway", Name: "Gateway", Description: "private detail", Anchors: []Anchor{{Path: "src/**", Lines: [][2]int{{1, 9}}}}, Children: []Node{
 				{ID: "groups", Name: "Groups", Constraints: []string{"preserve dispatch"}, Verify: &VerifySpec{Steps: []VerifyStep{{Name: "check", Argv: []string{"go", "test"}}}},
 					Anchors: []Anchor{{Path: "src/*.go", Symbols: []string{"TCPGroup.Listen"}}}, Children: []Node{
-						{ID: "listen", Name: "Listen method", Summary: "Dispatch requests", Anchors: []Anchor{{Path: filename, Symbols: []string{"TCPGroup.Listen"}}}},
+						{ID: "listen", Name: "Listen method", Summary: "Dispatch requests", Anchors: []Anchor{{Path: filename, Symbols: []string{"TCPGroup.Listen"}, Lines: [][2]int{{5, 9}}}}},
 						{ID: "process", Name: "Process", Anchors: []Anchor{{Path: filename, Lines: [][2]int{{8, 8}}}}},
 					}},
 				{ID: "coarser", Name: "Coarser", Anchors: []Anchor{{Path: filename, Lines: [][2]int{{8, 8}}}}},
@@ -130,14 +131,15 @@ func TestTopologyIndexShallowDrilldownAndLookup(test *testing.T) {
 	if reads != 0 {
 		test.Fatalf("non-line queries read source %d times", reads)
 	}
-	ast := query(QueryOptions{Mode: "lookup", Path: filename, Line: 7})
-	if ast.Total != 1 || !slices.Equal(indexMatchIDs(ast.Matches), []string{"listen"}) || ast.Matches[0].MatchKind != "line" ||
-		ast.Matches[0].MatchedLines != [2]int{5, 9} || !slices.Equal(indexAncestorIDs(ast.Matches[0].Ancestors), []string{"gateway", "groups"}) || reads != 1 {
-		test.Fatalf("AST line query: %+v (reads %d)", ast, reads)
+	owner := query(QueryOptions{Mode: "lookup", Path: filename, Line: 7})
+	if owner.Total != 1 || !slices.Equal(indexMatchIDs(owner.Matches), []string{"listen"}) || owner.Matches[0].MatchKind != "line" ||
+		owner.Matches[0].MatchedLines != [2]int{5, 9} || !slices.Equal(indexAncestorIDs(owner.Matches[0].Ancestors), []string{"gateway", "groups"}) || reads != 1 {
+		test.Fatalf("explicit line query: %+v (reads %d)", owner, reads)
 	}
-	line := query(QueryOptions{Mode: "lookup", Path: filename, Line: 8, Limit: 1})
-	if line.Total != 2 || line.NextOffset != 1 || reads != 2 || !slices.Equal(indexMatchIDs(line.Matches), []string{"process"}) || line.Matches[0].MatchedLines != [2]int{8, 8} {
-		test.Fatalf("explicit line versus symbol and shallower bindings: %+v (reads %d)", line, reads)
+	line := query(QueryOptions{Mode: "lookup", Path: filename, Line: 8})
+	if line.Total != 2 || reads != 2 || !slices.Equal(indexMatchIDs(line.Matches), []string{"listen", "process"}) ||
+		line.Matches[1].MatchedLines != [2]int{8, 8} {
+		test.Fatalf("overlapping line bindings: %+v (reads %d)", line, reads)
 	}
 }
 
@@ -151,7 +153,7 @@ func TestTopologyIndexLineOwnership(test *testing.T) {
 	}}}}
 	loads := map[string]string{
 		"src/small.go":      "package main\n" + strings.Repeat("// comment\nvar _ = 1\n", 80),
-		"src/deep/large.go": "package main\n" + strings.Repeat("var _ = 1\n", 81),
+		"src/deep/large.go": "package main\n" + strings.Repeat("var _ = 1\n", 401),
 		"src/parent.go":     "package main\nvar _ = 1\n",
 		"src/script.py":     "def work():\n    return 1\n\noutside = 2\n",
 	}
@@ -180,8 +182,8 @@ func TestTopologyIndexLineOwnership(test *testing.T) {
 		{"bare container in standard mode", "src/parent.go", 2, standardIdx, "parent", [2]int{}, false},
 		{"large standard file", "src/deep/large.go", 5, standardIdx, "large", [2]int{}, false},
 		{"missing source cannot verify explicit span", "src/missing.go", 1, idx, "", [2]int{}, true},
-		{"heuristic symbol line", "src/script.py", 2, idx, "script", [2]int{1, 2}, false},
-		{"nonmatching symbol line", "src/script.py", 4, idx, "", [2]int{}, false},
+		{"symbol label on whole-file anchor", "src/script.py", 2, idx, "script", [2]int{1, 4}, false},
+		{"outside the labeled declaration", "src/script.py", 4, idx, "script", [2]int{1, 4}, false},
 	} {
 		test.Run(check.name, func(test *testing.T) {
 			result := runIndexQuery(test, check.index, QueryOptions{Mode: "lookup", Path: check.path, Line: check.line}, nil, loader)
@@ -196,6 +198,64 @@ func TestTopologyIndexLineOwnership(test *testing.T) {
 				test.Fatalf("expected %s at %v; got %+v", check.id, check.span, result.Matches)
 			}
 		})
+	}
+}
+
+func TestBatchNodeQueryProjections(t *testing.T) {
+	rootStep := VerifyStep{Name: "root check", Argv: []string{"check", "."}}
+	parentStep := VerifyStep{Name: "build module", Argv: []string{"build", "module"}}
+	localStep := VerifyStep{Name: "local check", Command: "test current module"}
+	tree := &Topology{
+		Verify: &VerifySpec{Steps: []VerifyStep{rootStep}},
+		Nodes: []Node{{ID: "parent", Verify: &VerifySpec{Steps: []VerifyStep{parentStep}}, Children: []Node{
+			{ID: "first"}, {ID: "second", Verify: &VerifySpec{Steps: []VerifyStep{localStep}}},
+		}}},
+		Dependencies: []Dependency{
+			{ID: "go", Kind: "runtime", Name: "go"},
+			{ID: "noweb", Kind: "cli", Name: "noweb", Consumers: []string{"parent"}, Phase: "build"},
+			{ID: "cfg", Kind: "env", Name: "BUILD_DIR", Consumers: []string{"parent"}},
+		},
+	}
+	probes := ProbeDocument{Nodes: map[string]*ProbeSpec{"first": {Status: "probed", Note: strings.Repeat("实", 100)}}}
+	idx := NewIndex(tree)
+	query, err := idx.Query(QueryOptions{Mode: "node", NodeIDs: []string{"first", "second", "first"}}, nil, nil, probes)
+	if err != nil || query.Total != 2 || query.Node != nil || len(query.NodeDetails) != 2 {
+		t.Fatalf("batch query: %+v, %v", query, err)
+	}
+	first, second := query.NodeDetails[0], query.NodeDetails[1]
+	if first.ID != "first" || !first.VerifyInherited || !reflect.DeepEqual(first.EffectiveVerify, []VerifyStep{parentStep, rootStep}) ||
+		first.Probe == nil || first.Probe.Status != "probed" || len(first.Probe.Note) > 256 {
+		t.Fatalf("inherited projection: %+v", first)
+	}
+	if second.ID != "second" || second.VerifyInherited || !reflect.DeepEqual(second.EffectiveVerify, []VerifyStep{localStep, parentStep, rootStep}) {
+		t.Fatalf("local projection: %+v", second)
+	}
+	if len(first.Dependencies) != 3 || slices.ContainsFunc(first.Dependencies, func(dep NodeDependency) bool { return !dep.Inherited }) ||
+		first.Dependencies[1].ID != "noweb" || first.Dependencies[2].ID != "cfg" {
+		t.Fatalf("inherited dependencies: %+v", first.Dependencies)
+	}
+}
+
+func TestBatchNodeQueryBounds(t *testing.T) {
+	var tree Topology
+	var ids []string
+	for i := range maxQueryNodeIDs {
+		id := fmt.Sprintf("node-%d", i)
+		ids = append(ids, id)
+		node := Node{ID: id}
+		for j := range 15 {
+			node.Anchors = append(node.Anchors, Anchor{Path: fmt.Sprintf("src/%d/%s", j, strings.Repeat("a", 480))})
+		}
+		tree.Nodes = append(tree.Nodes, node)
+	}
+	idx := NewIndex(&tree)
+	result := runIndexQuery(t, idx, QueryOptions{Mode: "node", NodeIDs: ids}, nil, nil)
+	if n := len(result.NodeDetails); n == 0 || n == len(ids) || result.NextOffset != n || !result.Truncated {
+		t.Fatalf("batch budget: %d nodes, next %d, truncated %v", n, result.NextOffset, result.Truncated)
+	}
+	result = runIndexQuery(t, idx, QueryOptions{Mode: "node", NodeIDs: ids, Offset: result.NextOffset, Limit: 1}, nil, nil)
+	if len(result.NodeDetails) != 1 || result.NodeDetails[0].ID != ids[result.Offset] {
+		t.Fatalf("next batch page: %+v", result)
 	}
 }
 
@@ -339,7 +399,7 @@ func TestNodeQueryBoundsLongShardPaths(t *testing.T) {
 
 func TestTopologyIndexQueryOptions(test *testing.T) {
 	opts, err := (QueryOptions{Mode: " LOOKUP ", TaskID: "server-task", Symbol: " DoWork "}).Normalized()
-	if err != nil || opts != (QueryOptions{Mode: "lookup", TaskID: "server-task", Symbol: "DoWork", Depth: 1, Limit: 20}) {
+	if err != nil || !reflect.DeepEqual(opts, QueryOptions{Mode: "lookup", TaskID: "server-task", Symbol: "DoWork", Depth: 1, Limit: 20}) {
 		test.Fatalf("defaults/options: %+v, %v", opts, err)
 	}
 	for name, invalid := range map[string]QueryOptions{
@@ -356,14 +416,14 @@ func TestTopologyIndexQueryOptions(test *testing.T) {
 			}
 		})
 	}
-	if _, err := NewIndex(nil).Query(QueryOptions{Mode: "coverage"}, nil, nil); err == nil {
+	if _, err := NewIndex(nil).Query(QueryOptions{Mode: "coverage"}, nil, nil, ProbeDocument{}); err == nil {
 		test.Fatal("the structural index should not handle coverage")
 	}
 }
 
 func runIndexQuery(test *testing.T, idx *Index, opts QueryOptions, occupied func(string) bool, load func(string) (*Source, error)) QueryResult {
 	test.Helper()
-	result, err := idx.Query(opts, occupied, load)
+	result, err := idx.Query(opts, occupied, load, ProbeDocument{})
 	if err != nil {
 		test.Fatal(err)
 	}

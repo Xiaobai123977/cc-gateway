@@ -12,6 +12,13 @@
       "enum": ["standard", "leaf"],
       "default": "standard"
     },
+    "whole_file_line_limit": {
+      "description": "Maximum substantive lines for a leaf anchor to claim an entire source file by path.",
+      "type": "integer",
+      "minimum": 80,
+      "maximum": 2000,
+      "default": 400
+    },
     "legend": {
       "description": "可选的旧版画布样式覆盖，仅供仪表盘使用。省略时使用面板默认图例。",
       "$ref": "#/$defs/legend"
@@ -241,12 +248,14 @@
           "pattern": "^(?!.*(?:^|/)(?:\\.{1,2}|\\.[gG][iI][tT])(?:/|$))[^/\\\\:\r\n]+(?:/[^/\\\\:\r\n]+)*/?$"
         },
         "symbols": {
+          "description": "Optional search tags for symbol lookup.",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/text"
+            "type": "string"
           }
         },
         "lines": {
+          "description": "Explicit inclusive ranges of physical line numbers.",
           "type": "array",
           "items": {
             "type": "array",

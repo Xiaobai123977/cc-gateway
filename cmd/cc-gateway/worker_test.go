@@ -36,6 +36,9 @@ func TestMCPTopologyToolAndWorkerCLI(t *testing.T) {
 		{"node", []string{"--mode", "node", "--node", "server", "--depth", "2"},
 			map[string]any{"mode": "node", "node_id": "server", "depth": float64(2)},
 			`{"mode":"node","node":{"id":"server"}}`},
+		{"batch", []string{"--mode", "node", "--node-id", "server", "--node-ids", "listen,store", "--node-id", "http"},
+			map[string]any{"mode": "node", "node_ids": []any{"server", "listen", "store", "http"}},
+			`{"mode":"node","node_details":[{"id":"server"}]}`},
 		{"deps", []string{"--mode", "deps", "--kind", "native_lib", "--query", "user32", "--limit", "5", "--offset", "1"},
 			map[string]any{"mode": "deps", "kind": "native_lib", "query": "user32", "limit": float64(5), "offset": float64(1)},
 			`{"mode":"deps","deps_by_kind":{"native_lib":1}}`},
@@ -71,6 +74,15 @@ func TestMCPTopologyToolAndWorkerCLI(t *testing.T) {
 				t.Fatalf("topology output = %q, %v", out.String(), err)
 			}
 		})
+	}
+}
+
+func TestWorkerTopologySchemaWithoutTask(t *testing.T) {
+	t.Setenv("CC_GATEWAY_URL", "")
+	var out bytes.Buffer
+	err := workerCLI(context.Background(), []string{"topology", "--mode", "schema"}, strings.NewReader(""), &out)
+	if err != nil || !json.Valid(out.Bytes()) || !strings.Contains(out.String(), `"whole_file_line_limit"`) {
+		t.Fatalf("standalone schema: %s, %v", out.String(), err)
 	}
 }
 

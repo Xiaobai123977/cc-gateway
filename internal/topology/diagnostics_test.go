@@ -138,6 +138,33 @@ func TestOptionalDynamicProbe(t *testing.T) {
 	}
 }
 
+func TestWholeFileLineLimitDocumentsAndDiagnostics(t *testing.T) {
+	for _, fixture := range []struct {
+		name, document string
+		want           int
+		invalid        bool
+	}{
+		{JSONFile, `{"nodes":[]}`, 400, false},
+		{DirJSONFile, `{"nodes":[],"whole_file_line_limit":80}`, 80, false},
+		{DirYAMLFile, "nodes: []\nwhole_file_line_limit: 2000\n", 2000, false},
+		{JSONFile, `{"nodes":[],"whole_file_line_limit":79}`, 400, true},
+		{YAMLFile, "nodes: []\nwhole_file_line_limit: 2001\n", 400, true},
+	} {
+		tree, err := readDocumentTopology(fixture.name, []byte(fixture.document))
+		if err != nil || tree.EffectiveWholeFileLineLimit() != fixture.want {
+			t.Fatalf("decode %s %q: tree=%+v, error=%v", fixture.name, fixture.document, tree, err)
+		}
+		got := Diagnose(tree, "")
+		if fixture.invalid {
+			if len(got) != 1 || got[0].Code != "invalid_whole_file_line_limit" {
+				t.Fatalf("invalid limit should be diagnosed: %+v", got)
+			}
+		} else if len(got) != 0 {
+			t.Fatalf("valid limit should produce no diagnostics: %+v", got)
+		}
+	}
+}
+
 func TestProbeDecoding(t *testing.T) {
 	for _, tt := range []struct{ file, document string }{
 		{JSONFile, `{"nodes":[{"id":"cli","name":"CLI","probe":{"status":"probed","note":"help exited 0"}}]}`},

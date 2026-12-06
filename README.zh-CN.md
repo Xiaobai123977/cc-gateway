@@ -198,7 +198,9 @@ claude mcp add --transport http cc-gateway http://127.0.0.1:8765/mcp
 
 拓扑以 `nodes` 声明卡片，以顶层 `edges` 记录核心运行时连线。仪表盘提供默认图例，旧仓库可通过已有的 `legend` 覆盖样式。用 `auxiliary_paths` 登记仓库外围文件。网关读取旧版文件时会在内存中转换节点类型与连线。
 
-设置 `"granularity": "leaf"` 可检查仓库文件及实质代码块的归属。浅层架构节点保留可读中文名称、摘要和真实业务连线；模块下的代码叶子用文件名、符号名或行段命名，可省略文案，不需要为消除诊断补虚构连线。优先使用 `symbols`（Go 支持 `Type.Method`），长函数或脚本分段用从 1 起算的闭区间 `lines: [[start, end]]`。路径叶子可整文件认领不超过 80 行实质代码的源码。省略 `granularity` 则维持标准诊断。
+设置 `"granularity": "leaf"` 可检查仓库文件及实质代码块的归属。浅层架构节点保留可读中文名称、摘要和真实业务连线。默认用路径锚点整文件认领不超过 400 实质行的源码，超限文件用从 1 起算的闭区间 `lines: [[start, end]]`。可用 `symbols` 添加检索标签，在顶层用 `whole_file_line_limit` 调整阈值，范围为 80 到 2000。省略 `granularity` 则维持标准诊断。
+
+首次建图前运行 `worker topology --mode schema` 可获取契约与示例。调用 `topology` 时可一次查询最多 16 个节点的生效验收步骤、实测探针和继承依赖。
 
 拓扑诊断提示链路断头、悬空引用和未覆盖的配套文件等问题。实测记录写入 `.cc-topology/probe.json`，单文件布局使用 `.cc-probe.json`。在 `nodes` 下按节点 ID 保存状态和备注，仪表盘会叠加展示。 [台账 Schema](./schemas/probe.schema.json)
 

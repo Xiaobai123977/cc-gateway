@@ -249,13 +249,14 @@ func (t *Topology) BuildTaskContext(ids []string, budget int) (Contract, string,
 		return Contract{}, "", false, errors.New("at least one node ID is required")
 	}
 	nodes := t.index()
-	c := Contract{AllowedPaths: append([]string{JSONFile, YAMLFile}, t.AuxiliaryPaths...)}
+	c := Contract{AllowedPaths: append([]string{JSONFile, YAMLFile, ProbeJSONFile}, t.AuxiliaryPaths...)}
 	if t.IsDirectoryLayout() {
 		paths, shards := t.taskTopologyPaths(ids)
 		c.TopologyLayout, c.TopologyShards = t.Layout(), shards
 		c.TopologyPaths = paths
 		c.OtherShards = t.otherShards(paths, shards)
 		c.AllowedPaths = append(paths, t.AuxiliaryPaths...)
+		c.AllowedPaths = append(c.AllowedPaths, DirProbeJSONFile)
 	}
 	inside := make(map[string]bool)
 	var bound []Node

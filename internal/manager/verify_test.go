@@ -57,6 +57,81 @@ func TestGateCommand(t *testing.T) {
 	os.Exit(0)
 }
 
+func TestFirstTopologyVerificationRequiresTreeApproval(t *testing.T) {
+	t.Parallel()
+	m, executor, ctx := fixture(t, "")
+	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
+	defer cancel()
+	m.ConfigureWorker("http://127.0.0.1:8000", "cc-gateway")
+	repo := repoFixture(t, false)
+	task := isolated(t, m, ctx, repo, "")
+	run := nextRun(t, ctx, executor)
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := filepath.Join(t.TempDir(), "count")
+	tree := topology.Topology{
+		Nodes: []topology.Node{{ID: "repo", Name: "Repository", Summary: "Fixture", Anchors: []topology.Anchor{{Path: "*.go"}}}},
+		Verify: &topology.VerifySpec{Steps: []topology.VerifyStep{
+			{Name: "candidate check", Argv: []string{executable, "-test.run=^TestGateCommand$", "--", "candidate", count}},
+		}},
+	}
+	data, err := json.Marshal(tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, task.WorktreePath, topology.JSONFile, string(data))
+	report, submission, err := m.SubmitWorker(ctx, task.ID, run.req.WorkerToken, nil)
+	if err != nil || submission == nil || !submission.Submitted || report.VerifyStatus != "approval_required" || report.VerifySource != "candidate" {
+		t.Fatalf("candidate submission: %+v, %+v, %v", report, submission, err)
+	}
+	doneRound(t, m, ctx, task, run)
+	if _, err := os.Stat(count); !os.IsNotExist(err) {
+		t.Fatalf("candidate ran at submission: %v", err)
+	}
+	rejected, err := m.Merge(ctx, task.ID, "", MergeOptions{})
+	if err != nil || rejected.Commit != "" {
+		t.Fatalf("unapproved merge: %+v, %v", rejected, err)
+	}
+	if _, err := m.Verify(ctx, task.ID, VerifyOptions{ApproveCandidateVerify: "wrong"}); err == nil {
+		t.Fatal("wrong tree approval was accepted")
+	}
+	verified, err := m.Verify(ctx, task.ID, VerifyOptions{ApproveCandidateVerify: report.TreeHash})
+	if err != nil || verified.VerifyStatus != "passed" || verified.VerifySource != "candidate" {
+		t.Fatalf("approved candidate: %+v, %v", verified, err)
+	}
+	merged, err := m.Merge(ctx, task.ID, "", MergeOptions{Cleanup: true})
+	if err != nil || !merged.Cleaned || merged.ReusedVerify == nil {
+		t.Fatalf("candidate merge: %+v, %v", merged, err)
+	}
+	if got, err := os.ReadFile(count); err != nil || string(got) != "run\n" {
+		t.Fatalf("candidate run count: %q, %v", got, err)
+	}
+}
+
+func TestCandidateCannotReplaceBaselineVerification(t *testing.T) {
+	t.Parallel()
+	m, ctx, _, count, task := gateFixture(t, "baseline")
+	tree, err := topology.Load(task.WorktreePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree.Nodes[0].Verify.Steps[0].Argv[len(tree.Nodes[0].Verify.Steps[0].Argv)-1] = filepath.Join(t.TempDir(), "wrong-counter")
+	data, err := json.Marshal(tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, task.WorktreePath, topology.JSONFile, string(data))
+	report, err := m.Verify(ctx, task.ID, VerifyOptions{})
+	if err != nil || report.VerifyStatus != "passed" || report.VerifySource != "baseline" {
+		t.Fatalf("baseline verification: %+v, %v", report, err)
+	}
+	if got, err := os.ReadFile(count); err != nil || string(got) != "run\n" {
+		t.Fatalf("baseline counter: %q, %v", got, err)
+	}
+}
+
 func gateFixture(t *testing.T, mode string) (*Manager, context.Context, string, string, Snapshot) {
 	t.Helper()
 	m, executor, ctx := fixture(t, "")
