@@ -17,6 +17,7 @@
             "ScanDebt",
             "ScanCommitDebt",
             "scanDebt",
+            "debtModule",
             "ignoredDirectory",
             "Report.applyDebt"
           ]

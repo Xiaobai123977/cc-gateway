@@ -345,7 +345,7 @@ type DispositionRequest struct {
 }
 
 func reviewStatus(report gate.Report) string {
-	if report.Passed {
+	if report.Passed && report.OpenWarningCount == 0 {
 		return "gate_passed"
 	}
 	return "warnings_open"
@@ -451,7 +451,7 @@ func (m *Manager) Merge(ctx context.Context, id, message string, options MergeOp
 	if err := m.applyDispositions(t, &report, t.workerReasons(&report, slices.Clone(options.Dispositions), options.ApproveWorkerReasons)); err != nil {
 		return ReviewMerge{}, err
 	}
-	if !report.Passed {
+	if reviewStatus(report) != "gate_passed" {
 		stage := "static"
 		if slices.ContainsFunc(report.Warnings, func(w gate.Warning) bool { return w.Status == "open" && w.Code == "verify_failed" }) {
 			stage = "verify"

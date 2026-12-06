@@ -100,6 +100,7 @@ func scanDebt(ctx context.Context, source readTree, tree *topology.Topology, nam
 	var anchors []*debtAnchor
 	var collect func(topology.Node, string)
 	collect = func(node topology.Node, module string) {
+		module = debtModule(tree, node, module)
 		for _, anchor := range node.Anchors {
 			binding := &debtAnchor{node: node.ID, module: module, Anchor: anchor, found: make(map[string]bool)}
 			if bindings.add(anchor.Path, binding) {
@@ -111,7 +112,7 @@ func scanDebt(ctx context.Context, source readTree, tree *topology.Topology, nam
 		}
 	}
 	for _, node := range tree.Nodes {
-		collect(node, node.ID)
+		collect(node, "")
 	}
 	files, roots := make(map[string]bool), make(map[string]bool)
 	regular := make(map[string]bool)
@@ -136,6 +137,9 @@ func scanDebt(ctx context.Context, source readTree, tree *topology.Topology, nam
 			continue
 		}
 		regular[name] = true
+		if module := tree.ShardParent(name); module != "" {
+			result.owners[name] = []string{module}
+		}
 		matches := bindings.matching(name)
 		auxiliary := len(aux.matching(name)) != 0
 		production := !topology.IsTopologyPath(name) && !topology.IsTestPath(name) && !ignoredDirectory(name)
@@ -227,6 +231,26 @@ func scanDebt(ctx context.Context, source readTree, tree *topology.Topology, nam
 	})
 	slices.SortFunc(result.Files, func(a, b FileReachability) int { return strings.Compare(a.Path, b.Path) })
 	return result, nil
+}
+
+func debtModule(tree *topology.Topology, node topology.Node, parent string) string {
+	if module := tree.ShardParent(tree.SourceFile(node.ID)); module != "" {
+		return module
+	}
+	if parent == "" {
+		return node.ID
+	}
+	switch strings.ToLower(strings.TrimSpace(node.Kind)) {
+	case "file", "symbol", "block", "code":
+		return parent
+	case "":
+		if len(node.Children) == 0 && slices.ContainsFunc(node.Anchors, func(anchor topology.Anchor) bool {
+			return len(anchor.Symbols) > 0 || topology.IsSourcePath(anchor.Path)
+		}) {
+			return parent
+		}
+	}
+	return node.ID
 }
 
 func ignoredDirectory(name string) bool {

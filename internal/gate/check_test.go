@@ -2,6 +2,7 @@ package gate
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -116,6 +117,158 @@ func TestRemovedTopologyBlocks(t *testing.T) {
 	_, report, err := ReviewTopology(context.Background(), t.TempDir(), "tree", &topology.Topology{}, DebtReport{}, nil, nil, nil, nil)
 	if err != nil || len(report.HardErrors) != 1 || !strings.Contains(report.HardErrors[0], "topology_removed") || report.Passed {
 		t.Fatalf("%+v %v", report, err)
+	}
+}
+
+func TestDebtGateRejectsNewDebtOnCleanBaseline(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, topology.DirJSONFile, `{"nodes":[{"id":"app","name":"App","code_anchors":[{"path":"main.go"}]}]}`)
+	writeFixture(t, root, "main.go", "package main\nfunc main() {}\n")
+	tree, err := topology.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := []string{topology.DirJSONFile, "main.go"}
+	base, err := ScanDebt(t.Context(), root, tree, files)
+	if err != nil || len(base.Entries) != 0 {
+		t.Fatalf("clean baseline: %+v, %v", base.Entries, err)
+	}
+
+	writeFixture(t, root, "orphan.go", "package main\nfunc unused() {}\n")
+	_, report, err := ReviewTopology(t.Context(), root, "candidate", tree, base,
+		append(files, "orphan.go"), []worktree.Change{{Path: "orphan.go"}}, nil, nil)
+	want := DebtDelta{CandidateDebtCount: 2, NewDebtCount: 2}
+	if err != nil || report.Passed || report.DebtDelta != want || len(report.BlockingDebt) != 2 ||
+		report.BlockingDebt[0].Kind != "unowned_file" || report.BlockingDebt[1].Kind != "unreachable_file" {
+		t.Fatalf("new debt was not blocked: %+v, %v", report, err)
+	}
+}
+
+func TestDebtGateAllowsLeavingOrReducingUntouchedHistoricalDebt(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, topology.DirJSONFile, `{"nodes":[{"id":"app","name":"App","code_anchors":[{"path":"main.go"}]}]}`)
+	var main strings.Builder
+	main.WriteString("package main\nfunc main() {\n")
+	files := []string{topology.DirJSONFile, "main.go"}
+	for i := range 10 {
+		name := fmt.Sprintf("legacy%d.go", i)
+		writeFixture(t, root, name, fmt.Sprintf("package main\nfunc legacy%d() {}\n", i))
+		files = append(files, name)
+		if i < 7 {
+			fmt.Fprintf(&main, "legacy%d()\n", i)
+		}
+	}
+	main.WriteString("}\n")
+	writeFixture(t, root, "main.go", main.String())
+	tree, err := topology.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, err := ScanDebt(t.Context(), root, tree, files)
+	if err != nil || len(base.Entries) != 13 {
+		t.Fatalf("legacy baseline: %+v, %v", base.Entries, err)
+	}
+	quadrants := make(map[string]int)
+	for _, file := range base.Files {
+		quadrants[file.Quadrant]++
+	}
+	if quadrants["healthy"] != 1 || quadrants["unowned_active"] != 7 || quadrants["dead_unowned"] != 3 {
+		t.Fatalf("legacy quadrant counts: %+v", quadrants)
+	}
+
+	t.Run("modifying an owned file", func(t *testing.T) {
+		writeFixture(t, root, "main.go", main.String()+"// An unrelated edit.\n")
+		_, report, err := ReviewTopology(t.Context(), root, "edit", tree, base, files,
+			[]worktree.Change{{Path: "main.go"}}, nil, []string{"app"})
+		want := DebtDelta{BaselineDebtCount: 13, CandidateDebtCount: 13}
+		if err != nil || !report.Passed || report.DebtDelta != want || len(report.BlockingDebt) != 0 {
+			t.Fatalf("untouched historical debt blocked an owned edit: %+v, %v", report, err)
+		}
+	})
+
+	t.Run("deleting a dead file", func(t *testing.T) {
+		const removed = "legacy9.go"
+		if err := os.Remove(filepath.Join(root, removed)); err != nil {
+			t.Fatal(err)
+		}
+		remaining := slices.DeleteFunc(slices.Clone(files), func(name string) bool { return name == removed })
+		_, report, err := ReviewTopology(t.Context(), root, "deletion", tree, base, remaining,
+			[]worktree.Change{{Path: removed}}, nil, nil)
+		want := DebtDelta{BaselineDebtCount: 13, CandidateDebtCount: 11, ResolvedDebtCount: 2}
+		if err != nil || !report.Passed || report.DebtDelta != want || len(report.BlockingDebt) != 0 {
+			t.Fatalf("debt-reducing deletion was blocked: %+v, %v", report, err)
+		}
+	})
+}
+
+func TestDebtReportsShardedAndInlineModules(t *testing.T) {
+	root := t.TempDir()
+	const firstShard = topology.LeavesDir + "/first.json"
+	const secondShard = topology.LeavesDir + "/second.json"
+	fixtures := map[string]string{
+		topology.DirJSONFile: `{"nodes":[{"id":"gateway","name":"Gateway","children":[
+			{"id":"access","name":"Access","children":[{"id":"mcp","name":"MCP"},{"id":"worker","name":"Worker"}]},
+			{"id":"data","name":"Data","kind":"store","children":[
+				{"id":"model-file","name":"Model file","kind":"file","code_anchors":[{"path":"model.txt"}]}]}]}]}`,
+		firstShard:   `{"parent":"mcp","nodes":[{"id":"entry","name":"Entry","kind":"file","code_anchors":[{"path":"entry.txt"},{"path":"shared.txt"}]}]}`,
+		secondShard:  `{"parent":"mcp","nodes":[{"id":"another","name":"Another leaf","kind":"file","code_anchors":[{"path":"shared.txt"}]}]}`,
+		"entry.txt":  "entry\n",
+		"model.txt":  "model\n",
+		"shared.txt": "shared\n",
+	}
+	var files []string
+	for name, data := range fixtures {
+		writeFixture(t, root, name, data)
+		files = append(files, name)
+	}
+	tree, err := topology.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, err := ScanDebt(t.Context(), root, tree, files)
+	if err != nil || len(base.Entries) != 0 {
+		t.Fatalf("anchors under one module must not overlap: %+v, %v", base.Entries, err)
+	}
+
+	const workerShard = topology.LeavesDir + "/worker.json"
+	writeFixture(t, root, workerShard, `{"parent":"worker","nodes":[{"id":"other","name":"Other leaf","kind":"file","code_anchors":[{"path":"shared.txt"}]}]}`)
+	changes := []worktree.Change{{Path: firstShard}, {Path: workerShard}, {Path: "model.txt"}, {Path: "shared.txt"}}
+	_, report, err := ReviewTopology(t.Context(), root, "candidate", tree, base, append(files, workerShard), changes, nil, nil)
+	if err != nil || report.Passed || !slices.Equal(report.TouchedModules, []string{"data", "mcp", "worker"}) ||
+		len(report.BlockingDebt) != 1 || report.BlockingDebt[0].Kind != "overlapping_owner" ||
+		report.BlockingDebt[0].Path != "shared.txt" {
+		t.Fatalf("module attribution: %+v, %v", report, err)
+	}
+
+	_, report, err = ReviewTopology(t.Context(), root, "shard-only", tree, base, append(files, workerShard),
+		[]worktree.Change{{Path: workerShard}}, nil, nil)
+	if err != nil || !slices.Equal(report.TouchedModules, []string{"worker"}) {
+		t.Fatalf("shard-only module attribution: %+v, %v", report, err)
+	}
+}
+
+func TestReportPassedUsesBlockingFindings(t *testing.T) {
+	for _, test := range []struct {
+		name, status string
+		hard         []string
+		debt         []DebtEntry
+		passed       bool
+	}{
+		{name: "advisory", status: "passed", passed: true},
+		{name: "hard error", status: "skipped", hard: []string{"structural error"}},
+		{name: "blocking debt", status: "skipped", debt: []DebtEntry{{Kind: "unowned_file"}}},
+		{name: "failed verification", status: "failed"},
+		{name: "approval required", status: "approval_required"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			report := Report{BlockingDebt: test.debt, VerifyStatus: test.status}
+			report.HardErrors = test.hard
+			report.Warn("out_of_scope_edit", "medium", "example.go", "A finding for review.")
+			report.ApplyDispositions(nil)
+			if report.Passed != test.passed || report.OpenWarningCount != 1+len(test.debt) {
+				t.Fatalf("unexpected report: %+v", report)
+			}
+		})
 	}
 }
 

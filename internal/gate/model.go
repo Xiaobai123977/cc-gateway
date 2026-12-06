@@ -99,7 +99,7 @@ func (r *Report) ApplyDispositions(dispositions map[string]WarningDisposition) {
 			r.OpenWarningCount++
 		}
 	}
-	r.Passed = len(r.HardErrors) == 0 && r.OpenWarningCount == 0 &&
+	r.Passed = len(r.HardErrors) == 0 && len(r.BlockingDebt) == 0 &&
 		r.VerifyStatus != "failed" && r.VerifyStatus != "approval_required"
 }
 

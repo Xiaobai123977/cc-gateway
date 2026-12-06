@@ -384,7 +384,7 @@ func TestOptionalShellChecksAndForceRerun(t *testing.T) {
 	check := func(wantCached bool) {
 		t.Helper()
 		report, err := m.Verify(ctx, task.ID, options)
-		if err != nil || report.Passed || report.VerifyStatus != "passed" || report.OpenWarningCount != 1 ||
+		if err != nil || !report.Passed || report.VerifyStatus != "passed" || report.OpenWarningCount != 1 ||
 			report.Warnings[0].Code != "verify_failed" || report.Cached != wantCached || len(report.VerifySteps) != 2 {
 			t.Fatalf("verification: %+v, %v", report, err)
 		}

@@ -62,7 +62,7 @@ func (m *Manager) Verify(ctx context.Context, id string, options VerifyOptions) 
 	}
 	if !report.CheckedAt.IsZero() {
 		status := reviewStatus(report)
-		if t.PRStatus == "merged" || t.PRStatus == "conflict" && report.Passed {
+		if t.PRStatus == "merged" || t.PRStatus == "conflict" && status == "gate_passed" {
 			status = t.PRStatus
 		}
 		m.saveReview(t, status, &report, diff.Conflict)
