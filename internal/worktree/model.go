@@ -56,7 +56,7 @@ type MergedFile struct {
 
 type MergedTree struct {
 	Dir, Hash string
-	Commit    string // Set when the candidate has no checkout.
+	Commit    string
 }
 
 type MergeChecks struct {

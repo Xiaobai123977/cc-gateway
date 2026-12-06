@@ -14,12 +14,6 @@
             "commitTopologyKey",
             "commitTopologyEntry",
             "commitTopologyCache"
-          ],
-          "lines": [
-            [
-              20,
-              161
-            ]
           ]
         }
       ]
@@ -34,12 +28,6 @@
           "symbols": [
             "TopologyView",
             "Manager.TopologyView"
-          ],
-          "lines": [
-            [
-              162,
-              243
-            ]
           ]
         }
       ]
@@ -60,12 +48,6 @@
             "reviewStatus",
             "Manager.applyDispositions",
             "DispositionRequest"
-          ],
-          "lines": [
-            [
-              262,
-              374
-            ]
           ]
         }
       ]
@@ -87,16 +69,6 @@
             "Manager.markCleaned",
             "Manager.Cleanup",
             "ReusedVerification"
-          ],
-          "lines": [
-            [
-              244,
-              261
-            ],
-            [
-              375,
-              572
-            ]
           ]
         }
       ]
@@ -136,6 +108,21 @@
             "Manager.checkReviewTree",
             "directoryState",
             "scanDirectory"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pr-manager-debt-cache",
+      "name": "提交债务缓存",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/manager/debt.go",
+          "symbols": [
+            "commitDebtEntry",
+            "commitDebtCache",
+            "Manager.commitDebt"
           ]
         }
       ]
@@ -239,6 +226,27 @@
       "layer": "control",
       "direction": "roundtrip",
       "label": "确认合并候选拓扑可以解析"
+    },
+    {
+      "from": "pr-manager-pr-review",
+      "to": "pr-manager-debt-cache",
+      "layer": "data",
+      "direction": "oneway",
+      "label": "按仓库及提交复用账本"
+    },
+    {
+      "from": "pr-manager-debt-cache",
+      "to": "git-worktree-commit-tree",
+      "layer": "data",
+      "direction": "oneway",
+      "label": "读取不可变提交树"
+    },
+    {
+      "from": "pr-manager-debt-cache",
+      "to": "drift-gate-gate-coverage",
+      "layer": "data",
+      "direction": "oneway",
+      "label": "扫描基准债务"
     }
   ]
 }

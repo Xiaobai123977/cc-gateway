@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -15,15 +14,14 @@ import (
 func TestTopologyIndexShallowDrilldownAndLookup(test *testing.T) {
 	const filename = "src/group.go"
 	tree := &Topology{
-		Granularity: "leaf",
 		Nodes: []Node{
-			{ID: "gateway", Name: "Gateway", Description: "private detail", Anchors: []Anchor{{Path: "src/**", Lines: [][2]int{{1, 9}}}}, Children: []Node{
+			{ID: "gateway", Name: "Gateway", Description: "private detail", Anchors: []Anchor{{Path: "src/**"}}, Children: []Node{
 				{ID: "groups", Name: "Groups", Constraints: []string{"preserve dispatch"}, Verify: &VerifySpec{Steps: []VerifyStep{{Name: "check", Argv: []string{"go", "test"}}}},
 					Anchors: []Anchor{{Path: "src/*.go", Symbols: []string{"TCPGroup.Listen"}}}, Children: []Node{
-						{ID: "listen", Name: "Listen method", Summary: "Dispatch requests", Anchors: []Anchor{{Path: filename, Symbols: []string{"TCPGroup.Listen"}, Lines: [][2]int{{5, 9}}}}},
-						{ID: "process", Name: "Process", Anchors: []Anchor{{Path: filename, Lines: [][2]int{{8, 8}}}}},
+						{ID: "listen", Name: "Listen method", Summary: "Dispatch requests", Anchors: []Anchor{{Path: filename, Symbols: []string{"TCPGroup.Listen"}}}},
+						{ID: "process", Name: "Process", Anchors: []Anchor{{Path: filename}}},
 					}},
-				{ID: "coarser", Name: "Coarser", Anchors: []Anchor{{Path: filename, Lines: [][2]int{{8, 8}}}}},
+				{ID: "coarser", Name: "Coarser", Anchors: []Anchor{{Path: filename}}},
 			}},
 			{ID: "peer", Name: "Peer"},
 		},
@@ -49,7 +47,7 @@ func TestTopologyIndexShallowDrilldownAndLookup(test *testing.T) {
 	}
 	shallow := query(QueryOptions{})
 	if shallow.Mode != "shallow" || shallow.Limit != 20 || shallow.Total != 2 || len(shallow.Nodes) != 2 || shallow.Truncated ||
-		*shallow.Stats != (IndexStats{Layout: "single_file", Granularity: "leaf", TotalNodes: 6, LeafNodes: 4, MaxDepth: 3, EdgeCount: 4, IndexedPaths: 3, IndexedSymbols: 2}) {
+		*shallow.Stats != (IndexStats{Layout: "directory", RootFile: DirJSONFile, TotalNodes: 6, LeafNodes: 4, MaxDepth: 3, EdgeCount: 4, IndexedPaths: 3, IndexedSymbols: 2}) {
 		test.Fatalf("unexpected shallow response: %+v", shallow)
 	}
 	if root := shallow.Nodes[0]; root.ID != "gateway" || !root.HasChildren || !root.Occupied || root.ChildCount != 2 || root.LeafCount != 3 || root.AnchorCount != 5 {
@@ -128,76 +126,10 @@ func TestTopologyIndexShallowDrilldownAndLookup(test *testing.T) {
 	if end := query(QueryOptions{Mode: "lookup", Symbol: "listen", Offset: math.MaxInt}); end.Total != 2 || len(end.Matches) != 0 || end.NextOffset != 0 {
 		test.Fatalf("lookup beyond last page: %+v", end)
 	}
-	if reads != 0 {
-		test.Fatalf("non-line queries read source %d times", reads)
-	}
 	owner := query(QueryOptions{Mode: "lookup", Path: filename, Line: 7})
-	if owner.Total != 1 || !slices.Equal(indexMatchIDs(owner.Matches), []string{"listen"}) || owner.Matches[0].MatchKind != "line" ||
-		owner.Matches[0].MatchedLines != [2]int{5, 9} || !slices.Equal(indexAncestorIDs(owner.Matches[0].Ancestors), []string{"gateway", "groups"}) || reads != 1 {
+	if owner.Total != 2 || !slices.Equal(indexMatchIDs(owner.Matches), []string{"listen", "process"}) || owner.Matches[0].MatchKind != "line" ||
+		owner.Matches[0].MatchedLines != [2]int{6, 9} || !slices.Equal(indexAncestorIDs(owner.Matches[0].Ancestors), []string{"gateway", "groups"}) {
 		test.Fatalf("explicit line query: %+v (reads %d)", owner, reads)
-	}
-	line := query(QueryOptions{Mode: "lookup", Path: filename, Line: 8})
-	if line.Total != 2 || reads != 2 || !slices.Equal(indexMatchIDs(line.Matches), []string{"listen", "process"}) ||
-		line.Matches[1].MatchedLines != [2]int{8, 8} {
-		test.Fatalf("overlapping line bindings: %+v (reads %d)", line, reads)
-	}
-}
-
-func TestTopologyIndexLineOwnership(test *testing.T) {
-	tree := &Topology{Granularity: "leaf", Nodes: []Node{{ID: "parent", Anchors: []Anchor{{Path: "src/"}}, Children: []Node{
-		{ID: "small", Anchors: []Anchor{{Path: "src/small.go"}}},
-		{ID: "large", Anchors: []Anchor{{Path: "src/**/large.go"}}},
-		{ID: "missing", Anchors: []Anchor{{Path: "src/missing.go"}}},
-		{ID: "explicit", Anchors: []Anchor{{Path: "src/missing.go", Lines: [][2]int{{1, 1}}}}},
-		{ID: "script", Anchors: []Anchor{{Path: "src/script.py", Symbols: []string{"work"}}}},
-	}}}}
-	loads := map[string]string{
-		"src/small.go":      "package main\n" + strings.Repeat("// comment\nvar _ = 1\n", 80),
-		"src/deep/large.go": "package main\n" + strings.Repeat("var _ = 1\n", 401),
-		"src/parent.go":     "package main\nvar _ = 1\n",
-		"src/script.py":     "def work():\n    return 1\n\noutside = 2\n",
-	}
-	loader := func(path string) (*Source, error) {
-		if data, ok := loads[path]; ok {
-			return ParseSource(path, []byte(data)), nil
-		}
-		return nil, os.ErrNotExist
-	}
-	idx := NewIndex(tree)
-	standard := *tree
-	standard.Granularity = ""
-	standardIdx := NewIndex(&standard)
-	for _, check := range []struct {
-		name, path string
-		line       int
-		index      *Index
-		id         string
-		span       [2]int
-		unreadable bool
-	}{
-		{"small leaf file", "src/small.go", 160, idx, "small", [2]int{1, 161}, false},
-		{"past small file", "src/small.go", 162, idx, "", [2]int{}, false},
-		{"large leaf file", "src/deep/large.go", 5, idx, "", [2]int{}, false},
-		{"bare container in leaf mode", "src/parent.go", 2, idx, "", [2]int{}, false},
-		{"bare container in standard mode", "src/parent.go", 2, standardIdx, "parent", [2]int{}, false},
-		{"large standard file", "src/deep/large.go", 5, standardIdx, "large", [2]int{}, false},
-		{"missing source cannot verify explicit span", "src/missing.go", 1, idx, "", [2]int{}, true},
-		{"symbol label on whole-file anchor", "src/script.py", 2, idx, "script", [2]int{1, 4}, false},
-		{"outside the labeled declaration", "src/script.py", 4, idx, "script", [2]int{1, 4}, false},
-	} {
-		test.Run(check.name, func(test *testing.T) {
-			result := runIndexQuery(test, check.index, QueryOptions{Mode: "lookup", Path: check.path, Line: check.line}, nil, loader)
-			if result.SourceUnavailable != check.unreadable {
-				test.Fatalf("unexpected source flag: %+v", result)
-			}
-			if check.id == "" {
-				if result.Total != 0 {
-					test.Fatalf("expected no line owner: %+v", result.Matches)
-				}
-			} else if result.Total != 1 || result.Matches[0].Node.ID != check.id || result.Matches[0].MatchedLines != check.span {
-				test.Fatalf("expected %s at %v; got %+v", check.id, check.span, result.Matches)
-			}
-		})
 	}
 }
 
@@ -259,32 +191,6 @@ func TestBatchNodeQueryBounds(t *testing.T) {
 	}
 }
 
-func TestTopologyIndexLineBounds(test *testing.T) {
-	const filename = "file.go"
-	idx := NewIndex(&Topology{Nodes: []Node{
-		{ID: "explicit", Anchors: []Anchor{{Path: filename, Lines: [][2]int{{1, 5}, {2, 2}, {6, 8}}}}},
-	}})
-	reads := 0
-	loader := func(path string) (*Source, error) {
-		reads++
-		return ParseSource(path, []byte("package main\nvar _ = 1\n")), nil
-	}
-	for _, line := range []int{1, 7} {
-		result := runIndexQuery(test, idx, QueryOptions{Mode: "lookup", Path: filename, Line: line}, nil, loader)
-		if result.Total != 0 || result.SourceUnavailable {
-			test.Fatalf("line %d matched an invalid explicit span: %+v", line, result.Matches)
-		}
-	}
-	valid := runIndexQuery(test, idx, QueryOptions{Mode: "lookup", Path: filename, Line: 2}, nil, loader)
-	if valid.Total != 1 || valid.Matches[0].MatchedLines != [2]int{2, 2} || reads != 3 {
-		test.Fatalf("valid span after an invalid one: %+v (%d source reads)", valid.Matches, reads)
-	}
-	offline := runIndexQuery(test, idx, QueryOptions{Mode: "lookup", Path: filename, Line: 7}, nil, nil)
-	if offline.Total != 1 || offline.Matches[0].MatchedLines != [2]int{6, 8} {
-		test.Fatalf("loader-free lookup should use declared spans: %+v", offline.Matches)
-	}
-}
-
 func TestLargeDeepTopologyLimits(test *testing.T) {
 	const spine = MaxDepth - 1
 	const leaves = 5000 - spine
@@ -299,7 +205,7 @@ func TestLargeDeepTopologyLimits(test *testing.T) {
 	for depth := spine - 1; depth >= 1; depth-- {
 		branch = Node{ID: fmt.Sprintf("layer-%02d", depth), Name: "Layer", Children: []Node{branch}}
 	}
-	tree := &Topology{Granularity: "leaf", Nodes: []Node{branch}, Edges: edges}
+	tree := &Topology{Nodes: []Node{branch}, Edges: edges}
 	if err := tree.Validate(); err != nil {
 		test.Fatal(err)
 	}
@@ -324,7 +230,6 @@ func TestTopologyIndexQueryBounds(test *testing.T) {
 	heavy := strings.Repeat("\x00<>&", 2000)
 	anchor := Anchor{Path: "src/" + strings.Repeat("<", 500), Note: heavy}
 	for number := range 30 {
-		anchor.Lines = append(anchor.Lines, [2]int{number + 1, number + 1})
 		anchor.Symbols = append(anchor.Symbols, fmt.Sprintf("large-%02d", number)+heavy)
 	}
 	anchor.Symbols = append(anchor.Symbols, "Type.Needle")
@@ -377,14 +282,10 @@ func TestTopologyIndexQueryBounds(test *testing.T) {
 			}
 		}
 	}
-	line := runIndexQuery(test, idx, QueryOptions{Mode: "lookup", Path: anchor.Path, Line: 30, Limit: 1}, nil, nil)
-	if len(line.Matches) != 1 || line.Matches[0].MatchedLines != [2]int{30, 30} || !slices.Contains(line.Matches[0].Anchor.Lines, [2]int{30, 30}) {
-		test.Fatal("line lookup lost the winning interval in a long anchor")
-	}
 }
 
 func TestNodeQueryBoundsLongShardPaths(t *testing.T) {
-	tree := &Topology{rootFile: DirJSONFile, Nodes: []Node{{ID: "root"}}}
+	tree := &Topology{Nodes: []Node{{ID: "root"}}}
 	paths := make([]string, 16)
 	for i := range paths {
 		paths[i] = LeavesDir + "/" + strings.Repeat("<", 400) + fmt.Sprintf("%d.json", i)

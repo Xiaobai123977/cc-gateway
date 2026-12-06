@@ -192,17 +192,17 @@ claude mcp add --transport http cc-gateway http://127.0.0.1:8765/mcp
 
 隔离任务需要本机装有 Git。缺少提交身份时，网关会为该次 Git 命令补上默认身份。给 `worker` 传 `isolate: true` 或绑定任意节点，网关会从当前主工作区的分支或显式指定的 `base_branch` 出发，在系统临时目录建一个 `cc-task/<task_id>`。`symlink_paths` 可以映射 `node_modules` 等未跟踪的依赖。链接指向共享内容，应按只读依赖使用。Windows 上建链接需要相应的系统权限。
 
-把架构骨架提交到 `.cc-topology/topology.json`，模块分片放进 `.cc-topology/leaves/`，用 `parent` 指向骨架节点。旧仓库仍可使用根目录的 `.cc-topology.json` 或 `.cc-topology.yaml`。锚点以仓库为根，用斜杠分隔。`*` 和 `?` 匹配一个路径段，`**` 可跨目录。 [骨架 Schema](schemas/topology.schema.json) · [分片 Schema](schemas/topology-shard.schema.json) · [单文件示例](examples/topology.example.json)
+把 JSON 架构骨架提交到 `.cc-topology/topology.json`，模块分片放进 `.cc-topology/leaves/`，用 `parent` 指向骨架节点。锚点以仓库为根，用斜杠分隔。`*` 和 `?` 匹配一个路径段，`**` 可跨目录。 [骨架 Schema](schemas/topology.schema.json) · [分片 Schema](schemas/topology-shard.schema.json) · [拓扑示例](examples/topology.example.json)
 
 在仪表盘点「拓扑」并输入仓库目录。只有合法拓扑加载成功时，当前浏览器才会在 localStorage 中新增或置顶仓库记录。点击最近仓库标签可重新加载，点击 × 可移除记录。
 
-拓扑以 `nodes` 声明卡片，以顶层 `edges` 记录核心运行时连线。仪表盘提供默认图例，旧仓库可通过已有的 `legend` 覆盖样式。用 `auxiliary_paths` 登记仓库外围文件。网关读取旧版文件时会在内存中转换节点类型与连线。
+拓扑以 `nodes` 声明卡片，在分片的 `edges` 中记录核心运行时连线。用 `auxiliary_paths` 登记仓库外围文件，用 `.cc-topology/dependencies.json` 记录外部依赖。
 
-设置 `"granularity": "leaf"` 可检查仓库文件及实质代码块的归属。浅层架构节点保留可读中文名称、摘要和真实业务连线。默认用路径锚点整文件认领不超过 400 实质行的源码，超限文件用从 1 起算的闭区间 `lines: [[start, end]]`。可用 `symbols` 添加检索标签，在顶层用 `whole_file_line_limit` 调整阈值，范围为 80 到 2000。省略 `granularity` 则维持标准诊断。
+用路径锚点声明文件归属，用 `symbols` 指明节点涉及的源码声明。精确文件锚点的当前行区间由 `topology` 节点详情和反查实时计算。按具体路径反查时，也会定位命中通配锚点的符号。
 
 首次建图前运行 `worker topology --mode schema` 可获取契约与示例。调用 `topology` 时可一次查询最多 16 个节点的生效验收步骤、实测探针和继承依赖。
 
-拓扑诊断提示链路断头、悬空引用和未覆盖的配套文件等问题。实测记录写入 `.cc-topology/probe.json`，单文件布局使用 `.cc-probe.json`。在 `nodes` 下按节点 ID 保存状态和备注，仪表盘会叠加展示。 [台账 Schema](./schemas/probe.schema.json)
+拓扑诊断提示链路断头、悬空引用和未覆盖的配套文件等问题。实测记录写入 `.cc-topology/probe.json`，在 `nodes` 下按节点 ID 保存状态和备注，仪表盘会叠加展示。 [台账 Schema](./schemas/probe.schema.json)
 
 画布一次展示一层并自动聚合跨子树连线。用「下钻」和面包屑切换层级，点击汇总边查看底层连线。节点血缘高亮沿开启的图层追踪。拖动节点后的坐标和批注分别按仓库保存在当前浏览器，可在批注篮中定位、删除和复制。把导出的语义坐标交给加载了 [cc-orchestrator Skill](skills/cc-orchestrator/SKILL.md) 的主 Agent，即可按拓扑契约定位代码。
 
@@ -210,7 +210,7 @@ claude mcp add --transport http cc-gateway http://127.0.0.1:8765/mcp
 
 隔离子任务通过 `CC_GATEWAY_BIN` 调用本地 CLI，跨界编辑时可用 `worker explain --file PATH --reason REASON` 登记原因后重试。两种任务都可用 `worker explain --warning ID --reason REASON` 解释告警，并在结束前运行 `worker submit`。非隔离任务也有轮次工作证，执行相同的拓扑和锚点检查，但不安装文件范围 Hook，也不在仓库中写入配置。首次建图可直接用 `verify` 复核并批准，无须合入。
 
-子任务用 `"$CC_GATEWAY_BIN" worker topology --mode lookup --path internal/topology/index.go --line 59` 反查归属，或用 `worker topology --mode coverage` 配合 `--limit`、`--offset` 分页找缺口。查询固定在当前轮次的工作树。`verify`、`merge` 与 `worker submit` 展示待处理告警总数和有界预览；全部告警仍可在仪表盘查看。
+子任务用 `"$CC_GATEWAY_BIN" worker topology --mode lookup --path internal/topology/index.go --line 59` 反查归属，或用 `worker topology --mode coverage` 配合 `--limit`、`--offset` 分页查债务。`verify` 和 `merge` 返回债务增减与阻断项预览。新增债务和改动文件上的残留债务会阻断提交与合入。更改验收步骤或关闭继承时，需要在 `verify` 中批准当前 `tree_hash`。
 
 合入要求目标分支工作区干净。Git 预检会高亮代码和拓扑里的冲突，实际合并遇到冲突时会回滚目标工作区。使用 `--history` 可在进程重启后恢复任务和处置记录。
 

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -53,18 +54,59 @@ func CombineVerifyPlans(plans ...[]VerifyStep) ([]VerifyStep, error) {
 
 const MaxVerifySteps = 24
 
+// VerifyPlansChanged compares normalized verification policy at the root and by node ID.
+func VerifyPlansChanged(original, candidate *Topology) bool {
+	type policy struct {
+		inherit bool
+		steps   []VerifyStep
+	}
+	plans := func(tree *Topology) map[string]policy {
+		out := make(map[string]policy)
+		add := func(id string, spec *VerifySpec) {
+			if spec == nil {
+				return
+			}
+			inherit := spec.InheritRoot == nil || *spec.InheritRoot
+			if !inherit || len(spec.Steps) != 0 {
+				out[id] = policy{inherit, spec.Steps}
+			}
+		}
+		if tree != nil {
+			add("", tree.Verify)
+			for id, node := range tree.index() {
+				add(id, node.Verify)
+			}
+		}
+		return out
+	}
+	before, after := plans(original), plans(candidate)
+	if len(before) != len(after) {
+		return true
+	}
+	for id, old := range before {
+		next, exists := after[id]
+		if !exists || old.inherit != next.inherit || !slices.EqualFunc(old.steps, next.steps, func(a, b VerifyStep) bool {
+			return a.Name == b.Name && a.CommandKey() == b.CommandKey() &&
+				a.Timeout() == b.Timeout() && a.IsRequired() == b.IsRequired()
+		}) {
+			return true
+		}
+	}
+	return false
+}
+
 type VerifySpec struct {
-	InheritRoot *bool        `json:"inherit_root,omitempty" yaml:"inherit_root"`
-	Steps       []VerifyStep `json:"steps" yaml:"steps"`
+	InheritRoot *bool        `json:"inherit_root,omitempty"`
+	Steps       []VerifyStep `json:"steps"`
 }
 
 type VerifyStep struct {
-	Name       string   `json:"name" yaml:"name"`
-	Command    string   `json:"command,omitempty" yaml:"command"`
-	Argv       []string `json:"argv,omitempty" yaml:"argv"`
-	WorkdirRel string   `json:"workdir_rel,omitempty" yaml:"workdir_rel"`
-	TimeoutSec *int     `json:"timeout_sec,omitempty" yaml:"timeout_sec"`
-	Required   *bool    `json:"required,omitempty" yaml:"required"`
+	Name       string   `json:"name"`
+	Command    string   `json:"command,omitempty"`
+	Argv       []string `json:"argv,omitempty"`
+	WorkdirRel string   `json:"workdir_rel,omitempty"`
+	TimeoutSec *int     `json:"timeout_sec,omitempty"`
+	Required   *bool    `json:"required,omitempty"`
 }
 
 // CommandKey identifies the exact invocation independent of its display name.
@@ -105,7 +147,7 @@ func ValidateVerifySteps(steps []VerifyStep) error {
 		if blank(s.Name) || len(s.Name) > 160 || strings.ContainsAny(s.Name, "\x00\r\n") {
 			return fmt.Errorf("%s requires a nonempty single-line name of at most 160 bytes", prefix)
 		}
-		if (s.Command != "") == (s.Argv != nil) || s.Command != "" && (blank(s.Command) || strings.ContainsRune(s.Command, 0)) {
+		if (s.Command != "") == (s.Argv != nil) || s.Command != "" && (blank(s.Command) || strings.ContainsAny(s.Command, "\x00\r\n")) {
 			return fmt.Errorf("%s requires exactly one valid command or argv", prefix)
 		}
 		if s.Argv != nil {

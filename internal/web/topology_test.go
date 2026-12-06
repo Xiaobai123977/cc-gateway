@@ -64,7 +64,10 @@ func TestTopologyHTTPDepthAndValidation(t *testing.T) {
 		{ID: "b", Name: "B", Kind: "store", Description: "B data"},
 	})
 	load(invalid, "", false)
-	if err := os.WriteFile(filepath.Join(invalid, topology.JSONFile), []byte(`{"nodes":{}}`), 0o600); err != nil {
+	if err := os.MkdirAll(filepath.Join(invalid, topology.Dir), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(invalid, topology.DirJSONFile), []byte(`{"nodes":{}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	load(invalid, "&full=1", false)
@@ -108,17 +111,19 @@ func writeTopology(t *testing.T, dir string, nodes []topology.Node) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, topology.JSONFile), data, 0o600); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, topology.Dir), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, topology.DirJSONFile), data, 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestTopologyHTTPProbeOverlayAndDefaultLegend(t *testing.T) {
 	dir := newTopologyRepo(t)
-	inline := &topology.ProbeSpec{Status: "unprobeable", Note: "legacy leaf note"}
 	writeTopology(t, dir, []topology.Node{
 		{ID: "parent", Name: "Parent", Kind: "service", Summary: "Holds a test node", Children: []topology.Node{
-			{ID: "leaf", Name: "Leaf", Kind: "store", Summary: "Stores values", Probe: inline},
+			{ID: "leaf", Name: "Leaf", Kind: "store", Summary: "Stores values"},
 		}},
 	})
 	tasks, err := manager.New(nil, "", "")
@@ -140,8 +145,8 @@ func TestTopologyHTTPProbeOverlayAndDefaultLegend(t *testing.T) {
 		return view
 	}
 	before := load("")
-	if got := before.Nodes[0].Children[0].Probe; got == nil || *got != *inline {
-		t.Fatalf("inline probe: %+v", got)
+	if got := before.Nodes[0].Children[0].Probe; got != nil {
+		t.Fatalf("unexpected probe: %+v", got)
 	}
 	for _, kind := range []string{"service", "store", "external"} {
 		if style := before.Legend.NodeKinds[kind]; style.Label == "" || style.Color == "" || style.Shape == "" {
@@ -154,7 +159,7 @@ func TestTopologyHTTPProbeOverlayAndDefaultLegend(t *testing.T) {
 			t.Fatalf("missing default layer %s: %+v", layer, style)
 		}
 	}
-	sidecar := filepath.Join(dir, topology.ProbeJSONFile)
+	sidecar := filepath.Join(dir, topology.DirProbeJSONFile)
 	if err := os.WriteFile(sidecar, []byte(`{"nodes":{"parent":{"status":"probed","note":"sidecar parent note"},"leaf":{"status":"pending","note":"invalid overlay"}}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -162,16 +167,15 @@ func TestTopologyHTTPProbeOverlayAndDefaultLegend(t *testing.T) {
 	if got := root.Nodes[0].Probe; got == nil || got.Status != "probed" || got.Note != "sidecar parent note" {
 		t.Fatalf("sidecar note: %+v", got)
 	}
-	if got := load("leaf").Node.Probe; got == nil || *got != *inline {
-		t.Fatalf("invalid entry replaced inline probe: %+v", got)
+	if got := load("leaf").Node.Probe; got != nil {
+		t.Fatalf("invalid probe entry was shown: %+v", got)
 	}
 	tree, err := topology.Load(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	contract, prompt, _, err := tree.BuildTaskContext([]string{"parent"}, 0)
-	if err != nil || contract.Node.Probe != nil || contract.Node.Children[0].Probe != nil ||
-		strings.Contains(prompt, "sidecar parent note") || strings.Contains(prompt, inline.Note) {
+	if err != nil || strings.Contains(prompt, "sidecar parent note") {
 		t.Fatalf("probe leaked into agent data: %+v, %s, %v", contract, prompt, err)
 	}
 	if err := os.WriteFile(sidecar, []byte(`{"nodes":{"leaf":{"status":"probed","note":"sidecar leaf note"}}}`), 0600); err != nil {
@@ -183,8 +187,8 @@ func TestTopologyHTTPProbeOverlayAndDefaultLegend(t *testing.T) {
 	if err := os.WriteFile(sidecar, []byte("invalid json"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if got := load("leaf").Node.Probe; got == nil || *got != *inline {
-		t.Fatalf("invalid sidecar replaced inline probe: %+v", got)
+	if got := load("leaf").Node.Probe; got != nil {
+		t.Fatalf("invalid probe document was shown: %+v", got)
 	}
 }
 
@@ -204,7 +208,10 @@ func TestTopologyHTTPProjection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, topology.JSONFile), data, 0o600); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, topology.Dir), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, topology.DirJSONFile), data, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	tasks, err := manager.New(nil, "", "")
@@ -246,8 +253,8 @@ func TestDirectoryTopologyHTTPNavigationAndSearch(t *testing.T) {
 		t.Fatal(err)
 	}
 	for file, data := range map[string]string{
-		topology.DirJSONFile:                `{"granularity":"leaf","nodes":[{"id":"root","name":"Root","summary":"Architecture","children":[{"id":"module","name":"Module","summary":"Implementation"}]},{"id":"peer","name":"Peer","kind":"external","summary":"Client"}]}`,
-		topology.LeavesDir + "/module.json": `{"parent":"module","nodes":[{"id":"leaf","name":"CompilePath","kind":"symbol","code_anchors":[{"path":"source.go","symbols":["CompilePath"],"lines":[[3,3]]}]}],"edges":[{"from":"peer","to":"leaf","direction":"roundtrip"}]}`,
+		topology.DirJSONFile:                `{"nodes":[{"id":"root","name":"Root","summary":"Architecture","children":[{"id":"module","name":"Module","summary":"Implementation"}]},{"id":"peer","name":"Peer","kind":"external","summary":"Client"}]}`,
+		topology.LeavesDir + "/module.json": `{"parent":"module","nodes":[{"id":"leaf","name":"CompilePath","kind":"symbol","code_anchors":[{"path":"source.go","symbols":["CompilePath"]}]}],"edges":[{"from":"peer","to":"leaf","direction":"roundtrip"}]}`,
 		topology.DirProbeJSONFile:           `{"nodes":{"leaf":{"status":"probed","note":"directory probe"}}}`,
 		topology.DirDepsJSONFile: `{"dependencies":[` +
 			`{"id":"go","kind":"runtime","name":"go","version":"1.25.0"},` +
@@ -291,7 +298,7 @@ func TestDirectoryTopologyHTTPNavigationAndSearch(t *testing.T) {
 	}
 	var root manager.TopologyView
 	get("/api/topology", "&depth=1", &root)
-	if root.Layout != "directory" || root.Granularity != "leaf" || root.ShardCount != 1 ||
+	if root.Layout != "directory" || root.ShardCount != 1 ||
 		len(root.Nodes) != 2 || root.Nodes[0].ChildCount != 1 || root.Nodes[0].LeafCount != 1 ||
 		root.Nodes[0].Isolated || len(root.Nodes[0].Children) != 0 || root.Nodes[0].SourceFile != topology.DirJSONFile ||
 		len(root.Nodes[0].Shards) != 1 ||

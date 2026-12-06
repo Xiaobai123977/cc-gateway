@@ -20,11 +20,16 @@ import (
 
 func TestMCPTopologyToolAndWorkerCLI(t *testing.T) {
 	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, topology.Dir), 0700); err != nil {
+		t.Fatal(err)
+	}
 	for name, data := range map[string]string{
-		topology.JSONFile:      `{"granularity":"leaf","nodes":[{"id":"server","name":"Server","description":"not part of the shallow response","children":[{"id":"listen","name":"Listen","summary":"Accepts connections","code_anchors":[{"path":"server.go","symbols":["Server.Listen"]}]},{"id":"store","name":"Store","summary":"Persists records"}]}],"dependencies":[{"id":"go","kind":"runtime","name":"go","version":"1.25.0"},{"id":"sdk","kind":"library","name":"github.com/modelcontextprotocol/go-sdk","version":"v1.8.0","manifest":"go.mod","consumers":["listen"]},{"id":"user32","kind":"native_lib","name":"user32.dll","platforms":["windows"],"probeability":"platform_only","consumers":["server"]},{"id":"git","kind":"cli","name":"git","consumers":["store"]}]}`,
-		"server.go":            "package fixture\n\ntype Server struct{}\n\nfunc (Server) Listen() {}\n",
-		"notes.txt":            "This file has no owner.\n",
-		topology.ProbeJSONFile: `{"nodes":{"listen":{"status":"probed","note":"Accepted a local test connection"}}}`,
+		topology.DirJSONFile:      `{"auxiliary_paths":["go.mod"],"nodes":[{"id":"server","name":"Server","description":"not part of the shallow response","children":[{"id":"listen","name":"Listen","summary":"Accepts connections","meta":{"entry":true},"code_anchors":[{"path":"server.go","symbols":["Server.Listen"]}]},{"id":"store","name":"Store","summary":"Persists records"}]}]}`,
+		topology.DirDepsJSONFile:  `{"dependencies":[{"id":"go","kind":"runtime","name":"go","version":"1.25.0"},{"id":"sdk","kind":"library","name":"github.com/modelcontextprotocol/go-sdk","version":"v1.8.0","manifest":"go.mod","consumers":["listen"]},{"id":"user32","kind":"native_lib","name":"user32.dll","platforms":["windows"],"probeability":"platform_only","consumers":["server"]},{"id":"git","kind":"cli","name":"git","consumers":["store"]}]}`,
+		"server.go":               "package fixture\n\ntype Server struct{}\n\nfunc (Server) Listen() {}\n",
+		"go.mod":                  "module fixture\n",
+		"notes.txt":               "This file has no owner.\n",
+		topology.DirProbeJSONFile: `{"nodes":{"listen":{"status":"probed","note":"Accepted a local test connection"}}}`,
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0600); err != nil {
 			t.Fatal(err)
@@ -100,7 +105,7 @@ func TestMCPTopologyToolAndWorkerCLI(t *testing.T) {
 		}
 	}
 	data := query(map[string]any{}, &shallow)
-	if shallow.Mode != "shallow" || shallow.Stats.Granularity != "leaf" || shallow.Stats.TotalNodes != 3 ||
+	if shallow.Mode != "shallow" || shallow.Stats.TotalNodes != 3 ||
 		len(shallow.Nodes) != 1 || shallow.Nodes[0].ID != "server" || !shallow.Nodes[0].HasChildren {
 		t.Fatalf("default query: %s", data)
 	}
@@ -140,7 +145,7 @@ func TestMCPTopologyToolAndWorkerCLI(t *testing.T) {
 	data = query(map[string]any{"mode": "deps"}, &allDeps)
 	if allDeps.Mode != "deps" || allDeps.Total != 4 || len(allDeps.Dependencies) != 4 ||
 		!slices.Equal(dependencyViewIDs(allDeps.Dependencies), []string{"go", "user32", "sdk", "git"}) ||
-		allDeps.Dependencies[0].SourceFile != topology.JSONFile ||
+		allDeps.Dependencies[0].SourceFile != topology.DirDepsJSONFile ||
 		allDeps.DepsByKind["runtime"] != 1 || allDeps.DepsByKind["native_lib"] != 1 ||
 		allDeps.DepsByKind["library"] != 1 || allDeps.DepsByKind["cli"] != 1 ||
 		len(allDeps.Dependencies[1].ConsumerNodes) != 1 || allDeps.Dependencies[1].ConsumerNodes[0].ID != "server" {
@@ -189,8 +194,8 @@ func TestMCPTopologyToolAndWorkerCLI(t *testing.T) {
 	for offset := range 2 {
 		var out manager.TopologyQueryResult
 		data := query(map[string]any{"mode": "coverage", "limit": 1, "offset": offset}, &out)
-		if out.Mode != "coverage" || out.Coverage == nil || out.Coverage.Granularity != "leaf" || out.Coverage.UnownedFiles != 1 ||
-			out.Coverage.UnownedBlocks != 0 || out.Coverage.Total != 1 || out.Coverage.Offset != offset || len(out.Coverage.Gaps) != 1-offset ||
+		if out.Mode != "coverage" || out.Coverage == nil || out.Coverage.UnownedFiles != 1 ||
+			out.Coverage.Total != 1 || out.Coverage.Offset != offset || len(out.Coverage.Gaps) != 1-offset ||
 			out.Coverage.NextOffset != 0 {
 			t.Fatalf("coverage page %d: %s", offset, data)
 		}

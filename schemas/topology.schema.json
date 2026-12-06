@@ -1,28 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "cc-gateway topology",
-  "description": "Store the architecture skeleton at .cc-topology/topology.json and code leaves in .cc-topology/leaves/. Legacy root topology files remain supported.",
+  "description": "Store the architecture skeleton at .cc-topology/topology.json and code leaves under .cc-topology/leaves/.",
   "type": "object",
   "additionalProperties": false,
   "required": [
     "nodes"
   ],
   "properties": {
-    "granularity": {
-      "enum": ["standard", "leaf"],
-      "default": "standard"
-    },
-    "whole_file_line_limit": {
-      "description": "Maximum substantive lines for a leaf anchor to claim an entire source file by path.",
-      "type": "integer",
-      "minimum": 80,
-      "maximum": 2000,
-      "default": 400
-    },
-    "legend": {
-      "description": "可选的旧版画布样式覆盖，仅供仪表盘使用。省略时使用面板默认图例。",
-      "$ref": "#/$defs/legend"
-    },
     "nodes": {
       "type": "array",
       "items": {
@@ -44,14 +29,6 @@
       "items": {
         "$ref": "#/$defs/text"
       }
-    },
-    "dependencies": {
-      "description": "可选的运行环境与外部依赖清单。目录布局建议放在 .cc-topology/dependencies.json，单文件布局可内联；两种声明不能同时出现。",
-      "type": "array",
-      "maxItems": 4096,
-      "items": {
-        "$ref": "#/$defs/dependency"
-      }
     }
   },
   "$defs": {
@@ -59,69 +36,6 @@
       "type": "string",
       "minLength": 1,
       "pattern": "\\S"
-    },
-    "legend": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "node_kinds": {
-          "type": "object",
-          "additionalProperties": {
-            "$ref": "#/$defs/node_kind"
-          }
-        },
-        "edge_layers": {
-          "type": "object",
-          "additionalProperties": {
-            "$ref": "#/$defs/edge_layer"
-          }
-        }
-      }
-    },
-    "node_kind": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "label": {
-          "type": "string"
-        },
-        "color": {
-          "type": "string"
-        },
-        "shape": {
-          "enum": [
-            "rect",
-            "cylinder",
-            "dashed",
-            "pill"
-          ],
-          "default": "rect"
-        }
-      }
-    },
-    "edge_layer": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "label": {
-          "type": "string"
-        },
-        "color": {
-          "type": "string"
-        },
-        "style": {
-          "enum": [
-            "solid",
-            "dashed",
-            "dotted"
-          ],
-          "default": "solid"
-        },
-        "default_visible": {
-          "type": "boolean",
-          "default": true
-        }
-      }
     },
     "node": {
       "type": "object",
@@ -156,10 +70,6 @@
         "meta": {
           "type": "object"
         },
-        "probe": {
-          "description": "可选的旧版内联实测记录。目录式拓扑的新记录请写入 .cc-topology/probe.json。",
-          "$ref": "#/$defs/probe"
-        },
         "code_anchors": {
           "type": "array",
           "items": {
@@ -181,10 +91,16 @@
       "type": "object",
       "description": "声明动态边界的真实探测结果或无法实测的具体原因。",
       "additionalProperties": false,
-      "required": ["status", "note"],
+      "required": [
+        "status",
+        "note"
+      ],
       "properties": {
         "status": {
-          "enum": ["probed", "unprobeable"],
+          "enum": [
+            "probed",
+            "unprobeable"
+          ],
           "description": "probed 表示已实测，unprobeable 表示受环境、权限或副作用限制无法实测。"
         },
         "note": {
@@ -248,20 +164,10 @@
           "pattern": "^(?!.*(?:^|/)(?:\\.{1,2}|\\.[gG][iI][tT])(?:/|$))[^/\\\\:\r\n]+(?:/[^/\\\\:\r\n]+)*/?$"
         },
         "symbols": {
-          "description": "Optional search tags for symbol lookup.",
+          "description": "Source declaration names. Queries project their current line ranges from the source.",
           "type": "array",
           "items": {
             "type": "string"
-          }
-        },
-        "lines": {
-          "description": "Explicit inclusive ranges of physical line numbers.",
-          "type": "array",
-          "items": {
-            "type": "array",
-            "minItems": 2,
-            "maxItems": 2,
-            "items": {"type": "integer", "minimum": 1}
           }
         },
         "note": {
@@ -284,7 +190,14 @@
           "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
         },
         "kind": {
-          "enum": ["runtime", "native_lib", "library", "cli", "service", "env"]
+          "enum": [
+            "runtime",
+            "native_lib",
+            "library",
+            "cli",
+            "service",
+            "env"
+          ]
         },
         "name": {
           "$ref": "#/$defs/text"
@@ -294,7 +207,12 @@
           "maxLength": 256
         },
         "phase": {
-          "enum": ["runtime", "build", "dev", "both"]
+          "enum": [
+            "runtime",
+            "build",
+            "dev",
+            "both"
+          ]
         },
         "platforms": {
           "type": "array",
@@ -323,7 +241,12 @@
           }
         },
         "probeability": {
-          "enum": ["local", "platform_only", "external_required", "mock_only"]
+          "enum": [
+            "local",
+            "platform_only",
+            "external_required",
+            "mock_only"
+          ]
         },
         "note": {
           "type": "string",
@@ -377,7 +300,7 @@
         },
         "command": {
           "$ref": "#/$defs/text",
-          "pattern": "^[^\\u0000]+$"
+          "pattern": "^[^\\r\\n]*$"
         },
         "argv": {
           "type": "array",

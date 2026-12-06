@@ -87,7 +87,8 @@
             "checkPaths",
             "previewMerge",
             "patch",
-            "diffLines"
+            "Git.ChangedFiles",
+            "linkStaysWithin"
           ]
         }
       ]
@@ -127,6 +128,27 @@
             "Git.excludeWorkerSettings",
             "workerSettingsDir",
             "checkIgnoredWorkerFiles"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "git-worktree-commit-tree",
+      "name": "Git 提交树批读",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/worktree/commit_tree.go",
+          "symbols": [
+            "CommitTree",
+            "commitEntry",
+            "CommitTree.Files",
+            "CommitTree.ListDir",
+            "CommitTree.Lstat",
+            "CommitTree.ReadFile",
+            "CommitTree.startBatch",
+            "CommitTree.Close",
+            "Git.OpenCommitTree"
           ]
         }
       ]

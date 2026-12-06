@@ -116,10 +116,6 @@ func NewIndex(tree *Topology) *Index {
 		return leafCount, anchorCount
 	}
 	leaves, _ := walk(tree.Nodes, -1, 1, -1)
-	granularity := "standard"
-	if tree.IsLeafGranularity() {
-		granularity = "leaf"
-	}
 	shards := 0
 	for _, file := range tree.sourceFiles {
 		if IsShardFile(file) {
@@ -127,10 +123,10 @@ func NewIndex(tree *Topology) *Index {
 		}
 	}
 	idx.stats = IndexStats{
-		Layout: tree.Layout(), RootFile: tree.RootFile(), ShardCount: shards,
-		Granularity: granularity, TotalNodes: len(idx.nodes), LeafNodes: leaves, MaxDepth: len(idx.levels),
+		Layout: "directory", RootFile: DirJSONFile, ShardCount: shards,
+		TotalNodes: len(idx.nodes), LeafNodes: leaves, MaxDepth: len(idx.levels),
 		EdgeCount: len(tree.Edges), IndexedPaths: len(idx.ByPath) + len(patterns), IndexedSymbols: len(idx.BySymbol),
-		DepsFile: tree.DepsFile(), DependencyCount: len(tree.Dependencies),
+		DepsFile: idx.depsSource(), DependencyCount: len(tree.Dependencies),
 	}
 	idx.indexDependencies()
 	idx.indexEdges()
@@ -255,7 +251,7 @@ func (idx *Index) ViewDiagnostics(root, id string, depth int) []Diagnostic {
 	inView := func(pos int) bool { return start <= pos && pos < end && idx.nodes[pos].depth <= lastDepth }
 	out := make([]Diagnostic, 0, len(idx.diagnostics))
 	for _, diagnostic := range idx.diagnostics {
-		if pos := idx.position(diagnostic.NodeID); idx.tree.IsLeafGranularity() && depth != MaxDepth && pos >= 0 && !inView(pos) {
+		if pos := idx.position(diagnostic.NodeID); depth != MaxDepth && pos >= 0 && !inView(pos) {
 			continue
 		}
 		out = append(out, diagnostic)

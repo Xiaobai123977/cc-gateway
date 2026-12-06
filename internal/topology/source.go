@@ -1,14 +1,16 @@
 package topology
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"path"
 	"regexp"
 	"strings"
 )
 
 type Source struct {
-	Lines        []string
-	Substantive  []bool
+	LineCount    int
 	declarations []sourceDeclaration
 }
 
@@ -19,7 +21,7 @@ type sourceDeclaration struct {
 
 func IsSourcePath(name string) bool {
 	switch strings.ToLower(path.Ext(name)) {
-	case ".go", ".ts", ".tsx", ".js", ".jsx", ".py", ".rs", ".java", ".c", ".cc", ".cpp", ".h", ".hpp", ".sh", ".ps1":
+	case ".go", ".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs", ".py", ".rs":
 		return true
 	default:
 		return false
@@ -31,25 +33,88 @@ func ParseSource(name string, data []byte) *Source {
 	if len(data) == 0 {
 		return source
 	}
-	source.Lines = strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
-	for index, line := range source.Lines {
-		source.Lines[index] = strings.TrimSuffix(line, "\r")
-	}
-	source.Substantive = make([]bool, len(source.Lines))
-	if IsSourcePath(name) {
-		source.classifyText(strings.ToLower(path.Ext(name)))
+	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	source.LineCount = len(lines)
+	extension := strings.ToLower(path.Ext(name))
+	switch {
+	case extension == ".go":
+		source.parseGo(name, data)
+	case IsSourcePath(name):
+		source.parseText(extension, lines)
 	}
 	return source
 }
 
-func (s *Source) SubstantiveLineCount() int {
-	count := 0
-	for _, substantive := range s.Substantive {
-		if substantive {
-			count++
+func (s *Source) SymbolSpans(name string) [][2]int {
+	var spans [][2]int
+	for _, declaration := range s.declarations {
+		if declaration.name == name {
+			spans = append(spans, declaration.span)
 		}
 	}
-	return count
+	return spans
+}
+
+func (s *Source) HasSymbol(name string) bool {
+	for _, declaration := range s.declarations {
+		if declaration.name == name {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Source) parseGo(name string, data []byte) {
+	positions := token.NewFileSet()
+	file, err := parser.ParseFile(positions, name, data, parser.SkipObjectResolution)
+	if err != nil {
+		return
+	}
+	add := func(name string, node ast.Node) {
+		if name != "_" {
+			s.declarations = append(s.declarations, sourceDeclaration{
+				name: name,
+				span: [2]int{positions.PositionFor(node.Pos(), false).Line, positions.PositionFor(node.End()-1, false).Line},
+			})
+		}
+	}
+	for _, declaration := range file.Decls {
+		switch decl := declaration.(type) {
+		case *ast.FuncDecl:
+			name := decl.Name.Name
+			add(name, decl)
+			if decl.Recv != nil && len(decl.Recv.List) != 0 {
+				receiver := ast.Unparen(decl.Recv.List[0].Type)
+				if pointer, ok := receiver.(*ast.StarExpr); ok {
+					receiver = ast.Unparen(pointer.X)
+				}
+				switch indexed := receiver.(type) {
+				case *ast.IndexExpr:
+					receiver = indexed.X
+				case *ast.IndexListExpr:
+					receiver = indexed.X
+				}
+				if identifier, ok := receiver.(*ast.Ident); ok {
+					add(identifier.Name+"."+name, decl)
+				}
+			}
+		case *ast.GenDecl:
+			for _, spec := range decl.Specs {
+				var span ast.Node = spec
+				if !decl.Lparen.IsValid() {
+					span = decl
+				}
+				switch spec := spec.(type) {
+				case *ast.TypeSpec:
+					add(spec.Name.Name, span)
+				case *ast.ValueSpec:
+					for _, name := range spec.Names {
+						add(name.Name, span)
+					}
+				}
+			}
+		}
+	}
 }
 
 // SymbolAt returns a best-effort declaration hint for a physical line.
@@ -64,55 +129,22 @@ func (s *Source) SymbolAt(line int) string {
 }
 
 var textDeclarations = regexp.MustCompile(`^\s*(?:(?:export|default|pub(?:\([^)]*\))?|async|unsafe|declare|abstract|public|private|protected|static|final)\s+)*(?:func\s+(?:\([^)]*\)\s*)?|(?:function|fn|def|class|struct|type|interface|enum|trait|const|let|var)\s+)([\pL_$][\pL\pN_$-]*)`)
-var shellFunction = regexp.MustCompile(`^\s*([\pL_][\pL\pN_-]*)\s*\(\s*\)`)
-var typedFunction = regexp.MustCompile(`^\s*(?:[\pL_][\pL\pN_:<>,*&\[\]]*\s+)+([\pL_][\pL\pN_]*)\s*\(`)
-var structureLine = regexp.MustCompile(`^(?:[({\[]|(?:[)}\]]\s*)+[;,]?|;)$`)
-var goPackageLine = regexp.MustCompile(`^package\s+[\pL_][\pL\pN_]*\s*;?$`)
-var goImportLine = regexp.MustCompile(`^import\b\s*(?:(?:[\pL_][\pL\pN_]*|\.)\s*)?"\s*;?$`)
-var goImportBlock = regexp.MustCompile(`^import\s*\(`)
 var rustLifetime = regexp.MustCompile(`^'[\pL_][\pL\pN_]*(?:[^\pL\pN_']|$)`)
 
-func (s *Source) classifyText(extension string) {
+func (s *Source) parseText(extension string, lines []string) {
 	mask := sourceMask{comment: "//", blockStart: "/*", blockEnd: "*/"}
 	switch extension {
-	case ".go":
-		mask.rawBacktick = true
 	case ".rs":
 		mask.rust = true
-	case ".py", ".sh":
-		mask = sourceMask{comment: "#", python: extension == ".py", shell: extension == ".sh"}
-	case ".ps1":
-		mask = sourceMask{comment: "#", blockStart: "<#", blockEnd: "#>"}
+	case ".py":
+		mask = sourceMask{comment: "#", python: true}
 	}
-	code := make([]string, len(s.Lines))
-	inImportBlock := false
-	for index, line := range s.Lines {
-		cleaned := mask.clean(line)
-		trimmed := strings.TrimSpace(cleaned)
-		if extension == ".go" {
-			switch {
-			case inImportBlock || goImportBlock.MatchString(trimmed):
-				_, suffix, closed := strings.Cut(trimmed, ")")
-				inImportBlock = !closed
-				cleaned = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(suffix), ";"))
-			case goPackageLine.MatchString(trimmed), goImportLine.MatchString(trimmed):
-				cleaned = ""
-			}
-			trimmed = strings.TrimSpace(cleaned)
-		}
-		code[index] = cleaned
-		s.Substantive[index] = trimmed != "" && !structureLine.MatchString(trimmed)
+	code := make([]string, len(lines))
+	for index, line := range lines {
+		code[index] = mask.clean(strings.TrimSuffix(line, "\r"))
 	}
 	for index, line := range code {
 		match := textDeclarations.FindStringSubmatch(line)
-		if match == nil {
-			switch extension {
-			case ".sh":
-				match = shellFunction.FindStringSubmatch(line)
-			case ".c", ".cc", ".cpp", ".h", ".hpp", ".java":
-				match = typedFunction.FindStringSubmatch(line)
-			}
-		}
 		if len(match) < 2 || match[1] == "_" {
 			continue
 		}
@@ -129,8 +161,7 @@ func (s *Source) classifyText(extension string) {
 
 type sourceMask struct {
 	comment, blockStart, blockEnd, quote string
-	block, python, shell                 bool
-	rawBacktick, rust                    bool
+	block, python, rust                  bool
 }
 
 func (m *sourceMask) clean(line string) string {
@@ -152,7 +183,7 @@ func (m *sourceMask) clean(line string) string {
 			if strings.HasPrefix(rest, m.quote) {
 				index += len(m.quote)
 				m.quote = ""
-			} else if rest[0] == '\\' && len(rest) > 1 && !(m.rawBacktick && m.quote == "`") {
+			} else if rest[0] == '\\' && len(rest) > 1 {
 				index += 2
 			} else {
 				index++
@@ -161,7 +192,7 @@ func (m *sourceMask) clean(line string) string {
 			m.block = true
 			code.WriteByte(' ')
 			index += len(m.blockStart)
-		case strings.HasPrefix(rest, m.comment) && (!m.shell || index == 0 || strings.ContainsRune(" \t;|&()", rune(line[index-1]))):
+		case strings.HasPrefix(rest, m.comment):
 			return code.String()
 		case m.rust && rest[0] == '\'' && rustLifetime.MatchString(rest):
 			code.WriteByte(rest[0])

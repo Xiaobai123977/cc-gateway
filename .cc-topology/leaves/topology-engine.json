@@ -10,40 +10,22 @@
           "path": "internal/topology/model.go",
           "symbols": [
             "Topology",
-            "Topology.IsLeafGranularity",
             "ProbeSpec.Valid",
             "Node",
             "Edge",
             "Anchor",
-            "anchorLines",
-            "anchorLines.UnmarshalJSON",
-            "anchorLines.UnmarshalYAML",
-            "anchorLines.decode",
             "Contract",
             "ViewNode",
-            "Legend",
             "ProbeSpec",
             "NodeRef",
-            "NodeKind",
-            "EdgeLayer",
-            "JSONFile",
-            "YAMLFile",
-            "ProbeJSONFile",
-            "ProbeYAMLFile",
             "Dir",
             "DirJSONFile",
-            "DirYAMLFile",
             "DirDepsJSONFile",
-            "DirDepsYAMLFile",
             "LeavesDir",
             "DirProbeJSONFile",
-            "DirProbeYAMLFile",
             "LeafShard",
             "DependencyDocument",
-            "Dependency",
-            "Topology.DepsFile",
-            "Topology.DependenciesDeclared",
-            "Topology.EffectiveWholeFileLineLimit"
+            "Dependency"
           ]
         },
         {
@@ -58,9 +40,6 @@
         {
           "path": "internal/topology/layout.go",
           "symbols": [
-            "Topology.Layout",
-            "Topology.IsDirectoryLayout",
-            "Topology.RootFile",
             "Topology.SourceFile",
             "Topology.SubtreeShards",
             "Topology.ShardParent"
@@ -76,8 +55,6 @@
         {
           "path": "internal/topology/topology.go",
           "symbols": [
-            "Read",
-            "readDocumentTopology",
             "decodeFile",
             "Topology.Validate",
             "Topology.validateStructure",
@@ -109,8 +86,7 @@
             "ReadSource",
             "topologyDocuments.assemble",
             "Topology.recordSources",
-            "Topology.loadDependencies",
-            "Topology.dependencyPath"
+            "Topology.loadDependencies"
           ]
         }
       ]
@@ -128,7 +104,10 @@
             "projectLevel",
             "Topology.EffectiveLegend",
             "externalRef",
-            "defaultColor"
+            "defaultColor",
+            "Legend",
+            "NodeKind",
+            "EdgeLayer"
           ]
         }
       ]

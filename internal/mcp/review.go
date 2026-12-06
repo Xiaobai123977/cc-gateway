@@ -34,6 +34,10 @@ type warning struct {
 }
 
 type mergeResult struct {
+	DebtDelta             gate.DebtDelta         `json:"debt_delta"`
+	BlockingDebt          []gate.DebtEntry       `json:"blocking_debt,omitempty"`
+	TouchedModules        []string               `json:"touched_modules,omitempty"`
+	VerifyStatus          string                 `json:"verify_status,omitempty"`
 	Status                string                 `json:"status"`
 	Commit                string                 `json:"merge_commit,omitempty"`
 	Cleaned               bool                   `json:"cleaned_up"`
@@ -67,7 +71,7 @@ type verifyArgs struct {
 	Steps                  []topology.VerifyStep        `json:"verify_steps,omitempty"`
 	Dispositions           []manager.DispositionRequest `json:"dispositions,omitempty"`
 	ApproveWorkerReasons   bool                         `json:"approve_worker_reasons,omitempty"`
-	ApproveCandidateVerify string                       `json:"approve_candidate_verify,omitempty" jsonschema:"After inspecting the first-topology candidate plan, pass the exact tree_hash to authorize running it."`
+	ApproveCandidateVerify string                       `json:"approve_candidate_verify,omitempty" jsonschema:"After inspecting the changed candidate verification policy, pass the exact tree_hash to authorize it."`
 }
 
 type verifyStep struct {
@@ -78,22 +82,25 @@ type verifyStep struct {
 }
 
 type verifyResult struct {
-	ID                string       `json:"task_id"`
-	TreeHash          string       `json:"tree_hash"`
-	PlanHash          string       `json:"plan_hash"`
-	Cached            bool         `json:"cached"`
-	VerifyStatus      string       `json:"verify_status"`
-	VerifySource      string       `json:"verify_source,omitempty"`
-	OpenWarningCount  int          `json:"open_warning_count"`
-	HardErrors        []string     `json:"hard_errors"`
-	Warnings          []warning    `json:"warnings"`
-	WarningsTruncated bool         `json:"warnings_truncated,omitempty"`
-	CoverageHint      string       `json:"coverage_hint,omitempty"`
-	Steps             []verifyStep `json:"verify_steps"`
+	DebtDelta         gate.DebtDelta   `json:"debt_delta"`
+	BlockingDebt      []gate.DebtEntry `json:"blocking_debt,omitempty"`
+	TouchedModules    []string         `json:"touched_modules,omitempty"`
+	ID                string           `json:"task_id"`
+	TreeHash          string           `json:"tree_hash"`
+	PlanHash          string           `json:"plan_hash"`
+	Cached            bool             `json:"cached"`
+	VerifyStatus      string           `json:"verify_status"`
+	VerifySource      string           `json:"verify_source,omitempty"`
+	OpenWarningCount  int              `json:"open_warning_count"`
+	HardErrors        []string         `json:"hard_errors"`
+	Warnings          []warning        `json:"warnings"`
+	WarningsTruncated bool             `json:"warnings_truncated,omitempty"`
+	CoverageHint      string           `json:"coverage_hint,omitempty"`
+	Steps             []verifyStep     `json:"verify_steps"`
 }
 
 func warningsForMCP(items []gate.Warning) []warning {
-	items = gate.PreviewWarnings(items, false)
+	items = items[:min(len(items), gate.WarningPreviewLimit)]
 	out := make([]warning, 0, len(items))
 	for _, w := range items {
 		summary := w.Message
@@ -111,6 +118,7 @@ func registerReview(s *sdk.Server, tasks *manager.Manager) {
 		r, err := tasks.Verify(ctx, args.ID, manager.VerifyOptions{ForceRerun: args.ForceRerun, ExtraCommands: args.ExtraCommands, Steps: args.Steps,
 			Dispositions: args.Dispositions, ApproveWorkerReasons: args.ApproveWorkerReasons, ApproveCandidateVerify: args.ApproveCandidateVerify})
 		out := verifyResult{ID: args.ID, TreeHash: r.TreeHash, PlanHash: r.PlanHash, Cached: r.Cached, VerifyStatus: r.VerifyStatus,
+			DebtDelta: r.DebtDelta, BlockingDebt: debtPreview(r.BlockingDebt), TouchedModules: r.TouchedModules,
 			VerifySource:     r.VerifySource,
 			OpenWarningCount: r.OpenWarningCount,
 			HardErrors:       append([]string{}, r.HardErrors...), Warnings: warningsForMCP(r.Warnings), Steps: make([]verifyStep, 0, len(r.VerifySteps))}
@@ -137,6 +145,8 @@ func registerReview(s *sdk.Server, tasks *manager.Manager) {
 			HardErrors: r.HardErrors, OpenWarnings: warningsForMCP(r.OpenWarnings)}
 		if r.Gate != nil {
 			out.OpenWarningCount = r.Gate.OpenWarningCount
+			out.DebtDelta, out.BlockingDebt, out.TouchedModules = r.Gate.DebtDelta, debtPreview(r.Gate.BlockingDebt), r.Gate.TouchedModules
+			out.VerifyStatus = r.Gate.VerifyStatus
 		}
 		if len(r.OpenWarnings) > len(out.OpenWarnings) {
 			out.WarningsTruncated, out.CoverageHint = true, reviewCoverageHint
@@ -155,4 +165,13 @@ func registerReview(s *sdk.Server, tasks *manager.Manager) {
 		}
 		return out, err
 	})
+}
+
+func debtPreview(items []gate.DebtEntry) []gate.DebtEntry {
+	out := make([]gate.DebtEntry, 0, min(len(items), gate.WarningPreviewLimit))
+	for _, item := range items[:cap(out)] {
+		item.Path, item.Message = runner.Clip(item.Path, 512), runner.Clip(item.Message, 350)
+		out = append(out, item)
+	}
+	return out
 }

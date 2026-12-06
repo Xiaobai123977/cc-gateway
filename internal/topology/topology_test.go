@@ -46,12 +46,7 @@ func TestNodeContextDynamicVerification(t *testing.T) {
 
 func readDocument(t *testing.T, filename, data string) *Topology {
 	t.Helper()
-	tree, err := Read(func(name string) ([]byte, error) {
-		if name == filename {
-			return []byte(data), nil
-		}
-		return nil, os.ErrNotExist
-	})
+	tree, err := ReadSource(layoutTestSource{files: []string{filename}, data: map[string][]byte{filename: []byte(data)}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,39 +54,15 @@ func readDocument(t *testing.T, filename, data string) *Topology {
 }
 
 func TestOpenGraphModel(t *testing.T) {
-	tree := readDocument(t, YAMLFile, `legend:
-  node_kinds:
-    kernel: {label: Kernel, shape: pill, color: "#2dd4bf"}
-  edge_layers:
-    trace: {style: dotted, default_visible: false}
-nodes:
-  - id: 内核
-    name: Kernel
-    kind: kernel
-    children:
-      - id: entry
-        name: Entry
-        kind: adapter
-        meta: {ports: [80, 443], flags: {read_only: false}}
-    code_anchors:
-      - path: src/**/cache?.go
-  - id: peer
-    name: Peer
-edges:
-  - {from: peer, to: entry, layer: trace, direction: roundtrip, response: Reply}
-  - {from: entry, to: peer, layer: custom, meta: {status: ok}}
-  - {from: external, to: entry}
-`)
+	tree := readDocument(t, DirJSONFile, `{
+		"nodes":[{"id":"core","name":"Kernel","kind":"kernel","children":[{"id":"entry","name":"Entry","kind":"adapter","meta":{"ports":[80,443],"flags":{"read_only":false}}}],"code_anchors":[{"path":"src/**/cache?.go"}]},{"id":"peer","name":"Peer"}],
+		"edges":[{"from":"peer","to":"entry","layer":"trace","direction":"roundtrip","response":"Reply"},{"from":"entry","to":"peer","layer":"custom","meta":{"status":"ok"}},{"from":"external","to":"entry"}]
+	}`)
 	if err := tree.Validate(); err != nil {
 		t.Fatal(err)
 	}
 	if e := tree.Edges[2]; e.ID != "external->entry@default#2" || e.Layer != "default" || e.Direction != "oneway" {
 		t.Fatalf("defaults: %+v", e)
-	}
-	legend := tree.EffectiveLegend()
-	if legend.NodeKinds["kernel"].Shape != "pill" || legend.NodeKinds["adapter"].Color == "" ||
-		*legend.EdgeLayers["trace"].DefaultVisible || !*legend.EdgeLayers["custom"].DefaultVisible {
-		t.Fatalf("legend: %+v", legend)
 	}
 	if _, err := json.Marshal(tree); err != nil {
 		t.Fatal(err)
@@ -109,18 +80,27 @@ func TestInvalidTopology(t *testing.T) {
 		{"missing nodes", `{}`, "nodes must be an array"},
 		{"non-array nodes", `{"nodes":{}}`, "cannot unmarshal"},
 		{"invalid JSON", `{"nodes":[`, "unexpected EOF"},
+		{"legacy granularity", `{"nodes":[],"granularity":"leaf"}`, "unknown field"},
+		{"legacy legend", `{"nodes":[],"legend":{}}`, "unknown field"},
+		{"inline dependencies", `{"nodes":[],"dependencies":[]}`, "unknown field"},
+		{"inline probe", `{"nodes":[{"id":"a","name":"A","probe":{}}]}`, "unknown field"},
+		{"static ranges", `{"nodes":[{"id":"a","name":"A","code_anchors":[{"path":"a.go","lines":[[1,1]]}]}]}`, "unknown field"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := Read(func(name string) ([]byte, error) {
-				if name == JSONFile {
-					return []byte(tc.document), nil
-				}
-				return nil, os.ErrNotExist
-			})
+			_, err := ReadSource(layoutTestSource{files: []string{DirJSONFile}, data: map[string][]byte{DirJSONFile: []byte(tc.document)}})
 			if err == nil || !strings.Contains(err.Error(), tc.message) {
 				t.Fatalf("read: %v, want %q", err, tc.message)
 			}
 		})
+	}
+}
+
+func TestLegacyRootTopologyIsIgnored(t *testing.T) {
+	root := t.TempDir()
+	layoutFile(t, root, ".cc-topology.json", `{"nodes":[]}`)
+	layoutFile(t, root, ".cc-topology.yaml", "nodes: []\n")
+	if _, err := Load(root); err != ErrMissing {
+		t.Fatalf("legacy topology should be absent, got %v", err)
 	}
 }
 
@@ -136,46 +116,19 @@ func TestIncompleteTopologyDiagnostics(t *testing.T) {
 		{"anchor traversal", `{"nodes":[{"id":"a","name":"A","code_anchors":[{"path":"src/../.git"}]}]}`, "invalid anchor path"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tree := readDocument(t, JSONFile, tc.document)
+			var tree Topology
+			if err := decodeFile([]byte(tc.document), &tree); err != nil {
+				t.Fatal(err)
+			}
 			if err := tree.Validate(); err != nil {
 				t.Fatal(err)
 			}
-			if diagnostics := Diagnose(tree, ""); !slices.ContainsFunc(diagnostics, func(d Diagnostic) bool {
+			if diagnostics := Diagnose(&tree, ""); !slices.ContainsFunc(diagnostics, func(d Diagnostic) bool {
 				return strings.Contains(d.Message, tc.message)
 			}) {
 				t.Fatalf("diagnostics: %v, want %q", diagnostics, tc.message)
 			}
 		})
-	}
-}
-
-func TestMultipleTopologyFilesAreAdvisory(t *testing.T) {
-	documents := map[string]string{
-		JSONFile: `{"nodes":[{"id":"json","name":"JSON","summary":"Canonical map"}]}`,
-		YAMLFile: "nodes: []\n",
-	}
-	read := func(name string) ([]byte, error) { return []byte(documents[name]), nil }
-	tree, err := Read(read)
-	if err != nil || tree.Nodes[0].ID != "json" {
-		t.Fatalf("preferred topology: %+v, %v", tree, err)
-	}
-	diagnostics := Diagnose(tree, "")
-	if len(diagnostics) != 1 || diagnostics[0].Code != "multiple_topology_files" {
-		t.Fatalf("topology diagnostics: %+v", diagnostics)
-	}
-	documents[YAMLFile] = "nodes: {"
-	if _, err := Read(read); err == nil {
-		t.Fatal("invalid secondary topology was accepted")
-	}
-}
-func TestSingleFileRejectsLegacyGraphFields(t *testing.T) {
-	for _, document := range []struct{ name, data string }{
-		{JSONFile, `{"nodes":[{"id":"a","name":"A","inputs":[{"from":"external"}]}]}`},
-		{YAMLFile, "nodes: [{id: a, name: A, outputs: [{to: b}]}]\n"},
-	} {
-		if _, err := readDocumentTopology(document.name, []byte(document.data)); err == nil {
-			t.Errorf("%s accepted legacy graph fields", document.name)
-		}
 	}
 }
 
@@ -189,7 +142,7 @@ func TestRepositoryTopologies(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if !tree.IsDirectoryLayout() || len(tree.sourceFiles) < 2 {
+				if len(tree.sourceFiles) < 2 {
 					t.Fatal("expected repository shards")
 				}
 			} else {
@@ -197,7 +150,7 @@ func TestRepositoryTopologies(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				tree = readDocument(t, JSONFile, string(data))
+				tree = readDocument(t, DirJSONFile, string(data))
 			}
 			if err := tree.Validate(); err != nil {
 				t.Fatal(err)
@@ -221,39 +174,6 @@ func TestRepositoryTopologies(t *testing.T) {
 	}
 }
 
-func TestTaskContractStripsInlineProbes(t *testing.T) {
-	probe := &ProbeSpec{Status: "probed", Note: "private-presentation-note"}
-	tree := &Topology{
-		Nodes: []Node{
-			{ID: "parent", Name: "Parent", Summary: "Owns the child", Probe: probe,
-				Children: []Node{{ID: "child", Name: "Child", Summary: "Runs the task", Probe: probe}}},
-			{ID: "peer", Name: "Peer", Summary: "Supports child", Probe: probe},
-			{ID: "neighbor", Name: "Neighbor", Summary: "Receives output", Probe: probe},
-		},
-		Edges:  []Edge{{From: "child", To: "neighbor", Direction: "roundtrip"}},
-		Legend: Legend{NodeKinds: map[string]NodeKind{"service": {Label: "presentation-label"}}},
-	}
-	contract, prompt, trimmed, err := tree.BuildTaskContext([]string{"parent", "peer"}, 32<<10)
-	if err != nil || trimmed || len(contract.Neighbors) != 1 {
-		t.Fatalf("contract: %+v, trimmed=%v, %v", contract, trimmed, err)
-	}
-	stored := Contract{Node: tree.Nodes[0], Nodes: tree.Nodes, Neighbors: tree.Nodes[1:]}
-	marshaled, err := json.Marshal(stored.WithoutProbes())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, out := range []string{string(marshaled), prompt} {
-		for _, marker := range []string{`"probe"`, probe.Note, `"legend"`, "presentation-label"} {
-			if strings.Contains(out, marker) {
-				t.Fatalf("agent data contains %q: %s", marker, out)
-			}
-		}
-	}
-	if tree.Nodes[0].Children[0].Probe != probe {
-		t.Fatal("contract generation mutated the source topology")
-	}
-}
-
 func TestTaskContextFoldsAnchorDetailsBeforeDroppingScope(t *testing.T) {
 	root := t.TempDir()
 	layoutFile(t, root, DirJSONFile, `{"nodes":[{"id":"parent","name":"Parent"},{"id":"peer","name":"Peer"}]}`)
@@ -266,7 +186,7 @@ func TestTaskContextFoldsAnchorDetailsBeforeDroppingScope(t *testing.T) {
 	}
 	child := tree.index()["child"]
 	child.Description = "secondary description"
-	child.Anchors = []Anchor{{Path: "src/child.go", Lines: [][2]int{{1, 99}},
+	child.Anchors = []Anchor{{Path: "src/child.go",
 		Symbols: []string{"Child"}, Note: strings.Repeat("detail ", 4096)}}
 
 	for _, ids := range [][]string{{"parent"}, {"parent", "child"}} {
@@ -291,30 +211,10 @@ func TestTaskContextFoldsAnchorDetailsBeforeDroppingScope(t *testing.T) {
 			bound = view.Nodes[0]
 		}
 		anchor := bound.Children[0].Anchors[0]
-		if anchor.Path != "src/child.go" || anchor.Note != "" || len(anchor.Lines) != 0 || len(anchor.Symbols) != 0 ||
+		if anchor.Path != "src/child.go" || anchor.Note != "" || len(anchor.Symbols) != 0 ||
 			contract.Node.Children[0].Anchors[0].Note != child.Anchors[0].Note ||
 			!slices.Equal(child.Anchors[0].Symbols, []string{"Child"}) {
 			t.Fatal("anchor folding should apply only to the prompt")
 		}
-	}
-}
-
-func TestLegacyPresentationOverrides(t *testing.T) {
-	tree := readDocument(t, JSONFile, `{
-		"legend":{"node_kinds":{"service":{"color":"red"}},"edge_layers":{"wiring":{"default_visible":true}}},
-		"nodes":[{"id":"srv","name":"Server","kind":"service","summary":"Serves requests",
-			"description":"Legacy description","probe":{"status":"probed","note":"Legacy note"}}]
-	}`)
-	if got := Diagnose(tree, ""); len(got) != 0 {
-		t.Fatalf("legacy presentation produced diagnostics: %+v", got)
-	}
-	legend := tree.EffectiveLegend()
-	node, layer := legend.NodeKinds["service"], legend.EdgeLayers["wiring"]
-	if node.Color != "red" || node.Shape != "rect" || node.Label != "运行模块" ||
-		layer.DefaultVisible == nil || !*layer.DefaultVisible || layer.Style != "dotted" {
-		t.Fatalf("legacy overrides did not combine with defaults: %+v, %+v", node, layer)
-	}
-	if tree.Nodes[0].Description != "Legacy description" || !tree.Nodes[0].Probe.Valid() {
-		t.Fatalf("legacy fields were not loaded: %+v", tree.Nodes[0])
 	}
 }

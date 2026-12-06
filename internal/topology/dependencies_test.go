@@ -40,9 +40,9 @@ func TestDirectoryDependenciesLoadAndQuery(test *testing.T) {
 	var cache IndexCache
 	index := loadIndexForTest(test, &cache, root)
 	tree := index.Tree()
-	if tree.DepsFile() != DirDepsJSONFile || !tree.DependenciesDeclared() || len(tree.Dependencies) != 5 ||
+	if len(tree.Dependencies) != 5 ||
 		!slices.Contains(tree.sourceFiles, DirDepsJSONFile) {
-		test.Fatalf("dependency document was not assembled: file=%q declared=%v deps=%+v", tree.DepsFile(), tree.DependenciesDeclared(), tree.Dependencies)
+		test.Fatalf("dependency document was not assembled: %+v", tree.Dependencies)
 	}
 	stats := index.Stats()
 	if stats.DepsFile != DirDepsJSONFile || stats.DependencyCount != 5 || stats.ShardCount != 1 {
@@ -173,91 +173,6 @@ func TestDependencyDocumentValidation(test *testing.T) {
 	}
 }
 
-func TestDependencyDeclarationForms(test *testing.T) {
-	test.Run("single file absent", func(test *testing.T) {
-		tree := readDocument(test, JSONFile, `{"nodes":[{"id":"a","name":"A"}]}`)
-		if tree.DependenciesDeclared() || tree.DepsFile() != "" || tree.Dependencies != nil {
-			test.Fatalf("absent declaration: %+v", tree)
-		}
-	})
-	test.Run("single file empty", func(test *testing.T) {
-		tree := readDocument(test, JSONFile, `{"nodes":[{"id":"a","name":"A"}],"dependencies":[]}`)
-		if !tree.DependenciesDeclared() || tree.Dependencies == nil || len(tree.Dependencies) != 0 || tree.DepsFile() != "" {
-			test.Fatalf("explicitly empty declaration: %+v", tree)
-		}
-		if index := NewIndex(tree); index.Stats().DependencyCount != 0 || index.Stats().DepsFile != "" {
-			test.Fatalf("empty declaration stats: %+v", index.Stats())
-		}
-	})
-	test.Run("single file inline", func(test *testing.T) {
-		tree := readDocument(test, JSONFile, `{"nodes":[{"id":"a","name":"A"}],"dependencies":[{"id":"go","kind":"runtime","name":"go","version":"1.25.0"}]}`)
-		if !tree.DependenciesDeclared() || len(tree.Dependencies) != 1 || tree.DepsFile() != "" {
-			test.Fatalf("inline declaration: %+v", tree)
-		}
-		contract, prompt, _, err := tree.BuildTaskContext([]string{"a"}, 0)
-		if err != nil || len(contract.Dependencies) != 1 || !strings.Contains(prompt, `"id":"go"`) {
-			test.Fatalf("inline contract: %+v, %v", contract.Dependencies, err)
-		}
-	})
-	test.Run("directory absent still writable", func(test *testing.T) {
-		root := test.TempDir()
-		layoutFile(test, root, DirJSONFile, `{"nodes":[{"id":"a","name":"A"}]}`)
-		tree, err := Load(root)
-		if err != nil {
-			test.Fatal(err)
-		}
-		scope, err := tree.TaskScope([]string{"a"})
-		if err != nil || tree.DependenciesDeclared() || !scope.Contains(DirDepsJSONFile) {
-			test.Fatalf("directory without dependencies: declared=%v scope=%v err=%v", tree.DependenciesDeclared(), scope.Contains(DirDepsJSONFile), err)
-		}
-	})
-	test.Run("directory and inline conflict", func(test *testing.T) {
-		root := test.TempDir()
-		layoutFile(test, root, DirJSONFile, `{"nodes":[{"id":"a","name":"A"}],"dependencies":[]}`)
-		layoutFile(test, root, DirDepsJSONFile, `{"dependencies":[]}`)
-		if _, err := Load(root); err == nil || !strings.Contains(err.Error(), "cannot be combined") {
-			test.Fatalf("double declaration: %v", err)
-		}
-	})
-	test.Run("yaml document and layout", func(test *testing.T) {
-		root := test.TempDir()
-		layoutFile(test, root, DirYAMLFile, "nodes:\n  - id: a\n    name: A\n")
-		layoutFile(test, root, DirDepsYAMLFile, "dependencies:\n  - id: go\n    kind: runtime\n    name: go\n")
-		tree, err := Load(root)
-		if err != nil {
-			test.Fatal(err)
-		}
-		scope, err := tree.TaskScope([]string{"a"})
-		if err != nil || tree.DepsFile() != DirDepsYAMLFile || len(tree.Dependencies) != 1 ||
-			!scope.Contains(DirDepsYAMLFile) || scope.Contains(DirDepsJSONFile) {
-			test.Fatalf("yaml deps: file=%q deps=%v yaml=%v json=%v err=%v", tree.DepsFile(), tree.Dependencies,
-				scope.Contains(DirDepsYAMLFile), scope.Contains(DirDepsJSONFile), err)
-		}
-	})
-	test.Run("json preferred with diagnostic", func(test *testing.T) {
-		root := dependencyRepository(test)
-		layoutFile(test, root, DirDepsYAMLFile, "dependencies:\n  - id: yaml-only\n    kind: library\n    name: yaml\n")
-		tree, err := Load(root)
-		if err != nil {
-			test.Fatal(err)
-		}
-		if tree.DepsFile() != DirDepsJSONFile || len(tree.Dependencies) != 5 {
-			test.Fatalf("json should win: %q %d", tree.DepsFile(), len(tree.Dependencies))
-		}
-		if !slices.ContainsFunc(Diagnose(tree, ""), func(d Diagnostic) bool { return d.Code == "multiple_dependencies_files" }) {
-			test.Fatalf("missing multiple_dependencies_files diagnostic: %+v", Diagnose(tree, ""))
-		}
-	})
-	test.Run("strict yaml fields", func(test *testing.T) {
-		root := test.TempDir()
-		layoutFile(test, root, DirJSONFile, `{"nodes":[{"id":"a","name":"A"}]}`)
-		layoutFile(test, root, DirDepsYAMLFile, "dependencies:\n  - id: a\n    kind: library\n    name: a\n    unexpected: true\n")
-		if _, err := Load(root); err == nil || !strings.Contains(err.Error(), "unexpected") {
-			test.Fatalf("yaml strict fields: %v", err)
-		}
-	})
-}
-
 func TestDirectoryDependenciesRejectSymlink(test *testing.T) {
 	root, outside := test.TempDir(), test.TempDir()
 	layoutFile(test, root, DirJSONFile, `{"nodes":[{"id":"a","name":"A"}]}`)
@@ -281,7 +196,7 @@ func TestDependencySourceAdapterAndCache(test *testing.T) {
 		},
 	}
 	tree, err := ReadSource(source)
-	if err != nil || tree.DepsFile() != DirDepsJSONFile || len(tree.Dependencies) != 1 ||
+	if err != nil || len(tree.Dependencies) != 1 ||
 		len(tree.sourceFiles) != 3 || !slices.Contains(tree.sourceFiles, DirDepsJSONFile) {
 		test.Fatalf("file source deps: %+v, %v", tree, err)
 	}
@@ -354,20 +269,6 @@ func TestBuildTaskContextDependenciesBudgetLevels(test *testing.T) {
 	}
 	if level2Prompt == "" || strings.Contains(level2Prompt, `"child.dll"`) || strings.Contains(level2Prompt, `"dependencies"`) {
 		test.Fatalf("level 2 prompt: %s", level2Prompt)
-	}
-}
-
-func TestDependencyFilePredicates(test *testing.T) {
-	for _, name := range []string{JSONFile, YAMLFile, DirJSONFile, DirYAMLFile, DirDepsJSONFile, DirDepsYAMLFile} {
-		if !IsFile(name) || !IsTopologyPath(name) {
-			test.Errorf("%s should be a topology file", name)
-		}
-	}
-	if !IsDepsFile(DirDepsJSONFile) || !IsDepsFile(DirDepsYAMLFile) || IsDepsFile(DirProbeJSONFile) {
-		test.Error("IsDepsFile mismatch")
-	}
-	if IsProbeFile(DirDepsJSONFile) || IsProbeFile(DirDepsYAMLFile) {
-		test.Error("dependency files must not be probe files")
 	}
 }
 

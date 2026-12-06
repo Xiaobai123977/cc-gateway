@@ -1,10 +1,7 @@
 package worktree
 
 import (
-	"bufio"
 	"bytes"
-	"cc-gateway/internal/runner"
-	"cc-gateway/internal/topology"
 	"context"
 	"errors"
 	"fmt"
@@ -17,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"cc-gateway/internal/runner"
 )
 
 func exclusions(links []string) []string {
@@ -111,6 +110,18 @@ func (g *Git) TopologyFiles(ctx context.Context, root string, excluded []string)
 	return fields(data), err
 }
 
+func (g *Git) ChangedFiles(ctx context.Context, repo Repo, base, tree string) ([]Change, error) {
+	data, err := run(ctx, repo.Root, "", "diff", "--name-only", "--no-renames", "--no-ext-diff", "-z", base, tree, "--")
+	if err != nil {
+		return nil, err
+	}
+	var changes []Change
+	for _, name := range fields(data) {
+		changes = append(changes, Change{Path: name})
+	}
+	return changes, nil
+}
+
 func diffBase(ctx context.Context, w Workspace) (base, head string, canPreflight bool, err error) {
 	baseHead, err := run(ctx, w.Path, "", "rev-parse", "--verify", baseRef(w.Repo))
 	if err != nil {
@@ -154,7 +165,7 @@ func (g *Git) DiffStat(ctx context.Context, w Workspace) string {
 	return runner.Clip(strings.TrimRight(strings.ToValidUTF8(out.data.String(), "?"), "\r\n"), limit)
 }
 
-func (g *Git) Diff(ctx context.Context, w Workspace, maxBytes int, observe func(string)) (Diff, error) {
+func (g *Git) Diff(ctx context.Context, w Workspace, maxBytes int) (Diff, error) {
 	if err := w.Check(ctx); err != nil {
 		return Diff{}, err
 	}
@@ -198,18 +209,11 @@ func (g *Git) Diff(ctx context.Context, w Workspace, maxBytes int, observe func(
 			return out, err
 		}
 	}
-	if observe != nil {
-		tracked, err := run(ctx, w.Path, index, "ls-files", "--cached", "-z")
-		if err != nil {
-			return Diff{}, err
-		}
-		out.Tracked = fields(tracked)
-		pathspec := exclusions([]string{topology.Dir, topology.JSONFile, topology.YAMLFile, topology.ProbeJSONFile, topology.ProbeYAMLFile})
-		signatures := append(slices.Clone(args), "--unified=0", base)
-		if err := diffLines(ctx, w.Path, index, observe, append(signatures, pathspec...)...); err != nil {
-			return Diff{}, err
-		}
+	tracked, err := run(ctx, w.Path, index, "ls-files", "--cached", "-z")
+	if err != nil {
+		return Diff{}, err
 	}
+	out.Tracked = fields(tracked)
 	if maxBytes > 0 {
 		out.Patch, out.PatchTruncated, err = patch(ctx, w.Path, index, maxBytes, append(args, "--patch", base, "--")...)
 	}
@@ -272,13 +276,45 @@ func checkPaths(ctx context.Context, w Workspace, index, base string, changes []
 		}
 		target := filepath.FromSlash(string(data))
 		destination := filepath.Join(w.Path, filepath.Dir(filepath.FromSlash(name)), target)
-		resolved, resolveErr := filepath.EvalSymlinks(destination)
 		if filepath.IsAbs(target) || filepath.VolumeName(target) != "" || !within(w.Path, destination) ||
-			resolveErr == nil && !within(w.Path, resolved) {
+			!linkStaysWithin(w.Path, destination, 0) {
 			hard = append(hard, fmt.Sprintf("symlink %q escapes the task worktree", name))
 		}
 	}
 	return hard, nil
+}
+
+func linkStaysWithin(root, destination string, depth int) bool {
+	if depth >= 40 || !within(root, destination) {
+		return false
+	}
+	relative, err := filepath.Rel(root, destination)
+	if err != nil {
+		return false
+	}
+	parts := strings.Split(relative, string(filepath.Separator))
+	current := root
+	for i, part := range parts {
+		current = filepath.Join(current, part)
+		info, err := os.Lstat(current)
+		if errors.Is(err, os.ErrNotExist) {
+			return true
+		}
+		if err != nil {
+			return false
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			target, err := os.Readlink(current)
+			if err != nil {
+				return false
+			}
+			if !filepath.IsAbs(target) {
+				target = filepath.Join(filepath.Dir(current), target)
+			}
+			return within(root, target) && linkStaysWithin(root, filepath.Join(append([]string{target}, parts[i+1:]...)...), depth+1)
+		}
+	}
+	return true
 }
 
 // merge-tree writes Git objects without changing refs, checkouts or indexes.
@@ -365,24 +401,4 @@ func patch(ctx context.Context, dir, index string, limit int, args ...string) (s
 		}
 	}
 	return strings.ToValidUTF8(string(data), "?"), out.truncated, err
-}
-
-func diffLines(ctx context.Context, dir, index string, observe func(string), args ...string) error {
-	reader, writer := io.Pipe()
-	done := make(chan error, 1)
-	go func() { err := stream(ctx, dir, index, writer, args...); writer.CloseWithError(err); done <- err }()
-	defer reader.Close()
-	lines := bufio.NewReaderSize(reader, 8192)
-	var skipped bool
-	for {
-		data, prefix, err := lines.ReadLine()
-		if err != nil {
-			break
-		}
-		if !skipped {
-			observe(string(data))
-		}
-		skipped = prefix
-	}
-	return <-done
 }

@@ -15,6 +15,7 @@ import (
 
 	"cc-gateway/internal/gate"
 	"cc-gateway/internal/manager"
+	"cc-gateway/internal/topology"
 	"cc-gateway/internal/workerapi"
 )
 
@@ -81,7 +82,7 @@ func TestWorkerTopologySchemaWithoutTask(t *testing.T) {
 	t.Setenv("CC_GATEWAY_URL", "")
 	var out bytes.Buffer
 	err := workerCLI(context.Background(), []string{"topology", "--mode", "schema"}, strings.NewReader(""), &out)
-	if err != nil || !json.Valid(out.Bytes()) || !strings.Contains(out.String(), `"whole_file_line_limit"`) {
+	if err != nil || !json.Valid(out.Bytes()) || !strings.Contains(out.String(), topology.DirJSONFile) {
 		t.Fatalf("standalone schema: %s, %v", out.String(), err)
 	}
 }
@@ -144,7 +145,6 @@ func TestWorkerSubmitPrintsInlineDiagnostics(t *testing.T) {
 				{Code: "git_merge_conflict", Evidence: []string{"<<<<<<< HEAD\nconflicting change"}},
 				{Code: "out_of_scope_edit", Target: "worker's file.go"},
 				{ID: id, Code: "topology_stale"},
-				{ID: id, Code: "signature_drift", Evidence: []string{"changed export"}},
 				{ID: handledID, Code: "topology_quality", Target: "anchor:fixture:legacy.go", Message: "Previously waived anchor warning", Status: "handled"},
 			},
 		}, map[string]string{id: logPath}})
@@ -157,7 +157,7 @@ func TestWorkerSubmitPrintsInlineDiagnostics(t *testing.T) {
 	if err := workerCLI(context.Background(), []string{"submit"}, strings.NewReader(""), &out); err == nil {
 		t.Fatal("expected an unsuccessful submission")
 	}
-	for _, want := range []string{"Command: go test ./...", "Verification step tests failed", "FAIL TestReview: missing code anchor", "code_anchors", "NewExport", "conflicting change", "execute the declared verification plan", "changed export",
+	for _, want := range []string{"Command: go test ./...", "Verification step tests failed", "FAIL TestReview: missing code anchor", "code_anchors", "NewExport", "conflicting change", "execute the declared verification plan",
 		`"$CC_GATEWAY_BIN" worker explain --file 'worker'\''s file.go' --reason "..."`,
 		`& $env:CC_GATEWAY_BIN worker explain --file 'worker''s file.go' --reason "..."`,
 		`"$CC_GATEWAY_BIN" worker explain --warning ` + id} {

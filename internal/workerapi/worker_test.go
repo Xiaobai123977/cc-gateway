@@ -32,11 +32,14 @@ func TestWorkerTopologyEndpoint(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, data string) {
 		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0700); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	write(topology.JSONFile, `{"granularity":"leaf","nodes":[{"id":"listen","name":"Listen","summary":"Accepts incoming connections","code_anchors":[{"path":"server.go","lines":[[3,3]]}]}]}`)
+	write(topology.DirJSONFile, `{"nodes":[{"id":"listen","name":"Listen","summary":"Accepts incoming connections","meta":{"entry":true},"code_anchors":[{"path":"server.go"}]}]}`)
 	write("server.go", "package fixture\n\nfunc Listen() {}\n")
 	for index := range gapCount {
 		write(fmt.Sprintf("no-owner-%02d.txt", index), "needs an owner\n")
@@ -114,7 +117,7 @@ func TestWorkerTopologyEndpoint(t *testing.T) {
 		t.Fatalf("submit: HTTP %d, %s, %v", submit.Code, submit.Body, err)
 	}
 	inspection, err := tasks.Inspect(task.ID, 0)
-	if err != nil || inspection.Gate == nil || len(inspection.Gate.Warnings) != gapCount {
+	if err != nil || inspection.Gate == nil || len(inspection.Gate.BlockingDebt) != gapCount {
 		t.Fatalf("stored report lost warnings: %+v, %v", inspection.Gate, err)
 	}
 	if _, err := tasks.Interrupt(ctx, task.ID, ""); err != nil {

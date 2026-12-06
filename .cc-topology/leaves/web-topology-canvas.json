@@ -7,13 +7,7 @@
       "kind": "block",
       "code_anchors": [
         {
-          "path": "internal/web/static/topology_canvas.js",
-          "lines": [
-            [
-              30,
-              104
-            ]
-          ]
+          "path": "internal/web/static/topology_canvas.js"
         }
       ]
     },
@@ -23,17 +17,7 @@
       "kind": "block",
       "code_anchors": [
         {
-          "path": "internal/web/static/topology_canvas.js",
-          "lines": [
-            [
-              1,
-              28
-            ],
-            [
-              134,
-              291
-            ]
-          ]
+          "path": "internal/web/static/topology_canvas.js"
         }
       ]
     },
@@ -43,13 +27,7 @@
       "kind": "block",
       "code_anchors": [
         {
-          "path": "internal/web/static/topology_canvas.js",
-          "lines": [
-            [
-              292,
-              339
-            ]
-          ]
+          "path": "internal/web/static/topology_canvas.js"
         }
       ]
     },
@@ -59,17 +37,7 @@
       "kind": "block",
       "code_anchors": [
         {
-          "path": "internal/web/static/topology_canvas.js",
-          "lines": [
-            [
-              106,
-              132
-            ],
-            [
-              341,
-              364
-            ]
-          ]
+          "path": "internal/web/static/topology_canvas.js"
         }
       ]
     },
@@ -79,17 +47,7 @@
       "kind": "block",
       "code_anchors": [
         {
-          "path": "internal/web/static/topology_canvas.js",
-          "lines": [
-            [
-              366,
-              461
-            ],
-            [
-              464,
-              465
-            ]
-          ]
+          "path": "internal/web/static/topology_canvas.js"
         }
       ]
     },
@@ -99,13 +57,7 @@
       "kind": "block",
       "code_anchors": [
         {
-          "path": "internal/web/static/topology.css",
-          "lines": [
-            [
-              1,
-              235
-            ]
-          ]
+          "path": "internal/web/static/topology.css"
         }
       ]
     }

@@ -49,8 +49,6 @@ func (m *Manager) loadHistory(path string) error {
 	m.history = f
 	for _, t := range m.tasks {
 		if t.contract != nil {
-			contract := t.contract.WithoutProbes()
-			t.contract = &contract
 			t.scope = t.contract.Scope()
 		}
 		if t.Status.Active() {

@@ -76,9 +76,14 @@ func Register(mux *http.ServeMux, tasks *manager.Manager) {
 			for _, finding := range report.HardErrors {
 				out.HardErrors = append(out.HardErrors, tasks.WorkerDiagnostic(finding))
 			}
-			preview := gate.PreviewWarnings(report.Warnings, true)
+			preview := report.Warnings[:min(len(report.Warnings), gate.WarningPreviewLimit)]
 			out.OpenWarningCount = report.OpenWarningCount
-			out.WarningsTruncated = len(preview) < len(report.Warnings)
+			for _, item := range report.BlockingDebt[:min(len(report.BlockingDebt), gate.WarningPreviewLimit)] {
+				out.Warnings = append(out.Warnings, gate.Warning{ID: item.ID, Code: item.Kind, Severity: "high",
+					Target: tasks.WorkerDiagnostic(item.Path), Message: tasks.WorkerDiagnostic(item.Message), Status: "open"})
+			}
+			preview = preview[:min(len(preview), gate.WarningPreviewLimit-len(out.Warnings))]
+			out.WarningsTruncated = len(preview)+len(out.Warnings) < len(report.Warnings)+len(report.BlockingDebt)
 			for _, warning := range preview {
 				warning.Message = tasks.WorkerDiagnostic(warning.Message)
 				warning.Target = tasks.WorkerDiagnostic(warning.Target)

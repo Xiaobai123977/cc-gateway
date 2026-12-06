@@ -7,13 +7,7 @@
       "kind": "block",
       "code_anchors": [
         {
-          "path": "internal/web/static/app.js",
-          "lines": [
-            [
-              1,
-              155
-            ]
-          ]
+          "path": "internal/web/static/app.js"
         }
       ]
     },
@@ -23,17 +17,7 @@
       "kind": "block",
       "code_anchors": [
         {
-          "path": "internal/web/static/app.js",
-          "lines": [
-            [
-              157,
-              229
-            ],
-            [
-              384,
-              459
-            ]
-          ]
+          "path": "internal/web/static/app.js"
         }
       ]
     },
@@ -43,13 +27,7 @@
       "kind": "block",
       "code_anchors": [
         {
-          "path": "internal/web/static/app.js",
-          "lines": [
-            [
-              231,
-              382
-            ]
-          ]
+          "path": "internal/web/static/app.js"
         }
       ]
     },
@@ -59,13 +37,7 @@
       "kind": "block",
       "code_anchors": [
         {
-          "path": "internal/web/static/app.js",
-          "lines": [
-            [
-              461,
-              524
-            ]
-          ]
+          "path": "internal/web/static/app.js"
         }
       ]
     }

@@ -201,6 +201,7 @@ type Manager struct {
 	workerPaths     []workerPathMask
 	topologyIndex   topology.IndexCache
 	committedTrees  commitTopologyCache
+	committedDebt   commitDebtCache
 	topologySources sourceCache
 }
 

@@ -23,14 +23,13 @@ type TopologyQueryResult struct {
 }
 
 type CoveragePage struct {
-	Granularity   string             `json:"granularity"`
-	UnownedFiles  int                `json:"unowned_files"`
-	UnownedBlocks int                `json:"unowned_blocks"`
-	Total         int                `json:"total"`
-	Gaps          []gate.CoverageGap `json:"gaps"`
-	Limit         int                `json:"limit"`
-	Offset        int                `json:"offset"`
-	NextOffset    int                `json:"next_offset,omitempty"`
+	UnownedFiles int              `json:"unowned_files"`
+	Total        int              `json:"total"`
+	Gaps         []gate.DebtEntry `json:"gaps"`
+	Quadrants    map[string]int   `json:"quadrants"`
+	Limit        int              `json:"limit"`
+	Offset       int              `json:"offset"`
+	NextOffset   int              `json:"next_offset,omitempty"`
 }
 
 func (m *Manager) QueryTopology(ctx context.Context, options topology.QueryOptions) (TopologyQueryResult, error) {
@@ -149,25 +148,30 @@ func (m *Manager) topologyOccupancy(root string) map[string]bool {
 }
 
 func (m *Manager) topologyCoverage(ctx context.Context, target taskTree, tree *topology.Topology, options topology.QueryOptions) (*CoveragePage, error) {
-	page := &CoveragePage{Granularity: "standard", Gaps: []gate.CoverageGap{}, Limit: options.Limit, Offset: options.Offset}
-	if !tree.IsLeafGranularity() {
-		return page, nil
-	}
-	page.Granularity = "leaf"
+	page := &CoveragePage{Gaps: []gate.DebtEntry{}, Quadrants: make(map[string]int), Limit: options.Limit, Offset: options.Offset}
 	files, err := m.topologyFiles(ctx, target)
 	if err != nil {
 		return nil, err
 	}
-	result, err := gate.ScanLeafCoverage(ctx, target.root, tree, files)
+	ledger, err := gate.ScanDebt(ctx, target.root, tree, files)
 	if err != nil {
 		return nil, err
 	}
-	page.UnownedFiles, page.UnownedBlocks, page.Total = result.UnownedFiles, result.UnownedBlocks, len(result.Gaps)
+	for _, item := range ledger.Files {
+		page.Quadrants[item.Quadrant]++
+	}
+	for _, item := range ledger.Entries {
+		if item.Kind == "unowned_file" {
+			page.UnownedFiles++
+		}
+	}
+	result := ledger.Entries
+	page.Total = len(result)
 	first := min(options.Offset, page.Total)
 	last := first + min(options.Limit, page.Total-first)
 	const maxGapBytes = 24 << 10
 	count := 0
-	for _, gap := range result.Gaps[first:last] {
+	for _, gap := range result[first:last] {
 		data, err := json.Marshal(gap)
 		if err != nil {
 			return nil, err
@@ -269,7 +273,7 @@ func (c *sourceCache) load(ctx context.Context, rootName, name string) (*topolog
 	}
 	c.mu.Unlock()
 	source := topology.ParseSource(name, data)
-	if len(data) > 512<<10 || len(source.Lines) > 16384 {
+	if len(data) > 512<<10 || source.LineCount > 16384 {
 		return source, nil
 	}
 	c.mu.Lock()

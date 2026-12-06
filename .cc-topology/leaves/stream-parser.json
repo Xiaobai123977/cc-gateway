@@ -20,20 +20,6 @@
             "message.UnmarshalJSON",
             "envelope",
             "emitTool"
-          ],
-          "lines": [
-            [
-              13,
-              107
-            ],
-            [
-              174,
-              309
-            ],
-            [
-              316,
-              346
-            ]
           ]
         }
       ]
@@ -52,16 +38,6 @@
             "fragmentBatch.flush",
             "fragmentBatch.flushLocked",
             "emitFragment"
-          ],
-          "lines": [
-            [
-              108,
-              173
-            ],
-            [
-              310,
-              315
-            ]
           ]
         }
       ]

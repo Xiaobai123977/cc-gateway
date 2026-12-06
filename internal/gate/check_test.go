@@ -2,11 +2,10 @@ package gate
 
 import (
 	"context"
-	"crypto/sha256"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -15,16 +14,8 @@ import (
 	"cc-gateway/internal/worktree"
 )
 
-type fixtureDiff struct {
-	diff worktree.Diff
-}
-
 func TestRepositoryTopologyAnchors(t *testing.T) {
 	root := filepath.Join("..", "..")
-	tree, err := topology.Load(root)
-	if err != nil {
-		t.Fatal(err)
-	}
 	cmd := exec.Command("git", "ls-files", "--cached", "--others", "--exclude-standard", "-z")
 	cmd.Dir = root
 	data, err := cmd.Output()
@@ -32,161 +23,109 @@ func TestRepositoryTopologyAnchors(t *testing.T) {
 		t.Fatal(err)
 	}
 	tracked := strings.Split(strings.TrimSuffix(string(data), "\x00"), "\x00")
-	dir, err := os.OpenRoot(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer dir.Close()
-	failures, err := checkAnchors(context.Background(), newSourceScan(dir), tree, tracked)
-	if err != nil || len(failures) != 0 {
-		t.Fatalf("repository anchors: %v, %v", failures, err)
-	}
-	_, report, err := ReviewTopology(context.Background(), root, "repository", nil, tracked)
-	if err != nil || len(report.HardErrors) != 0 || report.OpenWarningCount != 0 {
-		for _, w := range report.Warnings {
-			t.Log(w.Target, w.Message)
+	_, report, err := ReviewTopology(t.Context(), root, "repository", nil, DebtReport{}, tracked, nil, nil, nil)
+	if err != nil || !report.Passed {
+		for _, item := range report.BlockingDebt {
+			t.Log(item.Kind, item.Path, item.Message)
 		}
 		t.Fatalf("repository review: %v, %v", report.HardErrors, err)
 	}
 }
 
-func (f fixtureDiff) Diff(context.Context, worktree.Workspace, int, func(string)) (worktree.Diff, error) {
-	return f.diff, nil
-}
-
-func TestOrphanCodeWarning(t *testing.T) {
+func TestDebtIsStableAcrossDiskAndCommit(t *testing.T) {
 	root := t.TempDir()
-	write := func(name, data string) {
+	const config = `{"nodes":[{"id":"app","name":"App","code_anchors":[{"path":"main.go","symbols":["main","missing"]},{"path":"owned.go"},{"path":"absent.go"}]}]}`
+	files := map[string]string{
+		topology.DirJSONFile:     config,
+		topology.DirDepsJSONFile: `{"dependencies":[{"id":"go","kind":"runtime","name":"Go","manifest":"go.mod"}]}`,
+		"main.go":                "package main\nfunc main() { helper() }\n",
+		"helper.go":              "package main\nfunc helper() {}\n",
+		"owned.go":               "package main\nfunc deadOwned() {}\n",
+		"loose.go":               "package main\nfunc deadLoose() {}\n",
+	}
+	var names []string
+	for name, data := range files {
+		writeFixture(t, root, name, data)
+		names = append(names, name)
+	}
+	git := func(args ...string) string {
 		t.Helper()
-		if err := os.WriteFile(filepath.Join(root, name), []byte(data), 0600); err != nil {
-			t.Fatal(err)
+		cmd := exec.CommandContext(t.Context(), "git", args...)
+		cmd.Dir = root
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
 		}
+		return strings.TrimSpace(string(out))
 	}
-	write("feature.go", "package demo\nfunc Exported() {}\nfunc hidden() {}\ntype Feature int\nfunc (Feature) Method() {}\n")
-	g := Gate{Git: fixtureDiff{diff: worktree.Diff{
-		Files:   []worktree.Change{{Path: "feature.go"}, {Path: topology.JSONFile}, {Path: "gone.go"}, {Path: "test.log"}},
-		Tracked: []string{"feature.go", topology.JSONFile, "test.log"},
-	}}}
-	for _, anchor := range []string{"", `,"code_anchors":[{"path":"feature.go"}]`} {
-		write(topology.JSONFile, `{"auxiliary_paths":["*.log"],"nodes":[{"id":"feature","name":"Feature","summary":"Implements feature"`+anchor+`}]}`)
-		_, report, err := g.Review(context.Background(), worktree.Workspace{Path: root}, nil, nil, 0, false)
-		if err != nil || len(report.HardErrors) != 0 {
-			t.Fatalf("review: %+v, %v", report, err)
-		}
-		if anchor != "" {
-			if len(report.Warnings) != 0 {
-				t.Fatalf("warnings remain after anchoring: %+v", report.Warnings)
-			}
-			continue
-		}
-		if len(report.Warnings) != 1 || report.Warnings[0].Code != "orphan_code" || report.Warnings[0].Severity != "high" ||
-			!slices.Equal(report.Warnings[0].Evidence, []string{"feature.go"}) {
-			t.Fatalf("orphan warning: %+v", report.Warnings)
-		}
-	}
-}
-
-func TestUnlistedPackageTestsAndProbeSidecars(t *testing.T) {
-	root := t.TempDir()
-	path := "pkg/feature.go"
-	if err := os.Mkdir(filepath.Join(root, "pkg"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	for name, data := range map[string]string{
-		topology.JSONFile:      `{"nodes":[{"id":"feature","name":"Feature","summary":"Implements feature","code_anchors":[{"path":"pkg/feature.go"}]}]}`,
-		path:                   "package feature\n",
-		topology.ProbeJSONFile: "this sidecar is intentionally malformed",
-		topology.ProbeYAMLFile: "irrelevant data",
-	} {
-		if err := os.WriteFile(filepath.Join(root, name), []byte(data), 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	base, err := topology.Load(root)
+	git("init", "-b", "main")
+	git("add", "-A")
+	git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "fixture")
+	tree, err := topology.Load(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	probes := []worktree.Change{{Path: topology.ProbeJSONFile}, {Path: topology.ProbeYAMLFile}}
-	for _, test := range []string{"", "pkg/feature_test.go"} {
-		files := slices.Clone(probes)
-		tracked := []string{path, topology.ProbeJSONFile, topology.ProbeYAMLFile}
-		if test != "" {
-			if err := os.WriteFile(filepath.Join(root, test), []byte("package feature\n"), 0600); err != nil {
-				t.Fatal(err)
-			}
-			files = append(files, worktree.Change{Path: test})
-			tracked = append(tracked, test)
+	base, err := ScanDebt(t.Context(), root, tree, names)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commit, err := new(worktree.Git).OpenCommitTree(t.Context(), worktree.Repo{Root: root}, git("rev-parse", "HEAD"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	committed, err := ScanCommitDebt(t.Context(), commit, tree)
+	if closeErr := commit.Close(); err != nil || closeErr != nil || !reflect.DeepEqual(base, committed) {
+		t.Fatalf("disk and commit differ: %+v %+v %v %v", base, committed, err, closeErr)
+	}
+	want := map[string]string{"main.go": "healthy", "helper.go": "unowned_active", "owned.go": "dead_owned", "loose.go": "dead_unowned"}
+	for _, item := range base.Files {
+		if item.Quadrant != want[item.Path] {
+			t.Errorf("%s: %s", item.Path, item.Quadrant)
 		}
-		g := Gate{Git: fixtureDiff{diff: worktree.Diff{Files: files, Tracked: tracked}}}
-		_, report, err := g.Review(context.Background(), worktree.Workspace{Path: root}, base, []string{"feature"}, 0, false)
-		if err != nil || len(report.HardErrors) != 0 || len(report.OutOfBounds) != 0 || report.TopologyChanged {
-			t.Fatalf("review for %q: %+v, %v", test, report, err)
+		delete(want, item.Path)
+	}
+	if len(want) > 0 {
+		t.Fatal(want)
+	}
+	for _, kind := range []string{"unowned_file", "unreachable_file", "missing_anchor_file", "missing_anchor_symbol", "missing_dep_manifest"} {
+		if !slices.ContainsFunc(base.Entries, func(item DebtEntry) bool { return item.Kind == kind }) {
+			t.Fatalf("missing %s: %v", kind, base.Entries)
 		}
-		for _, warning := range report.Warnings {
-			if test == "" || warning.Code != "topology_stale" {
-				t.Fatalf("unrelated warning for %q: %+v", test, warning)
-			}
-		}
+	}
+	var report Report
+	report.applyDebt(base, base, nil)
+	if len(report.BlockingDebt) != 0 {
+		t.Fatal(report.BlockingDebt)
+	}
+	report.applyDebt(base, base, []worktree.Change{{Path: "helper.go"}})
+	if len(report.BlockingDebt) != 1 || report.BlockingDebt[0].Kind != "unowned_file" {
+		t.Fatal(report.BlockingDebt)
+	}
+	writeFixture(t, root, "main.go", "package main\nfunc main() {}\n")
+	candidate, err := ScanDebt(t.Context(), root, tree, names)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report.applyDebt(base, candidate, []worktree.Change{{Path: "main.go"}})
+	if report.DebtDelta.NewDebtCount != 1 || !slices.ContainsFunc(report.BlockingDebt, func(entry DebtEntry) bool { return entry.Path == "helper.go" && entry.Kind == "unreachable_file" }) {
+		t.Fatalf("new dead file: %+v", report)
 	}
 }
 
-func TestAtomicWarningIDsPerNodeAnchorAndDiagnostic(t *testing.T) {
-	root := t.TempDir()
-	files := map[string]string{
-		topology.JSONFile:  `{"nodes":[{"id":"source","name":"Source","summary":"Sends data"},{"id":"group","name":"Group","summary":"Organizes receivers","children":[{"id":"first","name":"First","summary":"Receives data","code_anchors":[{"path":"source.go","symbols":["Missing","Another"]},{"path":"absent.go"}]},{"id":"second","name":"Second","summary":"Receives data","code_anchors":[{"path":"source.go","symbols":["Missing"]}]}]}],"edges":[{"from":"source","to":"first"},{"from":"source","to":"second","direction":"roundtrip"}]}`,
-		"source.go":        "package example\n",
-		"source_first.go":  "package example\n",
-		"source_second.go": "package example\n",
-	}
-	var tracked []string
-	for name, data := range files {
-		writeFixture(t, root, name, data)
-		tracked = append(tracked, name)
-	}
-	_, report, err := ReviewTopology(context.Background(), root, "fixture", nil, tracked)
-	if err != nil || len(report.HardErrors) != 0 || len(report.AnchorErrors) != 1 {
-		t.Fatalf("review: %+v, %v", report, err)
-	}
-	var targets []string
-	ids := make(map[string]bool)
-	for _, warning := range report.Warnings {
-		if warning.Code != "topology_quality" {
-			t.Fatalf("wrong warning: %+v", warning)
-		}
-		want := sha256.Sum256([]byte(warning.Code + ":" + warning.Target))
-		if ids[warning.ID] || warning.ID != fmt.Sprintf("%x", want[:8]) {
-			t.Fatalf("unexpected or duplicate ID: %+v", warning)
-		}
-		ids[warning.ID] = true
-		targets = append(targets, warning.Target)
-	}
-	slices.Sort(targets)
-	want := []string{
-		"anchor:first:absent.go",
-		"flow_dead_end:first", "unclaimed_sibling_file:first:source_first.go", "unclaimed_sibling_file:first:source_second.go",
-		"unclaimed_sibling_file:second:source_first.go", "unclaimed_sibling_file:second:source_second.go",
-	}
-	if !slices.Equal(targets, want) || report.OpenWarningCount != len(want) {
-		t.Fatalf("targets: %v, want %v", targets, want)
-	}
-}
-
-func TestMalformedProbeSidecarStillNonBlocking(t *testing.T) {
-	root := t.TempDir()
-	writeFixture(t, root, topology.JSONFile, `{"nodes":[{"id":"main","name":"Main","summary":"Fixture","code_anchors":[{"path":"missing.go"}]}]}`)
-	for _, data := range []string{"{", strings.Repeat(" ", topology.SizeLimit+1)} {
-		writeFixture(t, root, topology.ProbeJSONFile, data)
-		_, report, err := ReviewTopology(context.Background(), root, "fixture", nil, nil)
-		if err != nil || len(report.HardErrors) != 0 || report.OpenWarningCount != 1 || len(report.Warnings) != 1 ||
-			report.Warnings[0].Target != "anchor:main:missing.go" || report.Warnings[0].Status != "open" {
-			t.Fatalf("report: %+v, %v", report, err)
-		}
+func TestRemovedTopologyBlocks(t *testing.T) {
+	_, report, err := ReviewTopology(context.Background(), t.TempDir(), "tree", &topology.Topology{}, DebtReport{}, nil, nil, nil, nil)
+	if err != nil || len(report.HardErrors) != 1 || !strings.Contains(report.HardErrors[0], "topology_removed") || report.Passed {
+		t.Fatalf("%+v %v", report, err)
 	}
 }
 
 func writeFixture(t *testing.T, root, name, data string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(root, name), []byte(data), 0600); err != nil {
+	full := filepath.Join(root, name)
+	if err := os.MkdirAll(filepath.Dir(full), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full, []byte(data), 0600); err != nil {
 		t.Fatal(err)
 	}
 }

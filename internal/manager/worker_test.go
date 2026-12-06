@@ -43,7 +43,7 @@ func TestDirectoryShardWorkerScope(t *testing.T) {
 	}
 	put(t, task.WorktreePath, other, otherDoc+"\n")
 	report, _, err := m.SubmitWorker(ctx, task.ID, run.req.WorkerToken, nil)
-	if err != nil || !report.TopologyChanged || !slices.Contains(report.OutOfBounds, other) || report.SignatureDrift {
+	if err != nil || !report.TopologyChanged || !slices.Contains(report.OutOfBounds, other) {
 		t.Fatalf("shard review: %+v %v", report, err)
 	}
 	doneRound(t, m, ctx, task, run)
@@ -130,7 +130,7 @@ func TestNonIsolatedSubmissionBecomesStaleAfterEdit(t *testing.T) {
 	snapshot := startTask(t, m, dir)
 	run := nextRun(t, ctx, executor)
 	put(t, dir, "main.go", "package fixture\n")
-	put(t, dir, topology.JSONFile, `{"nodes":[{"id":"main","name":"Main","summary":"Fixture","code_anchors":[{"path":"main.go"}]}]}`)
+	put(t, dir, topology.DirJSONFile, `{"nodes":[{"id":"main","name":"Main","summary":"Fixture","meta":{"entry":true},"code_anchors":[{"path":"main.go"}]}]}`)
 	if _, submitted, err := m.SubmitWorker(ctx, snapshot.ID, run.req.WorkerToken, nil); err != nil || submitted == nil || !submitted.Submitted {
 		t.Fatalf("expected plain directory submission: %+v, %v", submitted, err)
 	}

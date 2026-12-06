@@ -310,7 +310,7 @@ func (m *Manager) SubmitWorker(ctx context.Context, id, token string, reasons ma
 		return report, nil, err
 	}
 	submission := &Submission{Submitted: true, VerifyStatus: report.VerifyStatus, TreeHash: report.TreeHash, Reasons: []WorkerReason{}}
-	submission.Submitted = len(report.HardErrors) == 0
+	submission.Submitted = len(report.HardErrors) == 0 && len(report.BlockingDebt) == 0 && report.VerifyStatus != "failed"
 	for i := range report.Warnings {
 		w := &report.Warnings[i]
 		if w.Status == "handled" {

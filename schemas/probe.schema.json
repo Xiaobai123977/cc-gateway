@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "cc-gateway 节点实测记录",
-  "description": "Store the ledger at .cc-topology/probe.json or at .cc-probe.json for a legacy single-file topology.",
+  "description": "Store the ledger at .cc-topology/probe.json.",
   "type": "object",
   "additionalProperties": false,
   "required": ["nodes"],

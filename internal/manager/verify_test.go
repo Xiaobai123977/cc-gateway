@@ -72,7 +72,7 @@ func TestFirstTopologyVerificationRequiresTreeApproval(t *testing.T) {
 	}
 	count := filepath.Join(t.TempDir(), "count")
 	tree := topology.Topology{
-		Nodes: []topology.Node{{ID: "repo", Name: "Repository", Summary: "Fixture", Anchors: []topology.Anchor{{Path: "*.go"}}}},
+		Nodes: []topology.Node{{ID: "repo", Name: "Repository", Summary: "Fixture", Meta: map[string]any{"entry": true}, Anchors: []topology.Anchor{{Path: "*.go"}}}},
 		Verify: &topology.VerifySpec{Steps: []topology.VerifyStep{
 			{Name: "candidate check", Argv: []string{executable, "-test.run=^TestGateCommand$", "--", "candidate", count}},
 		}},
@@ -81,7 +81,7 @@ func TestFirstTopologyVerificationRequiresTreeApproval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	put(t, task.WorktreePath, topology.JSONFile, string(data))
+	put(t, task.WorktreePath, topology.DirJSONFile, string(data))
 	report, submission, err := m.SubmitWorker(ctx, task.ID, run.req.WorkerToken, nil)
 	if err != nil || submission == nil || !submission.Submitted || report.VerifyStatus != "approval_required" || report.VerifySource != "candidate" {
 		t.Fatalf("candidate submission: %+v, %+v, %v", report, submission, err)
@@ -122,13 +122,50 @@ func TestCandidateCannotReplaceBaselineVerification(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	put(t, task.WorktreePath, topology.JSONFile, string(data))
+	put(t, task.WorktreePath, topology.DirJSONFile, string(data))
 	report, err := m.Verify(ctx, task.ID, VerifyOptions{})
-	if err != nil || report.VerifyStatus != "passed" || report.VerifySource != "baseline" {
+	if err != nil || report.VerifyStatus != "approval_required" || report.VerifySource != "candidate" {
 		t.Fatalf("baseline verification: %+v, %v", report, err)
 	}
-	if got, err := os.ReadFile(count); err != nil || string(got) != "run\n" {
-		t.Fatalf("baseline counter: %q, %v", got, err)
+	if _, err := os.Stat(count); !os.IsNotExist(err) {
+		t.Fatalf("checks ran despite pending policy approval: %v", err)
+	}
+}
+
+func TestDisablingInheritedVerificationRequiresTreeApproval(t *testing.T) {
+	t.Parallel()
+	m, ctx, dir, counter, task := gateFixture(t, "count")
+	tree, err := topology.Load(task.WorktreePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inherit := false
+	tree.Nodes[0].Verify = &topology.VerifySpec{InheritRoot: &inherit, Steps: []topology.VerifyStep{}}
+	data, err := json.Marshal(tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, task.WorktreePath, topology.DirJSONFile, string(data))
+	before := gitTest(t, dir, "rev-parse", "HEAD")
+	pending, err := m.Verify(ctx, task.ID, VerifyOptions{})
+	if err != nil || pending.Passed || pending.VerifyStatus != "approval_required" || len(pending.VerifySteps) != 0 {
+		t.Fatalf("expected approval even with an empty plan: %+v, %v", pending, err)
+	}
+	rejected, err := m.Merge(ctx, task.ID, "", MergeOptions{SkipVerify: true})
+	if err != nil || rejected.Commit != "" || rejected.Gate == nil || rejected.Gate.VerifyStatus != "approval_required" ||
+		gitTest(t, dir, "rev-parse", "HEAD") != before {
+		t.Fatalf("merge bypassed approval: %+v, %v", rejected, err)
+	}
+	approved, err := m.Verify(ctx, task.ID, VerifyOptions{ApproveCandidateVerify: pending.TreeHash})
+	if err != nil || !approved.Passed || !approved.VerifyApproved {
+		t.Fatalf("tree approval: %+v, %v", approved, err)
+	}
+	merged, err := m.Merge(ctx, task.ID, "", MergeOptions{Cleanup: true})
+	if err != nil || merged.Status != "merged" {
+		t.Fatalf("approved merge: %+v, %v", merged, err)
+	}
+	if _, err := os.Stat(counter); !os.IsNotExist(err) {
+		t.Fatalf("removed step ran: %v", err)
 	}
 }
 
@@ -160,8 +197,8 @@ func gateFixture(t *testing.T, mode string) (*Manager, context.Context, string, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	put(t, dir, topology.JSONFile, string(content))
-	gitTest(t, dir, "add", topology.JSONFile)
+	put(t, dir, topology.DirJSONFile, string(content))
+	gitTest(t, dir, "add", topology.DirJSONFile)
 	gitTest(t, dir, "commit", "-m", "configure verification")
 	task := isolated(t, m, ctx, dir, "alpha")
 	doneRound(t, m, ctx, task, nextRun(t, ctx, executor))
@@ -170,7 +207,7 @@ func gateFixture(t *testing.T, mode string) (*Manager, context.Context, string, 
 
 func syncTopology(t *testing.T, root, summary string) {
 	t.Helper()
-	name := filepath.Join(root, topology.JSONFile)
+	name := filepath.Join(root, topology.DirJSONFile)
 	data, err := os.ReadFile(name)
 	if err != nil {
 		t.Fatal(err)
@@ -184,7 +221,7 @@ func syncTopology(t *testing.T, root, summary string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	put(t, root, topology.JSONFile, string(data)+"\n")
+	put(t, root, topology.DirJSONFile, string(data)+"\n")
 }
 
 func TestOutOfScopeWarningCanBeHandledAndMerged(t *testing.T) {
@@ -201,7 +238,7 @@ func TestOutOfScopeWarningCanBeHandledAndMerged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	put(t, task.WorktreePath, topology.JSONFile, string(config))
+	put(t, task.WorktreePath, topology.DirJSONFile, string(config))
 	out, err := m.Merge(ctx, task.ID, "", MergeOptions{})
 	if err != nil || out.Status != "warnings_open" || out.Stage != "static" || out.Gate == nil ||
 		out.Gate.VerifyStatus != "passed" || len(out.HardErrors) != 0 || len(out.OpenWarnings) != 1 ||
@@ -280,11 +317,10 @@ func TestVerificationFailureAndCacheAcrossMerge(t *testing.T) {
 	}
 }
 
-func TestSupplementalFailureStaysOpenUntilRerun(t *testing.T) {
+func TestSupplementalFailureDoesNotBlockDeclaredChecks(t *testing.T) {
 	t.Parallel()
-	m, ctx, dir, _, task := gateFixture(t, "count")
+	m, ctx, _, _, task := gateFixture(t, "count")
 	syncTopology(t, task.WorktreePath, "Returns the verified fixture value")
-	base := gitTest(t, dir, "rev-parse", "HEAD")
 	flag := filepath.Join(t.TempDir(), "fail")
 	if err := os.WriteFile(flag, nil, 0600); err != nil {
 		t.Fatal(err)
@@ -300,18 +336,9 @@ func TestSupplementalFailureStaysOpenUntilRerun(t *testing.T) {
 	if err != nil || len(failed.Warnings) != 1 || failed.Warnings[0].Code != "verify_failed" {
 		t.Fatalf("supplemental check: %+v, %v", failed, err)
 	}
-	warningID := failed.Warnings[0].ID
-	blocked, err := m.Merge(ctx, task.ID, "", MergeOptions{})
-	if err != nil || blocked.Status != "warnings_open" || blocked.Stage != "verify" ||
-		blocked.Gate.VerifyStatus != "passed" || len(blocked.OpenWarnings) != 1 || blocked.OpenWarnings[0].ID != warningID ||
-		gitTest(t, dir, "rev-parse", "HEAD") != base {
-		t.Fatalf("declared plan lost supplemental failure: %+v, %v", blocked, err)
-	}
-
-	// The other command has the same generated step name.
 	other, err := m.Verify(ctx, task.ID, VerifyOptions{ExtraCommands: []string{"echo another check"}})
-	if err != nil || other.VerifyStatus != "passed" || len(other.Warnings) != 1 || other.Warnings[0].ID != warningID {
-		t.Fatalf("different supplemental check cleared the failure: %+v, %v", other, err)
+	if err != nil || !other.Passed || len(other.Warnings) != 0 {
+		t.Fatalf("supplemental failure persisted: %+v, %v", other, err)
 	}
 	if err := os.Remove(flag); err != nil {
 		t.Fatal(err)
@@ -319,6 +346,10 @@ func TestSupplementalFailureStaysOpenUntilRerun(t *testing.T) {
 	rechecked, err := m.Verify(ctx, task.ID, options)
 	if err != nil || !rechecked.Passed || rechecked.VerifyStatus != "passed" || len(rechecked.Warnings) != 0 {
 		t.Fatalf("matching check succeeded: %+v, %v", rechecked, err)
+	}
+	merged, err := m.Merge(ctx, task.ID, "", MergeOptions{})
+	if err != nil || merged.Status != "merged" || merged.Gate.VerifyStatus != "passed" {
+		t.Fatalf("declared checks did not pass: %+v, %v", merged, err)
 	}
 }
 
@@ -372,15 +403,14 @@ func TestOptionalShellChecksAndForceRerun(t *testing.T) {
 	}
 	merged, err := m.Merge(ctx, task.ID, "", MergeOptions{SkipVerify: true})
 	if err != nil || merged.Status != "warnings_open" || !merged.VerifySkipped ||
-		len(merged.OpenWarnings) != 2 || merged.OpenWarnings[0].Code != "verify_skipped" ||
-		merged.OpenWarnings[1].Code != "verify_failed" ||
+		len(merged.OpenWarnings) != 1 || merged.OpenWarnings[0].Code != "verify_skipped" ||
 		merged.Gate.VerifyStatus != "skipped" || merged.Gate.Cached {
 		t.Fatalf("skip verification: %+v, %v", merged, err)
 	}
 	merged, err = m.Merge(ctx, task.ID, "", MergeOptions{
 		SkipVerify: true, Dispositions: dispositionsFor(merged.OpenWarnings),
 	})
-	if err != nil || merged.Status != "merged" || len(merged.HandledWarnings) != 2 ||
+	if err != nil || merged.Status != "merged" || len(merged.HandledWarnings) != 1 ||
 		!strings.Contains(gitTest(t, task.RepoRoot, "log", "-1", "--format=%B"), "(verify_skipped/ignore)") {
 		t.Fatalf("audited empty merge: %+v, %v", merged, err)
 	}
@@ -389,7 +419,7 @@ func TestOptionalShellChecksAndForceRerun(t *testing.T) {
 func TestUnparseableTopologyPreventsVerification(t *testing.T) {
 	t.Parallel()
 	m, ctx, _, count, task := gateFixture(t, "count")
-	put(t, task.WorktreePath, topology.JSONFile, `{"nodes": [`)
+	put(t, task.WorktreePath, topology.DirJSONFile, `{"nodes": [`)
 	report, err := m.Verify(ctx, task.ID, VerifyOptions{})
 	if err != nil || report.Passed || len(report.HardErrors) == 0 ||
 		len(report.VerifySteps) != 1 || report.VerifySteps[0].Status != "skipped" {
@@ -397,26 +427,5 @@ func TestUnparseableTopologyPreventsVerification(t *testing.T) {
 	}
 	if _, err := os.Stat(count); !os.IsNotExist(err) {
 		t.Fatalf("verification ran against a malformed topology: %v", err)
-	}
-}
-func TestHandledSignatureWarningAllowsVerifiedMerge(t *testing.T) {
-	t.Parallel()
-	m, ctx, dir, count, task := gateFixture(t, "count")
-	put(t, task.WorktreePath, "a.go", "package example\n\nfunc Alpha(n int) int { return n }\n")
-	verified, err := m.Verify(ctx, task.ID, VerifyOptions{})
-	if err != nil || verified.Passed || verified.VerifyStatus != "passed" ||
-		len(verified.Advisories) == 0 || verified.StaticChecks[3].Status != "warning" {
-		t.Fatalf("verify: %+v, %v", verified, err)
-	}
-	merged, err := m.Merge(ctx, task.ID, "", MergeOptions{Cleanup: true, Dispositions: dispositionsFor(verified.Warnings)})
-	if err != nil || merged.Status != "merged" || merged.Gate == nil || !merged.Gate.Cached ||
-		len(merged.Gate.Advisories) == 0 {
-		t.Fatalf("merge: %+v, %v", merged, err)
-	}
-	if data, err := os.ReadFile(count); err != nil || string(data) != "run\n" {
-		t.Fatalf("expected one invocation, got %q, %v", data, err)
-	}
-	if got := gitTest(t, dir, "show", "HEAD:a.go"); !strings.Contains(got, "Alpha(n int)") {
-		t.Fatalf("merged source: %s", got)
 	}
 }

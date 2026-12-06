@@ -56,10 +56,8 @@ func (t *Topology) TaskScope(ids []string) (Scope, error) {
 	}
 	s := AnchoredScope(anchors)
 	s.allow(t.AuxiliaryPaths)
-	if t.IsDirectoryLayout() {
-		paths, shards := t.taskTopologyPaths(ids)
-		s.allowTopology(paths, t.otherShards(paths, shards))
-	}
+	paths, shards := t.taskTopologyPaths(ids)
+	s.allowTopology(paths, t.otherShards(paths, shards))
 	return s, nil
 }
 
@@ -99,7 +97,7 @@ func (s Scope) Contains(name string) bool {
 		return IsFile(name) && !s.otherShards[strings.ToLower(name)] &&
 			slices.ContainsFunc(s.topologyPaths, func(re *regexp.Regexp) bool { return re.MatchString(name) })
 	}
-	return name == JSONFile || name == YAMLFile || s.matches(name)
+	return s.matches(name)
 }
 
 func (s *Scope) allowTopology(paths, blocked []string) {
@@ -109,7 +107,7 @@ func (s *Scope) allowTopology(paths, blocked []string) {
 		s.otherShards[strings.ToLower(file)] = true
 	}
 	for _, name := range paths {
-		if name == DirJSONFile || name == DirYAMLFile || IsDepsFile(name) || IsShardFile(strings.ReplaceAll(name, "*", "placeholder")) {
+		if name == DirJSONFile || IsDepsFile(name) || IsShardFile(strings.ReplaceAll(name, "*", "placeholder")) {
 			if re, err := CompilePath(name); err == nil {
 				s.topologyPaths = append(s.topologyPaths, re)
 			}
@@ -134,21 +132,14 @@ func (t *Topology) otherShards(paths, shards []string) []string {
 }
 
 func (t *Topology) taskTopologyPaths(ids []string) (paths, shards []string) {
-	paths = []string{t.RootFile()}
-	if deps := t.dependencyPath(); deps != "" {
-		paths = append(paths, deps)
-	}
+	paths = []string{DirJSONFile, DirDepsJSONFile}
 	for _, id := range ids {
 		shards = append(shards, t.SubtreeShards(id)...)
 		if file := t.SourceFile(id); IsShardFile(file) {
 			shards = append(shards, file)
 		}
 		if ValidateRelative(id) && !strings.ContainsAny(id, "/*?") && (t.ShardParent(t.SourceFile(id)) == "" || len(t.SubtreeShards(id)) == 0) {
-			for _, ext := range []string{".json", ".yaml"} {
-				// New conventional names are allowed without granting another
-				// container's already-owned files that share this prefix.
-				paths = append(paths, LeavesDir+"/"+id+ext, LeavesDir+"/"+id+"-*"+ext)
-			}
+			paths = append(paths, LeavesDir+"/"+id+".json", LeavesDir+"/"+id+"-*.json")
 		}
 	}
 	slices.Sort(shards)

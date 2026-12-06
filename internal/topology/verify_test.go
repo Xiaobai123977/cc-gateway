@@ -1,25 +1,45 @@
 package topology
 
 import (
-	"os"
 	"reflect"
 	"strings"
 	"testing"
 )
 
+func TestVerifyPlansChanged(t *testing.T) {
+	plan := func(command string) *VerifySpec {
+		return &VerifySpec{Steps: []VerifyStep{{Name: "tests", Command: command}}}
+	}
+	makeTree := func(root, child *VerifySpec) *Topology {
+		return &Topology{Verify: root, Nodes: []Node{{ID: "module", Children: []Node{{ID: "leaf", Verify: child}}}}}
+	}
+	original := makeTree(plan("go test ./..."), plan("go vet ./..."))
+	if VerifyPlansChanged(original, makeTree(plan("go test ./..."), plan("go vet ./..."))) {
+		t.Fatal("identical definitions differ")
+	}
+	for _, candidate := range []*Topology{
+		nil,
+		makeTree(nil, plan("go vet ./...")),
+		makeTree(plan("go test ./..."), nil),
+		makeTree(plan("go test ./..."), plan("go build ./...")),
+		makeTree(plan("go build ./..."), plan("go vet ./...")),
+	} {
+		if !VerifyPlansChanged(original, candidate) || !VerifyPlansChanged(candidate, original) {
+			t.Fatalf("missed a verification change: %+v", candidate)
+		}
+	}
+	for _, command := range []string{"echo ok\nexit", "echo ok\rexit"} {
+		if err := ValidateVerifySteps(plan(command).Steps); err == nil {
+			t.Fatalf("accepted multiline command %q", command)
+		}
+	}
+}
+
 func TestVerifyInheritance(t *testing.T) {
 	files := map[string]string{
-		JSONFile: `{"verify":{"steps":[{"name":"global","argv":["go","build"]},{"name":"test","command":"root"}]},"nodes":[{"id":"parent","name":"Parent","kind":"process","summary":"Parent","verify":{"steps":[{"name":"parent","command":"parent"}]},"children":[{"id":"leaf","name":"Leaf","kind":"process","summary":"Leaf","verify":{"steps":[{"name":"test","command":"local"},{"name":"lint","argv":["go","vet"],"workdir_rel":"pkg","required":false}]}}]}]}`,
+		DirJSONFile: `{"verify":{"steps":[{"name":"global","argv":["go","build"]},{"name":"test","command":"root"}]},"nodes":[{"id":"parent","name":"Parent","kind":"process","summary":"Parent","verify":{"steps":[{"name":"parent","command":"parent"}]},"children":[{"id":"leaf","name":"Leaf","kind":"process","summary":"Leaf","verify":{"steps":[{"name":"test","command":"local"},{"name":"lint","argv":["go","vet"],"workdir_rel":"pkg","required":false}]}}]}]}`,
 	}
-	tree, err := Read(func(name string) ([]byte, error) {
-		if data, ok := files[name]; ok {
-			return []byte(data), nil
-		}
-		return nil, os.ErrNotExist
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	tree := readDocument(t, DirJSONFile, files[DirJSONFile])
 	if err := tree.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -40,6 +60,29 @@ func TestVerifyInheritance(t *testing.T) {
 	plan, err = tree.ResolveVerifyPlan("leaf")
 	if err != nil || len(plan) != 2 {
 		t.Fatalf("inherit_root=false: %+v, %v", plan, err)
+	}
+}
+
+func TestVerifyPlansChangedChecksInheritanceAndDefaults(t *testing.T) {
+	on, off, timeout := true, false, 60
+	root := &VerifySpec{Steps: []VerifyStep{{Name: "root", Command: "go test ./..."}}}
+	tree := func(child *VerifySpec) *Topology {
+		return &Topology{Verify: root, Nodes: []Node{{ID: "leaf", Verify: child}}}
+	}
+	local := []VerifyStep{{Name: "local", Command: "go vet ./..."}}
+	for _, test := range []struct {
+		before, after *VerifySpec
+	}{
+		{nil, &VerifySpec{InheritRoot: &off, Steps: []VerifyStep{}}},
+		{&VerifySpec{Steps: local}, &VerifySpec{InheritRoot: &off, Steps: local}},
+	} {
+		if !VerifyPlansChanged(tree(test.before), tree(test.after)) {
+			t.Fatal("missed change disabling inherited checks")
+		}
+	}
+	equivalent := []VerifyStep{{Name: "local", Command: "go vet ./...", WorkdirRel: ".", TimeoutSec: &timeout, Required: &on}}
+	if VerifyPlansChanged(tree(&VerifySpec{Steps: local}), tree(&VerifySpec{InheritRoot: &on, Steps: equivalent})) {
+		t.Fatal("explicit defaults changed the verification policy")
 	}
 }
 

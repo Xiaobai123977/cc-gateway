@@ -30,6 +30,9 @@ func gitTest(t *testing.T, dir string, args ...string) string {
 
 func put(t *testing.T, dir, name, value string) {
 	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(dir, name), []byte(value), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -46,14 +49,14 @@ func repoFixture(t *testing.T, bound bool) string {
 	put(t, dir, "b.go", "package example\n\nfunc Beta() int { return 1 }\n")
 	if bound {
 		tree := topology.Topology{Nodes: []topology.Node{
-			{ID: "alpha", Name: "Alpha", Kind: "worker", Description: "First function", Summary: "Returns a value", Anchors: []topology.Anchor{{Path: "a.go", Symbols: []string{"Alpha"}}}},
-			{ID: "beta", Name: "Beta", Kind: "worker", Description: "Second function", Summary: "Returns a value", Anchors: []topology.Anchor{{Path: "b.go", Symbols: []string{"Beta"}}}},
+			{ID: "alpha", Name: "Alpha", Kind: "worker", Meta: map[string]any{"entry": true}, Description: "First function", Summary: "Returns a value", Anchors: []topology.Anchor{{Path: "a.go", Symbols: []string{"Alpha"}}}},
+			{ID: "beta", Name: "Beta", Kind: "worker", Meta: map[string]any{"entry": true}, Description: "Second function", Summary: "Returns a value", Anchors: []topology.Anchor{{Path: "b.go", Symbols: []string{"Beta"}}}},
 		}, Edges: []topology.Edge{{From: "alpha", To: "beta", Direction: "roundtrip"}}}
 		data, err := json.MarshalIndent(tree, "", "  ")
 		if err != nil {
 			t.Fatal(err)
 		}
-		put(t, dir, topology.JSONFile, string(data)+"\n")
+		put(t, dir, topology.DirJSONFile, string(data)+"\n")
 	}
 	gitTest(t, dir, "add", "-A")
 	gitTest(t, dir, "commit", "-m", "base")
@@ -172,12 +175,12 @@ func TestEmptyReasonRejected(t *testing.T) {
 	doneRound(t, m, ctx, task, nextRun(t, ctx, executor))
 	put(t, task.WorktreePath, "b.go", "package example\nfunc Beta() int { return 2 }\n")
 	out, err := m.Verify(ctx, task.ID, VerifyOptions{})
-	if err != nil || len(out.Warnings) < 2 {
+	if err != nil || len(out.Warnings) != 1 {
 		t.Fatalf("warnings: %+v, %v", out.Warnings, err)
 	}
 	requests := dispositionsFor(out.Warnings)
 	for _, reason := range []string{"", " \n\t "} {
-		requests[1].Reason = reason
+		requests[0].Reason = reason
 		if _, err := m.Verify(ctx, task.ID, VerifyOptions{Dispositions: requests}); err == nil || !strings.Contains(err.Error(), "nonempty reason") {
 			t.Fatalf("handle reason %q: %v", reason, err)
 		}
@@ -264,7 +267,7 @@ func TestNativeGitConflictSurfacesCodeAndTopology(t *testing.T) {
 	if inspectErr != nil {
 		t.Fatal(inspectErr)
 	}
-	if err != nil || view.Conflict == nil || !slices.Equal(view.Conflict.ConflictingFiles, []string{topology.JSONFile, "a.go"}) ||
+	if err != nil || view.Conflict == nil || !slices.Equal(view.Conflict.ConflictingFiles, []string{topology.DirJSONFile, "a.go"}) ||
 		!strings.Contains(view.Conflict.ConflictSummary, "<<<<<<<") ||
 		!strings.Contains(view.Conflict.ConflictSummary, "Returns eight") ||
 		!strings.Contains(view.Conflict.ConflictSummary, "return 8") {
@@ -308,17 +311,17 @@ func TestAntiDriftWorkflow(t *testing.T) {
 			case "scope":
 				put(t, task.WorktreePath, "outside.txt", "new untracked content\n")
 			case "schema":
-				put(t, task.WorktreePath, topology.JSONFile, `{"nodes":[`)
+				put(t, task.WorktreePath, topology.DirJSONFile, `{"nodes":[`)
 			case "anchor":
 				if err := os.Remove(filepath.Join(task.WorktreePath, "a.go")); err != nil {
 					t.Fatal(err)
 				}
 			case "topology-sync":
-				data, err := os.ReadFile(filepath.Join(dir, topology.JSONFile))
+				data, err := os.ReadFile(filepath.Join(dir, topology.DirJSONFile))
 				if err != nil {
 					t.Fatal(err)
 				}
-				put(t, task.WorktreePath, topology.JSONFile, strings.Replace(string(data), "Returns a value", "Returns the supplied number", 1))
+				put(t, task.WorktreePath, topology.DirJSONFile, strings.Replace(string(data), "Returns a value", "Returns the supplied number", 1))
 			}
 			doneRound(t, m, ctx, task, r)
 			if staged := gitTest(t, task.WorktreePath, "diff", "--cached", "--name-only"); staged != "" {
@@ -328,9 +331,9 @@ func TestAntiDriftWorkflow(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if tc == "topology-sync" {
-				if merge.Status != "merged" || merge.Gate == nil || len(merge.Gate.Advisories) == 0 {
-					t.Fatalf("signature advisory blocked merge: %+v", merge)
+			if tc == "topology-sync" || tc == "signature" {
+				if merge.Status != "merged" || merge.Gate == nil {
+					t.Fatalf("owned change blocked merge: %+v", merge)
 				}
 				return
 			}
@@ -338,10 +341,6 @@ func TestAntiDriftWorkflow(t *testing.T) {
 				t.Fatalf("not blocked: %+v", merge)
 			}
 			switch tc {
-			case "signature":
-				if !merge.Gate.SignatureDrift || len(merge.HardErrors) != 0 {
-					t.Fatalf("signature drift: %+v", merge.Gate)
-				}
 			case "scope":
 				if len(merge.Gate.OutOfBounds) != 1 || merge.Gate.OutOfBounds[0] != "outside.txt" {
 					t.Fatalf("scope: %+v", merge.Gate)
@@ -351,7 +350,7 @@ func TestAntiDriftWorkflow(t *testing.T) {
 					t.Fatalf("schema: %+v", merge.Gate)
 				}
 			case "anchor":
-				if len(merge.Gate.AnchorErrors) == 0 {
+				if len(merge.Gate.BlockingDebt) != 1 || merge.Gate.BlockingDebt[0].Kind != "missing_anchor_file" {
 					t.Fatalf("anchor: %+v", merge.Gate)
 				}
 			}
@@ -369,11 +368,12 @@ func TestBroadAnchorAndExactSymbolCanOverlap(t *testing.T) {
 	}
 	tree.Nodes[0].Anchors = append(tree.Nodes[0].Anchors, topology.Anchor{Path: "*.go"}, tree.Nodes[0].Anchors[0])
 	tree.Nodes[1].Kind = "store"
+	tree.Nodes[1].Anchors = nil
 	data, err := json.Marshal(tree)
 	if err != nil {
 		t.Fatal(err)
 	}
-	put(t, dir, topology.JSONFile, string(data))
+	put(t, dir, topology.DirJSONFile, string(data))
 	gitTest(t, dir, "commit", "-am", "declare store")
 	task := isolated(t, m, ctx, dir, "alpha")
 	r := nextRun(t, ctx, executor)
@@ -394,13 +394,13 @@ func TestMergeRejectsInvalidCombinedTopology(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(dir, topology.Dir), 0700); err != nil {
 		t.Fatal(err)
 	}
-	put(t, dir, topology.DirJSONFile, `{"nodes":[{"id":"alpha","name":"Alpha","summary":"Returns a value","code_anchors":[{"path":"a.go"}]}]}`)
+	put(t, dir, topology.DirJSONFile, `{"auxiliary_paths":["a.go","b.go"],"nodes":[{"id":"alpha","name":"Alpha","summary":"Returns a value"}]}`)
 	gitTest(t, dir, "add", "-A")
 	gitTest(t, dir, "commit", "-m", "add topology skeleton")
 	task := isolated(t, m, ctx, dir, "")
 	doneRound(t, m, ctx, task, nextRun(t, ctx, executor))
 
-	put(t, task.WorktreePath, topology.DirJSONFile, `{"nodes":[]}`)
+	put(t, task.WorktreePath, topology.DirJSONFile, `{"auxiliary_paths":["a.go","b.go"],"nodes":[]}`)
 	put(t, dir, topology.DirDepsJSONFile, `{"dependencies":[{"id":"helper","kind":"cli","name":"helper","consumers":["alpha"]}]}`)
 	gitTest(t, dir, "add", "-A")
 	gitTest(t, dir, "commit", "-m", "declare consumer on base")
@@ -447,8 +447,8 @@ func TestCommittedTopologyDependencies(t *testing.T) {
 		return tree
 	}
 	tree := read(first)
-	if tree.DepsFile() != topology.DirDepsJSONFile || len(tree.Dependencies) != 1 || tree.Dependencies[0].ID != "go" {
-		t.Fatalf("committed dependencies: %q %+v", tree.DepsFile(), tree.Dependencies)
+	if len(tree.Dependencies) != 1 || tree.Dependencies[0].ID != "go" {
+		t.Fatalf("committed dependencies: %+v", tree.Dependencies)
 	}
 	// Uncommitted working-tree edits must not leak into a historical read.
 	put(t, dir, topology.DirDepsJSONFile, `{"dependencies":[{"id":"go","kind":"runtime","name":"go","version":"1.25.0"},{"id":"git","kind":"cli","name":"git"}]}`)

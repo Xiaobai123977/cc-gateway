@@ -10,18 +10,19 @@ import (
 	"cc-gateway/internal/topology"
 )
 
+const WarningPreviewLimit = 20
+
 type Report struct {
 	WarningSummary
+	DebtDelta       DebtDelta             `json:"debt_delta"`
+	BlockingDebt    []DebtEntry           `json:"blocking_debt,omitempty"`
+	TouchedModules  []string              `json:"touched_modules,omitempty"`
 	Passed          bool                  `json:"passed"`
 	OutOfBounds     []string              `json:"out_of_bounds_files,omitempty"`
 	TopologyErrors  []string              `json:"topology_errors,omitempty"`
 	AnchorErrors    []string              `json:"anchor_errors,omitempty"`
-	Advisories      []string              `json:"advisories,omitempty"`
 	Diagnostics     []topology.Diagnostic `json:"diagnostics,omitempty"`
-	SignatureDrift  bool                  `json:"signature_drift_detected"`
-	SignatureLines  []string              `json:"signature_lines,omitempty"`
 	TopologyChanged bool                  `json:"topology_changed"`
-	Confirmed       bool                  `json:"contract_unchanged_confirmed,omitempty"`
 	Cached          bool                  `json:"cached"`
 	TreeHash        string                `json:"tree_hash,omitempty"`
 	PlanHash        string                `json:"plan_hash,omitempty"`
@@ -29,12 +30,13 @@ type Report struct {
 	CheckedAt       time.Time             `json:"checked_at,omitzero"`
 	StaticChecks    []Check               `json:"static_checks"`
 	VerifyStatus    string                `json:"verify_status"`
+	VerifyChange    bool                  `json:"verify_change_approval_required,omitempty"`
+	VerifyApproved  bool                  `json:"verify_approved,omitempty"`
 	VerifySource    string                `json:"verify_source,omitempty"`
 	VerifySkipped   bool                  `json:"verify_skipped,omitempty"`
 	VerifyError     string                `json:"verify_error,omitempty"`
 	VerifySteps     []StepResult          `json:"verify_steps"`
 	LogRun          string                `json:"log_run,omitempty"`
-	coverageGaps    bool
 }
 
 type WarningSummary struct {
@@ -86,7 +88,7 @@ func (r *Report) Warn(code, severity, target, message string, evidence ...string
 func (r *Report) ApplyDispositions(dispositions map[string]WarningDisposition) {
 	r.HardErrors = append([]string{}, r.HardErrors...)
 	r.Warnings = append([]Warning{}, r.Warnings...)
-	r.OpenWarningCount = 0
+	r.OpenWarningCount = len(r.BlockingDebt)
 	for i := range r.Warnings {
 		w := &r.Warnings[i]
 		w.Status, w.Disposition = "open", nil
@@ -97,7 +99,8 @@ func (r *Report) ApplyDispositions(dispositions map[string]WarningDisposition) {
 			r.OpenWarningCount++
 		}
 	}
-	r.Passed = len(r.HardErrors) == 0 && r.OpenWarningCount == 0
+	r.Passed = len(r.HardErrors) == 0 && r.OpenWarningCount == 0 &&
+		r.VerifyStatus != "failed" && r.VerifyStatus != "approval_required"
 }
 
 type Check struct {

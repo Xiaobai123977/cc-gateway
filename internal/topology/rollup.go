@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
-	"maps"
 )
 
 type Projection struct {
@@ -95,11 +94,27 @@ func defaultColor(key string) string {
 	return fmt.Sprintf("hsl(%d, %d%%, %d%%)", color%360, 55+(color>>12)%25, 62+(color>>20)%13)
 }
 
+type Legend struct {
+	NodeKinds  map[string]NodeKind  `json:"node_kinds,omitempty"`
+	EdgeLayers map[string]EdgeLayer `json:"edge_layers,omitempty"`
+}
+
+type NodeKind struct {
+	Label string `json:"label,omitempty"`
+	Color string `json:"color,omitempty"`
+	Shape string `json:"shape,omitempty"`
+}
+
+type EdgeLayer struct {
+	Label          string `json:"label,omitempty"`
+	Color          string `json:"color,omitempty"`
+	Style          string `json:"style,omitempty"`
+	DefaultVisible *bool  `json:"default_visible,omitempty"`
+}
+
 // EffectiveLegend supplies stable presentation defaults without editing the file.
 func (t *Topology) EffectiveLegend() Legend {
 	legend := Legend{NodeKinds: make(map[string]NodeKind), EdgeLayers: make(map[string]EdgeLayer)}
-	maps.Copy(legend.NodeKinds, t.Legend.NodeKinds)
-	maps.Copy(legend.EdgeLayers, t.Legend.EdgeLayers)
 	nodeDefaults := map[string]NodeKind{
 		"service":  {Label: "运行模块", Color: "#38bdf8", Shape: "rect"},
 		"store":    {Label: "状态存储", Color: "#f59e0b", Shape: "cylinder"},

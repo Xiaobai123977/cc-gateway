@@ -2,7 +2,6 @@ package topology
 
 import (
 	"cmp"
-	"math"
 	"slices"
 	"strings"
 )
@@ -12,6 +11,7 @@ type indexHit struct {
 	anchor  *Anchor
 	symbol  string
 	span    [2]int
+	path    string
 	score   int
 }
 
@@ -102,47 +102,36 @@ func (idx *Index) search(query string) []indexHit {
 
 func (idx *Index) lookupPath(path string, line int, load func(string) (*Source, error)) ([]indexHit, bool) {
 	best := make(map[int]indexHit)
+
 	var source *Source
 	var sourceRequested bool
-	lastLine := math.MaxInt
-	leafMode, sourcePath := idx.tree.IsLeafGranularity(), IsSourcePath(path)
-	var smallFile, counted bool
 	idx.visitPath(path, func(binding PathBinding, specificity int) {
 		ordinal := idx.position(binding.NodeID)
-		hit := indexHit{ordinal: ordinal, anchor: binding.Anchor, score: specificity}
+		hit := indexHit{ordinal: ordinal, anchor: binding.Anchor, score: specificity, path: path}
 		if line == 0 {
 			keepIndexHit(best, hit)
 			return
 		}
 		if load != nil && !sourceRequested {
 			sourceRequested = true
-			if parsed, err := load(path); err == nil && parsed != nil {
-				source, lastLine = parsed, len(parsed.Lines)
-			}
+			source, _ = load(path)
 		}
-		if sourceRequested && source == nil || line > lastLine {
+		if source == nil || line > source.LineCount {
 			return
 		}
-		if span := indexSpan(binding.Lines, line, lastLine); span[0] != 0 {
-			hit.span, hit.score = span, hit.score+30
-			keepIndexHit(best, hit)
-			return
+		for _, symbol := range binding.Symbols {
+			for _, span := range source.SymbolSpans(symbol) {
+				if span[0] <= line && line <= span[1] && (hit.span[0] == 0 || span[1]-span[0] < hit.span[1]-hit.span[0]) {
+					hit.span, hit.symbol = span, symbol
+				}
+			}
 		}
-		if len(binding.Lines) != 0 {
+		if len(binding.Symbols) == 0 {
+			hit.span = [2]int{1, source.LineCount}
+		} else if hit.span[0] == 0 {
 			return
-		}
-		if leafMode {
-			if !idx.leaf(ordinal) || !sourcePath || source == nil {
-				return
-			}
-			if !counted {
-				counted = true
-				smallFile = source.SubstantiveLineCount() <= idx.tree.EffectiveWholeFileLineLimit()
-			}
-			if !smallFile {
-				return
-			}
-			hit.span = [2]int{1, len(source.Lines)}
+		} else {
+			hit.score += 30
 		}
 		keepIndexHit(best, hit)
 	})
@@ -162,13 +151,4 @@ func (idx *Index) lookupPath(path string, line int, load func(string) (*Source, 
 		hits = append(hits, hit)
 	}
 	return hits, sourceRequested && source == nil
-}
-
-func indexSpan(spans [][2]int, line, lastLine int) [2]int {
-	for _, span := range spans {
-		if span[0] > 0 && span[0] <= line && line <= span[1] && span[1] <= lastLine {
-			return span
-		}
-	}
-	return [2]int{}
 }

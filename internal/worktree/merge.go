@@ -145,7 +145,7 @@ func (g *Git) Merge(ctx context.Context, w Workspace, message string, checks Mer
 	switch {
 	case base != target && ancestor == base:
 		if checks.VerifyCandidate != nil {
-			if err := checks.VerifyCandidate(ctx, MergedTree{Dir: w.Path, Hash: tree}); err != nil {
+			if err := checks.VerifyCandidate(ctx, MergedTree{Dir: w.Path, Hash: tree, Commit: target}); err != nil {
 				return MergeResult{}, err
 			}
 		}
@@ -160,10 +160,7 @@ func (g *Git) Merge(ctx context.Context, w Workspace, message string, checks Mer
 			if err != nil {
 				return MergeResult{}, err
 			}
-			candidate := MergedTree{Dir: baseDir, Hash: line(data)}
-			if baseDir == "" {
-				candidate.Commit = base
-			}
+			candidate := MergedTree{Dir: baseDir, Hash: line(data), Commit: base}
 			if err := checks.VerifyCandidate(ctx, candidate); err != nil {
 				return MergeResult{}, err
 			}
@@ -258,12 +255,13 @@ func mergeCandidate(ctx context.Context, w Workspace, base, target, message stri
 	if !ok {
 		return MergeResult{}, errors.New("cannot resolve merge commit and tree")
 	}
+	head = strings.TrimSuffix(head, "\r")
 	if verify != nil {
-		if err := verify(ctx, MergedTree{Dir: dir, Hash: tree}); err != nil {
+		if err := verify(ctx, MergedTree{Dir: dir, Hash: tree, Commit: head}); err != nil {
 			return MergeResult{}, err
 		}
 	}
-	return MergeResult{Commit: strings.TrimSuffix(head, "\r")}, nil
+	return MergeResult{Commit: head}, nil
 }
 
 const mergeFileLimit = 50

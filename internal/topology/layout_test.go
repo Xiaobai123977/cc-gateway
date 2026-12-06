@@ -22,11 +22,11 @@ func TestDirectoryTopologyIndexAndScope(t *testing.T) {
 	var cache IndexCache
 	const a = LeavesDir + "/a.json"
 	const b = LeavesDir + "/a-other.json"
-	const nested = LeavesDir + "/nested/second.yaml"
-	layoutFile(t, root, DirJSONFile, `{"granularity":"leaf","auxiliary_paths":[".cc-topology/**"],"nodes":[{"id":"a","name":"A"},{"id":"b","name":"B"}]}`)
+	const nested = LeavesDir + "/nested/second.json"
+	layoutFile(t, root, DirJSONFile, `{"auxiliary_paths":[".cc-topology/**"],"nodes":[{"id":"a","name":"A"},{"id":"b","name":"B"}]}`)
 	layoutFile(t, root, a, `{"parent":"a","nodes":[{"id":"first","name":"First","code_anchors":[{"path":"a.go","symbols":["Helper1","Helper2","Helper3","Helper4","Helper5","Helper6","Helper7","Helper8","First"]}]}],"edges":[{"from":"first","to":"second","direction":"roundtrip"}]}`)
 	layoutFile(t, root, b, `{"parent":"b","nodes":[{"id":"other","name":"Other"}]}`)
-	layoutFile(t, root, nested, "parent: a\nnodes:\n  - id: second\n    name: Second\n")
+	layoutFile(t, root, nested, `{"parent":"a","nodes":[{"id":"second","name":"Second"}]}`)
 	idx := loadIndexForTest(t, &cache, root)
 	tree := idx.Tree()
 	if idx.Stats().ShardCount != 3 || idx.Stats().Layout != "directory" || tree.SourceFile("first") != a ||
@@ -61,22 +61,17 @@ func TestDirectoryTopologyIndexAndScope(t *testing.T) {
 		allow bool
 	}{
 		{a, true}, {nested, true}, {DirJSONFile, true}, {DirProbeJSONFile, true}, {LeavesDir + "/a-new.json", true},
-		{b, false}, {LeavesDir + "/unknown.json", false}, {JSONFile, false},
+		{b, false}, {LeavesDir + "/unknown.json", false}, {".cc-topology.json", false},
 	} {
 		if scope.Contains(test.name) != test.allow || contract.Scope().Contains(test.name) != test.allow {
 			t.Errorf("unexpected scope for %s", test.name)
 		}
 	}
-	layoutFile(t, root, nested, "parent: a\nnodes:\n  - id: second\n    name: Edited\n")
+	layoutFile(t, root, nested, `{"parent":"a","nodes":[{"id":"second","name":"Edited"}]}`)
 	if next := loadIndexForTest(t, &cache, root); next == idx || next.ByID["second"].Name != "Edited" {
 		t.Fatal("shard edit did not invalidate cache")
 	}
-	layoutFile(t, root, JSONFile, `{"nodes":[]}`)
-	layoutFile(t, root, ProbeJSONFile, `{"nodes":{}}`)
 	next := loadIndexForTest(t, &cache, root)
-	if len(next.Tree().sourceDiagnostics) != 2 {
-		t.Fatalf("coexistence: %+v", next.Tree().sourceDiagnostics)
-	}
 	if err := os.Remove(filepath.Join(root, b)); err != nil {
 		t.Fatal(err)
 	}
@@ -87,17 +82,17 @@ func TestDirectoryTopologyIndexAndScope(t *testing.T) {
 
 func TestDirectoryTopologyRejectsInvalidShards(t *testing.T) {
 	for _, test := range []struct{ name, shard, want string }{
-		{"missing skeleton", `{"parent":"a","nodes":[]}`, "without a topology skeleton"},
+		{"missing skeleton", `{"parent":"a","nodes":[]}`, "requires .cc-topology/topology.json"},
 		{"missing parent", `{"parent":"missing","nodes":[]}`, "requires a skeleton parent"},
 		{"duplicate ID", `{"parent":"a","nodes":[{"id":"a","name":"duplicate"}]}`, "duplicate node"},
 		{"strict keys", `{"parent":"a","nodes":[],"unknown":true}`, "unknown field"},
 		{"dangling edge", `{"parent":"a","nodes":[],"edges":[{"from":"a","to":"missing"}]}`, "unknown node"},
-		{"line shape", `{"parent":"a","nodes":[{"id":"b","name":"B","code_anchors":[{"path":"b","lines":[[1,2,3]]}]}]}`, "two integer endpoints"},
+		{"line shape", `{"parent":"a","nodes":[{"id":"b","name":"B","code_anchors":[{"path":"b","lines":[[1,2,3]]}]}]}`, "unknown field"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			root := t.TempDir()
 			if test.name != "missing skeleton" {
-				layoutFile(t, root, DirYAMLFile, "nodes:\n  - id: a\n    name: A\n")
+				layoutFile(t, root, DirJSONFile, `{"nodes":[{"id":"a","name":"A"}]}`)
 			}
 			layoutFile(t, root, LeavesDir+"/a.json", test.shard)
 			if _, err := Load(root); err == nil || !strings.Contains(err.Error(), test.want) {

@@ -132,8 +132,10 @@ func TestLifecycleAndWorkdirWarning(t *testing.T) {
 	}
 	second := startTask(t, m, dir+string(os.PathSeparator)+".")
 	b := nextRun(t, ctx, executor)
-	if listed := m.List(); !second.Concurrent || len(listed) != 2 || listed[0].ID != second.ID || listed[1].ID != first.ID {
-		t.Fatalf("concurrent start: %+v", second)
+	listed := m.List()
+	if !second.Concurrent || len(listed) != 2 || listed[0].CreatedAt.Before(listed[1].CreatedAt) ||
+		listed[0].ID == listed[1].ID {
+		t.Fatalf("concurrent start: %+v, list: %+v", second, listed)
 	}
 	emitEvents(t, ctx, a, runner.Event{Kind: runner.Session, SessionID: "saved"},
 		runner.Event{Kind: runner.Result, Summary: "done", Stats: runner.Stats{Turns: 2}})

@@ -30,22 +30,10 @@
         {
           "path": "internal/gate/check.go",
           "symbols": [
-            "Gate",
-            "Gate.Review",
-            "check",
+            "ReviewTopology",
             "Report.AddConflict",
-            "checkAnchors",
-            "signatures",
-            "signature",
-            "signatureKey",
-            "signatures.line",
-            "signatures.lines",
-            "reviewTarget",
-            "anchorCheck",
-            "anchorKey",
-            "anchorFailure",
-            "anchorFailure.target",
-            "DiffProvider"
+            "Report.ReviewFinalDebt",
+            "Report.CheckFinalTopology"
           ]
         }
       ]
@@ -65,7 +53,6 @@
             "VerificationEnvironment",
             "Report.SetStaticChecks",
             "Report.UpdateVerificationWarnings",
-            "Report.CopyVerificationWarnings",
             "LogPath",
             "Report.Matches",
             "stepDirectory"
@@ -116,14 +103,13 @@
     },
     {
       "id": "drift-gate-warning-preview",
-      "name": "PreviewWarnings",
+      "name": "告警预览上限",
       "kind": "symbol",
       "code_anchors": [
         {
-          "path": "internal/gate/warning_preview.go",
+          "path": "internal/gate/model.go",
           "symbols": [
-            "WarningPreviewLimit",
-            "PreviewWarnings"
+            "WarningPreviewLimit"
           ]
         }
       ]
@@ -161,6 +147,13 @@
       "layer": "control",
       "direction": "roundtrip",
       "label": "检查候选拓扑、依赖和源码覆盖"
+    },
+    {
+      "from": "drift-gate-gate-review",
+      "to": "drift-gate-gate-coverage",
+      "layer": "data",
+      "direction": "oneway",
+      "label": "比较候选树与基准的客观债务"
     }
   ]
 }

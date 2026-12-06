@@ -170,13 +170,13 @@ type topologyBlob struct{ name, oid string }
 // ReadTopology lists tracked topology paths and reads the required blobs by ID.
 func (g *Git) ReadTopology(ctx context.Context, repo Repo, commit string) (TopologyFiles, error) {
 	raw, err := run(ctx, repo.Root, "", "--no-replace-objects", "--literal-pathspecs", "ls-tree", "-r", "-z", commit, "--",
-		topology.Dir, topology.JSONFile, topology.YAMLFile, topology.ProbeJSONFile, topology.ProbeYAMLFile)
+		topology.Dir)
 	if err != nil {
 		return TopologyFiles{}, err
 	}
 	out := TopologyFiles{files: make(map[string][]byte)}
-	var blobs, probes []topologyBlob
-	shards, hasSkeleton := 0, false
+	var blobs []topologyBlob
+	shards := 0
 	for _, entry := range fields(raw) {
 		meta, name, ok := strings.Cut(entry, "\t")
 		modeType, oid, hasOID := strings.Cut(meta, " blob ")
@@ -185,41 +185,23 @@ func (g *Git) ReadTopology(ctx context.Context, repo Repo, commit string) (Topol
 			return TopologyFiles{}, fmt.Errorf("invalid topology tree entry %q", name)
 		}
 		regular := hasOID && (modeType == "100644" || modeType == "100755")
-		if !inDir && topology.IsProbeFile(name) {
-			if !regular {
-				oid = ""
-			}
-			probes = append(probes, topologyBlob{name, oid})
-			continue
-		}
-		if !regular || name == topology.Dir || (!inDir && name != topology.JSONFile && name != topology.YAMLFile) {
+		if !regular || !inDir {
 			return TopologyFiles{}, fmt.Errorf("%s: topology must contain only regular tracked files", name)
 		}
-		if inDir {
-			out.list = append(out.list, name)
-			if !topology.IsFile(name) {
-				if strings.HasPrefix(name, topology.LeavesDir+"/") || name == topology.LeavesDir {
-					return TopologyFiles{}, fmt.Errorf("unrecognized topology shard %s", name)
-				}
-				continue
+		out.list = append(out.list, name)
+		if !topology.IsFile(name) {
+			if strings.HasPrefix(name, topology.LeavesDir+"/") || name == topology.LeavesDir {
+				return TopologyFiles{}, fmt.Errorf("unrecognized topology shard %s", name)
 			}
+			continue
 		}
 		if topology.IsShardFile(name) {
 			shards++
 		}
-		hasSkeleton = hasSkeleton || name == topology.DirJSONFile || name == topology.DirYAMLFile
 		blobs = append(blobs, topologyBlob{name, oid})
 	}
 	if shards > topology.MaxShards {
 		return TopologyFiles{}, fmt.Errorf("topology exceeds %d shards", topology.MaxShards)
-	}
-	if hasSkeleton {
-		for _, probe := range probes {
-			if probe.oid == "" {
-				return TopologyFiles{}, fmt.Errorf("%s must be a regular tracked file", probe.name)
-			}
-			out.files[probe.name] = nil
-		}
 	}
 	if len(blobs) > 0 {
 		err = readTopologyBlobs(ctx, repo.Root, blobs, out.files)

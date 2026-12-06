@@ -146,7 +146,6 @@ type IndexStats struct {
 	Layout          string `json:"layout"`
 	RootFile        string `json:"root_file,omitempty"`
 	ShardCount      int    `json:"shard_count"`
-	Granularity     string `json:"granularity"`
 	TotalNodes      int    `json:"total_nodes"`
 	LeafNodes       int    `json:"leaf_nodes"`
 	MaxDepth        int    `json:"max_depth"`
@@ -186,7 +185,7 @@ type QueryEdge struct {
 type QueryNode struct {
 	NodeSummary
 	Constraints           []string         `json:"constraints,omitempty"`
-	Anchors               []Anchor         `json:"code_anchors,omitempty"`
+	Anchors               []QueryAnchor    `json:"code_anchors,omitempty"`
 	Verify                *VerifySpec      `json:"verify,omitempty"`
 	EffectiveVerify       []VerifyStep     `json:"effective_verify,omitempty"`
 	VerifyInherited       bool             `json:"verify_inherited,omitempty"`
@@ -213,12 +212,12 @@ type DependencyView struct {
 }
 
 type LookupMatch struct {
-	SourceFile   string      `json:"source_file,omitempty"`
-	Node         NodeSummary `json:"node"`
-	Ancestors    []NodeRef   `json:"ancestors"`
-	Anchor       *Anchor     `json:"anchor,omitempty"`
-	MatchKind    string      `json:"match_kind"`
-	MatchedLines [2]int      `json:"matched_lines,omitzero"`
+	SourceFile   string       `json:"source_file,omitempty"`
+	Node         NodeSummary  `json:"node"`
+	Ancestors    []NodeRef    `json:"ancestors"`
+	Anchor       *QueryAnchor `json:"anchor,omitempty"`
+	MatchKind    string       `json:"match_kind"`
+	MatchedLines [2]int       `json:"matched_lines,omitzero"`
 }
 
 type QueryPage struct {
@@ -253,6 +252,22 @@ func (idx *Index) Query(opts QueryOptions, occupied func(string) bool, load func
 	if opts.Mode == "schema" {
 		return QuerySchema(), nil
 	}
+	if load != nil && (opts.Mode == "node" || opts.Mode == "lookup") {
+		type sourceResult struct {
+			source *Source
+			err    error
+		}
+		sources := make(map[string]sourceResult)
+		readSource := load
+		load = func(name string) (*Source, error) {
+			item, cached := sources[name]
+			if !cached {
+				item.source, item.err = readSource(name)
+				sources[name] = item
+			}
+			return item.source, item.err
+		}
+	}
 	result := QueryResult{Mode: opts.Mode, QueryPage: &QueryPage{Limit: opts.Limit, Offset: opts.Offset}}
 	if opts.Mode == "lookup" {
 		idx.queryMatches(&result, opts, occupied, load)
@@ -285,7 +300,7 @@ func (idx *Index) Query(opts QueryOptions, occupied func(string) bool, load func
 			if len(result.NodeDetails) == opts.Limit {
 				break
 			}
-			detail := idx.queryNode(ordinal, opts.Limit, occupied, probes)
+			detail := idx.queryNode(ordinal, opts.Limit, occupied, load, probes)
 			if !budget.take(detail) {
 				break
 			}
@@ -309,7 +324,7 @@ func (idx *Index) Query(opts QueryOptions, occupied func(string) bool, load func
 		result.Truncated = result.EdgesTruncated
 		budget.take(result.Edges)
 	} else {
-		result.Node = idx.queryNode(parent, opts.Limit, occupied, probes)
+		result.Node = idx.queryNode(parent, opts.Limit, occupied, load, probes)
 		budget.take(result.Node)
 		result.Truncated = result.Node.Truncated
 	}
@@ -358,10 +373,7 @@ func (idx *Index) queryDependencies(result *QueryResult, opts QueryOptions) {
 	}
 	result.DepsByKind = counts
 	result.Total = len(filtered)
-	source := idx.tree.DepsFile()
-	if source == "" {
-		source = idx.tree.RootFile()
-	}
+	source := idx.depsSource()
 	start := min(opts.Offset, len(filtered))
 	result.Dependencies = queryList(filtered[start:], opts.Limit, queryPayloadSize, &result.Truncated, func(dep Dependency, truncated *bool) DependencyView {
 		return idx.compactDependencyView(dep, source, truncated)
@@ -455,15 +467,21 @@ func (idx *Index) queryMatches(result *QueryResult, opts QueryOptions, occupied 
 		}
 		match.SourceFile = match.Node.SourceFile
 		if hit.anchor != nil {
-			anchor := compactQueryAnchor(hit.anchor, hit.symbol, hit.span, truncated)
+			anchor := compactQueryAnchor(*hit.anchor, hit.symbol, hit.path, load, truncated)
 			match.Anchor = &anchor
+			if hit.symbol != "" && match.MatchedLines == [2]int{} && len(anchor.SymbolLocations) != 0 {
+				location := anchor.SymbolLocations[0]
+				if location.Symbol == hit.symbol {
+					match.MatchedLines = [2]int{location.StartLine, location.EndLine}
+				}
+			}
 		}
 		return match
 	})
 	result.finishPage(len(result.Matches))
 }
 
-func (idx *Index) queryNode(ordinal, limit int, occupied func(string) bool, probes ProbeDocument) *QueryNode {
+func (idx *Index) queryNode(ordinal, limit int, occupied func(string) bool, load func(string) (*Source, error), probes ProbeDocument) *QueryNode {
 	entry := idx.nodes[ordinal]
 	node := entry.node
 	detail := &QueryNode{}
@@ -472,8 +490,8 @@ func (idx *Index) queryNode(ordinal, limit int, occupied func(string) bool, prob
 	detail.Constraints = queryList(node.Constraints, limit, 1<<10, &detail.Truncated, func(text string, truncated *bool) string {
 		return clipQueryText(text, 256, truncated)
 	})
-	detail.Anchors = queryList(node.Anchors, limit, queryAnchorBytes, &detail.Truncated, func(anchor Anchor, truncated *bool) Anchor {
-		return compactQueryAnchor(&anchor, "", [2]int{}, truncated)
+	detail.Anchors = queryList(node.Anchors, limit, queryAnchorBytes, &detail.Truncated, func(anchor Anchor, truncated *bool) QueryAnchor {
+		return compactQueryAnchor(anchor, "", "", load, truncated)
 	})
 	detail.Verify = compactQueryVerify(node.Verify, limit, &detail.Truncated)
 	if plan, err := idx.tree.ResolveTaskVerifyPlan([]string{node.ID}); err == nil && len(plan) > 0 {
@@ -492,9 +510,6 @@ func (idx *Index) queryNode(ordinal, limit int, occupied func(string) bool, prob
 		detail.EffectiveVerify = compactQueryVerify(&VerifySpec{Steps: plan}, MaxVerifySteps, &detail.Truncated).Steps
 	}
 	probe := probes.Nodes[node.ID]
-	if !probe.Valid() {
-		probe = node.Probe
-	}
 	if probe.Valid() {
 		detail.Probe = &ProbeSpec{Status: probe.Status, Note: clipQueryText(probe.Note, 256, &detail.Truncated)}
 	}
@@ -558,34 +573,59 @@ func (idx *Index) compactAncestors(ordinal int, truncated *bool) []NodeRef {
 	return refs
 }
 
-func compactQueryAnchor(anchor *Anchor, symbol string, span [2]int, truncated *bool) Anchor {
-	out := Anchor{Path: clipQueryText(anchor.Path, 512, truncated), Note: clipQueryText(anchor.Note, 96, truncated)}
+type QueryAnchor struct {
+	Anchor
+	SymbolLocations []SymbolLocation `json:"symbol_locations,omitempty"`
+}
+
+type SymbolLocation struct {
+	Symbol    string `json:"symbol"`
+	StartLine int    `json:"start_line"`
+	EndLine   int    `json:"end_line"`
+}
+
+func (idx *Index) depsSource() string {
+	if idx.tree.Dependencies != nil {
+		return DirDepsJSONFile
+	}
+	return ""
+}
+
+func compactQueryAnchor(anchor Anchor, preferred, sourcePath string, load func(string) (*Source, error), truncated *bool) QueryAnchor {
+	out := QueryAnchor{Anchor: Anchor{Path: clipQueryText(anchor.Path, 512, truncated), Note: clipQueryText(anchor.Note, 96, truncated)}}
 	budget := queryBudget(queryAnchorBytes - 96)
 	budget.take(out)
-	for _, interval := range anchor.Lines {
-		if len(out.Lines) == 8 || !budget.take(interval) {
-			*truncated = true
-			break
-		}
-		out.Lines = append(out.Lines, interval)
+	if sourcePath == "" && !strings.ContainsAny(anchor.Path, "*?") && ValidateRelative(anchor.Path) {
+		sourcePath = anchor.Path
 	}
-	if span[0] != 0 && symbol == "" && len(out.Lines) > 0 && !slices.Contains(out.Lines, span) {
-		out.Lines[len(out.Lines)-1] = span
+	var source *Source
+	if len(anchor.Symbols) > 0 && sourcePath != "" && load != nil {
+		source, _ = load(sourcePath)
 	}
 	addSymbol := func(name string) bool {
-		name = clipQueryText(name, 128, truncated)
-		if len(out.Symbols) == 8 || !budget.take(name) {
+		label := clipQueryText(name, 128, truncated)
+		if len(out.Symbols) == 8 || !budget.take(label) {
 			*truncated = true
 			return false
 		}
-		out.Symbols = append(out.Symbols, name)
+		out.Symbols = append(out.Symbols, label)
+		if source != nil {
+			for _, span := range source.SymbolSpans(name) {
+				location := SymbolLocation{Symbol: label, StartLine: span[0], EndLine: span[1]}
+				if !budget.take(location) {
+					*truncated = true
+					break
+				}
+				out.SymbolLocations = append(out.SymbolLocations, location)
+			}
+		}
 		return true
 	}
-	if symbol != "" {
-		addSymbol(symbol)
+	if preferred != "" {
+		addSymbol(preferred)
 	}
 	for _, name := range anchor.Symbols {
-		if (symbol == "" || name != symbol) && !addSymbol(name) {
+		if name != preferred && !addSymbol(name) {
 			break
 		}
 	}

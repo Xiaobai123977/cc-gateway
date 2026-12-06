@@ -14,22 +14,10 @@
           ]
         },
         {
-          "path": "internal/web/static/index.html",
-          "lines": [
-            [
-              1,
-              283
-            ]
-          ]
+          "path": "internal/web/static/index.html"
         },
         {
-          "path": "internal/web/static/style.css",
-          "lines": [
-            [
-              1,
-              245
-            ]
-          ]
+          "path": "internal/web/static/style.css"
         }
       ]
     },

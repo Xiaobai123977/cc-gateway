@@ -46,19 +46,6 @@
       "note": "仅 Windows 构建标签文件直接导入；claude-runner 与 git-worktree 通过 subprocess.HideWindow 间接使用。"
     },
     {
-      "id": "library-yaml-v3",
-      "kind": "library",
-      "name": "gopkg.in/yaml.v3",
-      "version": "v3.0.1",
-      "phase": "runtime",
-      "manifest": "go.mod",
-      "consumers": [
-        "topology-engine"
-      ],
-      "probeability": "local",
-      "note": "解析 YAML 拓扑文件。"
-    },
-    {
       "id": "native-user32",
       "kind": "native_lib",
       "name": "user32.dll",

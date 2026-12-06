@@ -40,7 +40,7 @@ func Diagnose(t *Topology, repoRoot string) []Diagnostic {
 	}
 
 	codeLeaves := deepCodeLeaves(t)
-	diagnostics := slices.Concat(t.sourceDiagnostics, qualityDiagnostics(t, nodes, codeLeaves, repoRoot))
+	diagnostics := qualityDiagnostics(t, nodes, codeLeaves, repoRoot)
 	for _, id := range ids {
 		n := nodes[id]
 		if len(n.Children) == 0 && !codeLeaves[n] && incoming[id] && !outgoing[id] && !terminal(n) {
@@ -57,9 +57,6 @@ func Diagnose(t *Topology, repoRoot string) []Diagnostic {
 }
 
 func deepCodeLeaves(t *Topology) map[*Node]bool {
-	if !t.IsLeafGranularity() {
-		return nil
-	}
 	leaves := make(map[*Node]bool)
 	var walk func([]Node)
 	walk = func(list []Node) {
@@ -75,7 +72,7 @@ func deepCodeLeaves(t *Topology) map[*Node]bool {
 				leaves[node] = true
 			default:
 				if slices.ContainsFunc(node.Anchors, func(anchor Anchor) bool {
-					return len(anchor.Lines) != 0 || kind == "" && IsSourcePath(anchor.Path)
+					return len(anchor.Symbols) != 0 || kind == "" && IsSourcePath(anchor.Path)
 				}) {
 					leaves[node] = true
 				}
@@ -95,10 +92,6 @@ func qualityDiagnostics(t *Topology, nodes map[string]*Node, codeLeaves map[*Nod
 	}
 	if err := t.Verify.validate(); err != nil {
 		add("invalid_verify", "", "verify", err.Error())
-	}
-	if limit := t.WholeFileLineLimit; limit != 0 && !validWholeFileLineLimit(limit) {
-		add("invalid_whole_file_line_limit", "", "whole_file_line_limit",
-			fmt.Sprintf("whole_file_line_limit %d must be between %d and %d. Using %d.", limit, MinWholeFileLineLimit, MaxWholeFileLineLimit, DefaultWholeFileLineLimit))
 	}
 	for _, name := range t.AuxiliaryPaths {
 		if _, err := CompilePath(name); err != nil {

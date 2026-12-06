@@ -211,9 +211,9 @@ func TestLocalPRThroughMCP(t *testing.T) {
 	t.Setenv("CCG_MCP_TEST_DATA", dataDir)
 	step := topology.VerifyStep{Name: "shared check", Argv: []string{exe, "-test.run=^TestMCPVerifyCommand$"}}
 	tree := topology.Topology{Nodes: []topology.Node{
-		{ID: "alpha", Name: "Alpha", Summary: "Reads fixtures", Description: strings.Repeat("Long description. ", 1100),
+		{ID: "alpha", Name: "Alpha", Summary: "Reads fixtures", Meta: map[string]any{"entry": true}, Description: strings.Repeat("Long description. ", 1100),
 			Anchors: []topology.Anchor{{Path: "alpha/a.go"}}, Verify: &topology.VerifySpec{Steps: []topology.VerifyStep{step}}},
-		{ID: "beta", Name: "Beta", Summary: "Writes fixtures",
+		{ID: "beta", Name: "Beta", Summary: "Writes fixtures", Meta: map[string]any{"entry": true},
 			Anchors: []topology.Anchor{{Path: "beta/b.go"}, {Path: "beta/extra*.md"}}, Verify: &topology.VerifySpec{Steps: []topology.VerifyStep{step}}},
 		{ID: "docs", Name: "Docs", Summary: "Documents fixtures", Anchors: []topology.Anchor{{Path: "external.md"}}},
 	}, Edges: []topology.Edge{
@@ -224,7 +224,7 @@ func TestLocalPRThroughMCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	put(dir, topology.JSONFile, string(config))
+	put(dir, topology.DirJSONFile, string(config))
 	git(dir, "add", "-A")
 	git(dir, "commit", "-m", "base")
 	ctx, cancel := context.WithTimeout(context.Background(), 55*time.Second)
@@ -328,7 +328,7 @@ func TestLocalPRThroughMCP(t *testing.T) {
 	for i := range 52 {
 		put(start.WorktreePath, fmt.Sprintf("beta/extra-fixture-%02d.md", i), "new fixture\n")
 	}
-	put(start.WorktreePath, topology.JSONFile, strings.Replace(string(config), "Writes fixtures", "Writes updated fixtures", 1))
+	put(start.WorktreePath, topology.DirJSONFile, strings.Replace(string(config), "Writes fixtures", "Writes updated fixtures", 1))
 	var candidate struct {
 		Node struct{ Summary string }
 	}
@@ -523,9 +523,12 @@ func TestNonIsolatedTaskWorkerProtocolAndFullAnchorGate(t *testing.T) {
 		return result
 	}
 	for name, text := range map[string]string{
-		"fixture.go":      "package fixture\n",
-		topology.JSONFile: `{"verify":{"steps":[{"name":"Draft plan","argv":["cc-gateway-test-missing-command"]}]},"nodes":[{"id":"main","name":"Main","summary":"Documents the fixture","code_anchors":[{"path":"fixture.go"},{"path":"missing.go","symbols":["Deferred"]}]}]}`,
+		"fixture.go":         "package fixture\n",
+		topology.DirJSONFile: `{"nodes":[{"id":"main","name":"Main","summary":"Documents the fixture","meta":{"entry":true},"code_anchors":[{"path":"fixture.go"},{"path":"missing.go","symbols":["Deferred"]}]}]}`,
 	} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0700); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -534,15 +537,22 @@ func TestNonIsolatedTaskWorkerProtocolAndFullAnchorGate(t *testing.T) {
 	before := workerCall("submit", workerapi.WorkerInput{}, http.StatusOK)
 	if before.Submission == nil || before.Submission.Submitted || before.Submission.VerifyStatus != "skipped" ||
 		len(before.HardErrors) != 0 || len(before.Warnings) != 1 ||
-		before.Warnings[0].Target != "anchor:main:missing.go" || before.Warnings[0].ID == "" {
+		before.Warnings[0].Target != "missing.go" || before.Warnings[0].Code != "missing_anchor_file" || before.Warnings[0].ID == "" {
 		t.Fatalf("initial submit did not check anchors: %+v", before)
 	}
 	warn := before.Warnings[0]
 	const reason = "The optional build is unavailable in the fixture."
 	workerCall("explain", workerapi.WorkerInput{Warning: warn.ID, Reason: reason}, http.StatusOK)
+	stillBlocked := workerCall("submit", workerapi.WorkerInput{}, http.StatusOK)
+	if stillBlocked.Submission == nil || stillBlocked.Submission.Submitted {
+		t.Fatalf("explanation waived an objective debt: %+v", stillBlocked)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "missing.go"), []byte("package fixture\nfunc Deferred() {}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	submitted := workerCall("submit", workerapi.WorkerInput{}, http.StatusOK)
-	if submitted.Submission == nil || !submitted.Submission.Submitted || len(submitted.Submission.Reasons) != 1 {
-		t.Fatalf("explained submit: %+v", submitted)
+	if submitted.Submission == nil || !submitted.Submission.Submitted || len(submitted.Warnings) != 0 {
+		t.Fatalf("fixed submit: %+v", submitted)
 	}
 	select {
 	case executor.finish <- nil:
@@ -558,25 +568,15 @@ func TestNonIsolatedTaskWorkerProtocolAndFullAnchorGate(t *testing.T) {
 	}
 	var ready waitResult
 	call("wait", map[string]any{"task_id": started.ID}, false, &ready)
-	if ready.Submitted == nil || !*ready.Submitted || len(ready.WorkerReasons) != 1 {
+	if ready.Submitted == nil || !*ready.Submitted || len(ready.WorkerReasons) != 0 {
 		t.Fatalf("non-isolated MCP wait lost submission: %+v", ready)
 	}
 	var verified verifyResult
 	call("verify", map[string]any{"task_id": started.ID}, false, &verified)
-	if verified.OpenWarningCount != 1 || len(verified.HardErrors) != 0 || len(verified.Warnings) != 1 || len(verified.Steps) != 0 ||
-		verified.Warnings[0].Status != "open" || verified.Warnings[0].WorkerReason != reason {
-		t.Fatalf("unapproved verify: %+v", verified)
+	if verified.OpenWarningCount != 0 || len(verified.HardErrors) != 0 || len(verified.BlockingDebt) != 0 {
+		t.Fatalf("fixed verification: %+v", verified)
 	}
-	prior := verified.TreeHash
-	call("verify", map[string]any{"task_id": started.ID, "dispositions": []manager.DispositionRequest{
-		{WarningID: warn.ID, Action: "ignore", Reason: " "},
-	}}, true, nil)
-	call("verify", map[string]any{"task_id": started.ID, "approve_worker_reasons": true}, false, &verified)
-	if verified.OpenWarningCount != 0 || len(verified.HardErrors) != 0 || len(verified.Warnings) != 1 ||
-		verified.Warnings[0].Status != "handled" || verified.TreeHash != prior {
-		t.Fatalf("approved verify: %+v", verified)
-	}
-	if _, err := os.Stat(filepath.Join(dir, topology.ProbeJSONFile)); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(dir, topology.DirProbeJSONFile)); !os.IsNotExist(err) {
 		t.Fatalf("approval wrote a probe file: %v", err)
 	}
 }

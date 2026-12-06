@@ -14,6 +14,24 @@ import (
 	"cc-gateway/internal/topology"
 )
 
+func TestLinkStaysWithinChecksDanglingAncestors(t *testing.T) {
+	root, outside := t.TempDir(), t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "inside"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for name, target := range map[string]string{"safe": filepath.Join(root, "inside"), "outside": outside} {
+		if err := os.Symlink(target, filepath.Join(root, name)); err != nil {
+			t.Skipf("directory symlinks unavailable: %v", err)
+		}
+	}
+	if !linkStaysWithin(root, filepath.Join(root, "safe", "missing"), 0) {
+		t.Fatal("rejected a dangling path within the checkout")
+	}
+	if linkStaysWithin(root, filepath.Join(root, "outside", "missing"), 0) {
+		t.Fatal("accepted a dangling path through an outside directory")
+	}
+}
+
 func TestReadTopologyReadsImmutableShardsAndRejectsLinks(t *testing.T) {
 	ctx, root := context.Background(), t.TempDir()
 	git := func(args ...string) string {

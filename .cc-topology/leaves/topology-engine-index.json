@@ -93,13 +93,10 @@
             "queryList",
             "clipQueryText",
             "NodeDependency",
-            "maxQueryNodeIDs"
-          ],
-          "lines": [
-            [
-              12,
-              731
-            ]
+            "maxQueryNodeIDs",
+            "QueryAnchor",
+            "SymbolLocation",
+            "Index.depsSource"
           ]
         },
         {
@@ -124,8 +121,7 @@
             "Index.lookup",
             "keepIndexHit",
             "Index.search",
-            "Index.lookupPath",
-            "indexSpan"
+            "Index.lookupPath"
           ]
         }
       ]

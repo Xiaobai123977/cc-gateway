@@ -27,15 +27,22 @@ func PlanHash(plan []topology.VerifyStep) string {
 }
 
 func VerificationEnvironment() string {
-	env := os.Environ()
-	slices.Sort(env)
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(env, "\x00"))))
+	keys := []string{"PATH", "GOROOT", "GOPATH", "GOBIN", "GOOS", "GOARCH", "CGO_ENABLED", "GOFLAGS",
+		"NODE_ENV", "VIRTUAL_ENV", "CARGO_HOME", "RUSTUP_HOME"}
+	values := make(map[string]string, len(keys))
+	for _, key := range keys {
+		if value, present := os.LookupEnv(key); present {
+			values[key] = value
+		}
+	}
+	data, _ := json.Marshal(values)
+	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 
 func (r *Report) SetStaticChecks() {
 	if len(r.StaticChecks) == 0 {
 		r.StaticChecks = []Check{
-			{Name: "file_scope"}, {Name: "topology_schema"}, {Name: "code_anchors"}, {Name: "exported_signatures"},
+			{Name: "file_scope"}, {Name: "topology_schema"}, {Name: "code_anchors"},
 		}
 	}
 	for i := range r.StaticChecks {
@@ -52,17 +59,11 @@ func (r *Report) SetStaticChecks() {
 			r.StaticChecks[1].Status = "failed"
 		}
 	}
-	if len(r.AnchorErrors) != 0 || r.coverageGaps {
+	if len(r.BlockingDebt) != 0 {
 		r.StaticChecks[2].Status = "warning"
-	}
-	if len(r.Advisories) != 0 {
-		r.StaticChecks[3].Status = "warning"
 	}
 	if r.StaticChecks[2].DurationMS == nil {
 		r.StaticChecks[2].Status = "skipped"
-	}
-	if r.StaticChecks[3].DurationMS == nil {
-		r.StaticChecks[3].Status = "skipped"
 	}
 }
 
@@ -81,11 +82,11 @@ func RunVerification(ctx context.Context, report Report, plan []topology.VerifyS
 		report.VerifySteps[i] = StepResult{Name: step.Name, Status: "skipped"}
 	}
 	report.VerifySkipped = skip
-	if len(report.HardErrors) > 0 || skip || len(plan) == 0 {
+	if len(report.HardErrors) > 0 || len(report.BlockingDebt) > 0 || skip || len(plan) == 0 {
 		return report, nil
 	}
 	if !force && prior != nil && prior.VerifyStatus == "passed" && prior.Matches(report.TreeHash, report.PlanHash) &&
-		(prior.VerifyEnv == "" || prior.VerifyEnv == report.VerifyEnv) {
+		prior.VerifyEnv != "" && prior.VerifyEnv == report.VerifyEnv {
 		report.VerifyStatus, report.Cached, report.CheckedAt = "passed", true, prior.CheckedAt
 		report.VerifySteps, report.LogRun = slices.Clone(prior.VerifySteps), prior.LogRun
 		return report, nil
@@ -106,7 +107,9 @@ func RunVerification(ctx context.Context, report Report, plan []topology.VerifyS
 	progress := func() {
 		view := report
 		view.VerifySteps = slices.Clone(report.VerifySteps)
-		publish(view)
+		if publish != nil {
+			publish(view)
+		}
 	}
 	for i, step := range plan {
 		report.VerifySteps[i].Status = "running"
@@ -127,22 +130,14 @@ func RunVerification(ctx context.Context, report Report, plan []topology.VerifyS
 	return report, nil
 }
 
-// UpdateVerificationWarnings retains failures on the same tree until the
-// matching step runs again. A different verification plan may omit that step.
-func (r *Report) UpdateVerificationWarnings(prior *Report, plan []topology.VerifyStep) {
+func (r *Report) UpdateVerificationWarnings(plan []topology.VerifyStep) {
 	if r.VerifySkipped && len(r.VerifySteps) > 0 && len(r.HardErrors) == 0 {
 		r.Warn("verify_skipped", "high", "verification", "The declared verification plan was explicitly skipped.")
 	}
-	ran := make(map[string]bool)
 	for i, step := range r.VerifySteps {
 		switch step.Status {
 		case "passed", "failed", "warning":
 			target := step.Name + "@" + PlanHash(plan[i : i+1])[:16]
-			ran[target] = true
-			if prior != nil && prior.PlanHash == r.PlanHash {
-				// Earlier reports used the step name as the target.
-				ran[step.Name] = true
-			}
 			if step.Status != "passed" {
 				command := plan[i].Command
 				if len(plan[i].Argv) > 0 {
@@ -152,24 +147,6 @@ func (r *Report) UpdateVerificationWarnings(prior *Report, plan []topology.Verif
 				r.Warn("verify_failed", "high", target, fmt.Sprintf("Verification step %q failed.", step.Name),
 					step.FailureDigest, "Command: "+runner.Clip(command, 800))
 			}
-		}
-	}
-	if prior != nil && r.TreeHash != "" && prior.TreeHash == r.TreeHash {
-		for _, warning := range prior.Warnings {
-			if warning.Code == "verify_failed" && !ran[warning.Target] {
-				r.Warnings = append(r.Warnings, warning)
-			}
-		}
-	}
-}
-
-func (r *Report) CopyVerificationWarnings(prior *Report) {
-	if prior == nil || r.TreeHash == "" || r.TreeHash != prior.TreeHash {
-		return
-	}
-	for _, warning := range prior.Warnings {
-		if warning.Code == "verify_failed" || warning.Code == "verify_skipped" {
-			r.Warnings = append(r.Warnings, warning)
 		}
 	}
 }

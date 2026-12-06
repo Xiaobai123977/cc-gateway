@@ -1,6 +1,6 @@
 ---
 name: cc-orchestrator
-description: 生成、更新或校验 cc-gateway 项目拓扑（.cc-topology/ 或旧版单文件），通过 MCP 编排 Claude Code 子任务、审查和合入隔离改动，或解析 cc-node / cc-edge 批注坐标。
+description: 生成、更新或校验 cc-gateway 项目的 .cc-topology/ JSON 分片拓扑，通过 MCP 编排 Claude Code 子任务、审查和合入隔离改动，或解析 cc-node / cc-edge 批注坐标。
 ---
 
 # 通过 cc-gateway 编排 Claude Code
@@ -28,25 +28,24 @@ description: 生成、更新或校验 cc-gateway 项目拓扑（.cc-topology/ �
 
 ## 制图语法指南
 
-按当前源码和实际调用链制图，保留已有节点 ID。新建或迁移深度图时，在 `.cc-topology/topology.json` 写浅层骨架、`granularity: "leaf"`、验收和外围路径。在 `.cc-topology/leaves/` 按模块容器拆片，每片通常 2–8 KB，用 `parent` 指向骨架节点 ID。多个源码文件可归入同一个模块分片。已有单文件 JSON 或 YAML 仍可读取。
+按当前源码和实际调用链制图，保留已有节点 ID。在 `.cc-topology/topology.json` 写浅层骨架、验收和外围路径，在 `.cc-topology/leaves/` 按模块容器拆成 JSON 分片，用 `parent` 指向骨架节点 ID。
 
 - 节点用全局唯一的 `id`。架构节点用 `name` 和一句 `summary` 说明职责，按需填写 `kind`、`children` 和 `meta`。
-- 画布使用默认图例，主拓扑省略 `legend`。目录布局将真实叶子间的 `data` 和 `control` 连线写入分片，顶层 `topology.json` 的 `edges` 保持空数组。单文件布局在文档的 `edges` 中记录这些连线。同步调用用 `direction: "roundtrip"`，重要的返回契约可用短词组写在 `response`。网关自动汇总上层连线。跨版本追踪的边可以保留显式 `id`。
-- 用 `constraints` 记录可核对的硬边界。`code_anchors` 使用仓库相对路径，可附 `symbols`、`lines` 和 `note`。同包 `*_test.go` 随已锚定的生产源码归属，无需逐个列出。将外围文件放入 `auxiliary_paths`。
+- 将真实叶子间的 `data` 和 `control` 连线写入分片，顶层 `topology.json` 的 `edges` 保持空数组。同步调用用 `direction: "roundtrip"`，重要的返回契约可用短词组写在 `response`。跨版本追踪的边可保留显式 `id`。
+- 用 `constraints` 记录可核对的边界。`code_anchors` 使用仓库相对路径，可附 `symbols` 和 `note`。同包 `*_test.go` 随已锚定的生产源码归属。将外围文件放入 `auxiliary_paths`。
 - `verify.steps` 可挂在卡片或文档顶层。选中卡片时，验收从该卡片向祖先和根级继承。同名步骤采用离目标最近的定义，`inherit_root: false` 停止继承。
-- 首次建图的 `verify` 返回 `approval_required` 时，审阅候选拓扑的验收命令，再将这次响应的 `tree_hash` 传入 `verify(approve_candidate_verify=...)`。通过回执供合入复用。已有基线拓扑的任务沿用基线计划。
-- 实测记录写入 `.cc-topology/probe.json`，旧布局使用根目录 `.cc-probe.json`。在 `nodes` 下按 ID 存放状态与说明。告警批准绑定当前任务树。
+- `verify` 返回 `approval_required` 时，审阅候选拓扑的验收步骤和继承设置，再将本次响应的 `tree_hash` 传入 `verify(approve_candidate_verify=...)`。通过回执供合入复用。
+- 实测记录写入 `.cc-topology/probe.json`，在 `nodes` 下按 ID 存放状态与说明。告警批准绑定当前任务树。
 
 子代理在工作树内通过 `worker submit` 校验拓扑，主 Agent 可按需调用 `verify` 或查看仪表盘诊断。遇到 `flow_dead_end`，补齐遗漏的下游或返回连线，或标明确实是终点的节点。遇到 `unclaimed_sibling_file`，补上精确锚点或用前缀通配符覆盖漏管文件。
 
 用 `topology` 或仪表盘核对关键层级的投影和边界。仅在目标仓库自带 schema 或示例时使用这些资料。
 
-## 深度拓扑生成与维护（v0.9.1）
+## 深度拓扑生成与维护
 
-- 建图前用 `worker topology --mode schema` 获取合法枚举与最小骨架。代码级拓扑设 `"granularity": "leaf"`，架构节点使用简洁中文 `name`、`summary` 和真实业务连线。
-- 模块下无子节点、具备 `symbols` / `lines` 锚点或使用 `file`、`symbol`、`block`、`code` 类型的代码叶子，直接用文件名、符号名或行段作为 `name`（如 `TCPGroup.Listen`、`router.go:45-92`），省略 `summary` 和 `description`。只记录真实的关键调用，不为消除诊断造边；顶层、容器和普通业务叶子不适用这项豁免。
-- 每个源码或工程文件都应有归属，外围文件进 `auxiliary_paths`。所有语言使用同一实质行规则。不超过 400 实质行的文件用 `path` 整文件认领，超限文件按职责用闭区间 `lines: [[start, end]]` 拆块。`symbols` 可作为检索标签。仓库可在顶层设置 `whole_file_line_limit`（80 到 2000）。
-- 隔离任务跨写范围前使用 `worker explain --file`。用 `worker topology --mode coverage` 分页查缺口，结束前运行 `worker submit`。修完未归属文件、未归属代码段和粒度过粗的叶子。无法修复的告警用 `worker explain --warning ID --reason REASON` 提交主 Agent 审核。
+- 建图前用 `worker topology --mode schema` 获取最小骨架和字段说明。架构节点使用简洁的 `name`、`summary` 和真实业务连线。
+- 代码叶子用文件名或符号名作为 `name`，例如 `TCPGroup.Listen`。同一文件包含多项职责时，用 `symbols` 标明各节点的逻辑边界。对精确文件锚点，节点详情和反查会返回符号的当前行区间。通配锚点用具体路径反查。
+- 隔离任务跨写范围前使用 `worker explain --file`。用 `worker topology --mode coverage` 分页查债务。结束前运行 `worker submit`，修复新增债务和本次改动文件上的残留债务。跨范围等需要人工判断的告警可用 `worker explain --warning ID --reason REASON` 交主 Agent 审核。
 
 ## 外部依赖与运行环境（dependencies.json）
 

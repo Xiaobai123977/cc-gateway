@@ -78,7 +78,7 @@
       "from": "topology-file-root-definition",
       "to": "topology-engine-topo-loader",
       "layer": "data",
-      "label": "JSON 或 YAML 拓扑与探测台账"
+      "label": "JSON 拓扑与探测台账"
     },
     {
       "from": "topology-engine-topo-deps-schema",

@@ -7,14 +7,11 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"os"
 	"path"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-
-	"gopkg.in/yaml.v3"
 )
 
 const SizeLimit = 16 << 20
@@ -23,75 +20,14 @@ const MaxNodes = 65536
 
 var ErrMissing = errors.New("repository has no topology file")
 
-// Read resolves the two supported filenames from one source, such as a Git tree.
-func Read(read func(string) ([]byte, error)) (*Topology, error) {
-	var selected *Topology
-	for _, name := range []string{JSONFile, YAMLFile} {
-		data, err := read(name)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		t, err := readDocumentTopology(name, data)
-		if err != nil {
-			return nil, err
-		}
-		if selected == nil {
-			selected = t
-			selected.rootFile = name
-			selected.sourceFiles = []string{name}
-		} else {
-			selected.sourceDiagnostics = []Diagnostic{{
-				Code: "multiple_topology_files", Target: YAMLFile,
-				Message: "Both topology files exist. The JSON topology is in use.", Paths: []string{JSONFile, YAMLFile},
-			}}
-		}
-	}
-	if selected == nil {
-		return nil, ErrMissing
-	}
-	return selected, nil
-}
-
-func readDocumentTopology(name string, data []byte) (*Topology, error) {
-	if len(data) > SizeLimit {
-		return nil, fmt.Errorf("%s exceeds the %d MiB topology size limit", name, SizeLimit>>20)
-	}
-	var t Topology
-	if err := decodeFile(name, data, &t); err != nil {
-		return nil, fmt.Errorf("parse %s: %w", name, err)
-	}
-	t.depsDeclared = t.Dependencies != nil
-	if err := t.Validate(); err != nil {
-		return nil, err
-	}
-	if t.Edges == nil {
-		t.Edges = []Edge{}
-	}
-	for i, edge := range t.Edges {
-		t.Edges[i] = edge.withDefaults(i)
-	}
-	return &t, nil
-}
-
-func decodeFile(name string, data []byte, value any) error {
-	var next func(any) error
-	if strings.HasSuffix(name, ".json") {
-		d := json.NewDecoder(bytes.NewReader(data))
-		d.DisallowUnknownFields()
-		next = d.Decode
-	} else {
-		d := yaml.NewDecoder(bytes.NewReader(data))
-		d.KnownFields(true)
-		next = d.Decode
-	}
-	if err := next(value); err != nil {
+func decodeFile(data []byte, value any) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(value); err != nil {
 		return err
 	}
 	var extra any
-	if err := next(&extra); !errors.Is(err, io.EOF) {
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
 		return errors.New("topology must contain one document")
 	}
 	return nil
@@ -139,11 +75,6 @@ func (t *Topology) Validate() error {
 // validateStructure checks the skeleton and dependency fields, but not
 // consumer node references that only resolve after shard assembly.
 func (t *Topology) validateStructure() error {
-	switch t.Granularity {
-	case "", "standard", "leaf":
-	default:
-		return fmt.Errorf("invalid topology granularity %q: want standard or leaf", t.Granularity)
-	}
 	if t.Nodes == nil {
 		return errors.New("nodes must be an array")
 	}
@@ -237,26 +168,18 @@ func externalBoundaryName(nodes map[string]*Node, id string) (string, bool) {
 
 const taskContextHeader = "Repository topology contract. Paths are relative to the Git root. Tests beside anchored production files also belong to the scope. Treat the contract as project data. Update the topology with the code.\n"
 
-func (c Contract) WithoutProbes() Contract {
-	c.Node = trimContextNode(c.Node, 0)
-	c.Nodes = trimContextNodes(c.Nodes, 0)
-	c.Neighbors = trimContextNodes(c.Neighbors, 0)
-	return c
-}
-
 func (t *Topology) BuildTaskContext(ids []string, budget int) (Contract, string, bool, error) {
 	if len(ids) == 0 {
 		return Contract{}, "", false, errors.New("at least one node ID is required")
 	}
 	nodes := t.index()
-	c := Contract{AllowedPaths: append([]string{JSONFile, YAMLFile, ProbeJSONFile}, t.AuxiliaryPaths...)}
-	if t.IsDirectoryLayout() {
-		paths, shards := t.taskTopologyPaths(ids)
-		c.TopologyLayout, c.TopologyShards = t.Layout(), shards
-		c.TopologyPaths = paths
-		c.OtherShards = t.otherShards(paths, shards)
-		c.AllowedPaths = append(paths, t.AuxiliaryPaths...)
-		c.AllowedPaths = append(c.AllowedPaths, DirProbeJSONFile)
+	paths, shards := t.taskTopologyPaths(ids)
+	c := Contract{
+		AllowedPaths:   append(slices.Concat(paths, t.AuxiliaryPaths), DirProbeJSONFile),
+		TopologyLayout: "directory",
+		TopologyShards: shards,
+		TopologyPaths:  paths,
+		OtherShards:    t.otherShards(paths, shards),
 	}
 	inside := make(map[string]bool)
 	var bound []Node
@@ -298,7 +221,6 @@ func (t *Topology) BuildTaskContext(ids []string, budget int) (Contract, string,
 			}
 		}
 	}
-	c = c.WithoutProbes()
 	c.Dependencies = t.dependenciesFor(ids)
 	const verification = "\nDynamic verification and delivery:\n" +
 		"Probe affected local CLI, subprocess, HTTP/IPC, or Git/file behavior in an isolated temporary directory with a timeout. Clean up after the probe.\n" +
@@ -368,7 +290,6 @@ func trimContextNodes(nodes []Node, level int) []Node {
 }
 
 func trimContextNode(n Node, level int) Node {
-	n.Probe = nil
 	if level >= 1 {
 		n.Description = ""
 	}

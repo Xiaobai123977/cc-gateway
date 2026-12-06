@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "cc-gateway dependencies",
-  "description": "Direct runtime and external dependencies for a repository. Store the document at .cc-topology/dependencies.json (or .cc-topology/dependencies.yaml). Only direct dependencies, system native libraries, external commands/services, and environment variables belong here.",
+  "description": "Direct runtime and external dependencies for a repository. Store the document at .cc-topology/dependencies.json. Only direct dependencies, system native libraries, external commands/services, and environment variables belong here.",
   "type": "object",
   "additionalProperties": false,
   "required": [

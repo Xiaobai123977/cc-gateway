@@ -2,104 +2,106 @@ package topology
 
 import (
 	"slices"
-	"strings"
 	"testing"
 )
 
-func TestGoTextSourceMasksHeaders(t *testing.T) {
-	const input = `package fixture
-import alias "fmt" // import comment
-import(
-	"io"
-	/* ignored
-	*/ _ "os"
-) // end import
-import ("path"); var inline = 2
-//line generated.go:200
-var _ io.Writer = (*writer)(nil)
+func TestGoSymbolSpansUsePhysicalLines(t *testing.T) {
+	const code = `package demo
+
+type Box[T any] struct{}
 const (
-	limit = 1
+	first = 1
+	second = 2
 )
-func (w *writer) Ready() {
-	alias.Println(
-		"// literal */",
-	)
+var _, value = 1, 2
+//line hidden.go:100
+func (b *Box[T]) Get() int {
+	return value
 }
 `
-	source := ParseSource("fixture.go", []byte(input))
-	var substantive []int
-	for i, marked := range source.Substantive {
-		if marked {
-			substantive = append(substantive, i+1)
+	source := ParseSource("box.go", []byte(code))
+	for symbol, interval := range map[string][2]int{
+		"Box": {3, 3}, "first": {5, 5}, "second": {6, 6}, "value": {8, 8}, "Box.Get": {10, 12},
+	} {
+		if spans := source.SymbolSpans(symbol); !slices.Equal(spans, [][2]int{interval}) {
+			t.Errorf("%s: %v, want %v", symbol, spans, interval)
 		}
 	}
-	if want := []int{8, 10, 11, 12, 14, 15, 16}; !slices.Equal(substantive, want) || source.SubstantiveLineCount() != len(want) {
-		t.Errorf("substantive lines: got %v, want %v", substantive, want)
+	if spans := source.SymbolSpans("_"); len(spans) != 0 {
+		t.Fatalf("blank identifier projected: %v", spans)
 	}
-	if source.SymbolAt(10) != "" || source.SymbolAt(8) != "inline" || source.SymbolAt(16) != "Ready" {
-		t.Error("declaration hints should use physical lines and ignore the blank identifier")
+	if got := source.SymbolAt(11); got != "Box.Get" {
+		t.Fatalf("qualified method: %q", got)
 	}
 }
 
-func TestTextSourceSpansIgnoreCommentAndQuotedDelimiters(t *testing.T) {
-	for _, example := range []struct {
-		path, source, symbol string
-		span                 [2]int
-		ignored              []int
+func TestTextSymbolSpansIgnoreCommentsAndStrings(t *testing.T) {
+	for _, test := range []struct {
+		name, code, symbol string
 	}{
-		{"fixture.ts", "// header\nexport function ready() {\n  /* }\n    unused */\n  return '}';\n}\nconst fallback = 1;\n", "ready", [2]int{2, 6}, []int{1, 3, 4, 6}},
-		{"fixture.py", "# header\nasync def ready(\n    value: int,\n):\n    # ignored\n    return value\n\nother = 1\n", "ready", [2]int{2, 6}, []int{1, 5, 7}},
-		{"fixture.rs", "pub fn ready<'a>(value: &'a str) -> &'a str {\n  // ignored\n  assert!(value.contains('}'));\n  value\n}\n", "ready", [2]int{1, 5}, []int{2, 5}},
-		{"fixture.sh", "#!/bin/sh\nready() {\n  echo \"${value#prefix}\"\n}\n", "ready", [2]int{2, 4}, []int{1, 4}},
-		{"fixture.ps1", "<# header\nunused #>\nfunction Test-Ready {\n  Write-Output '}'\n}\n", "Test-Ready", [2]int{3, 5}, []int{1, 2, 5}},
-		{"fixture.js", "function unresolved() {\n  action();\n", "unresolved", [2]int{1, 1}, nil},
+		{"code.ts", "// function fake() {}\nexport function Handler() {\n  return \"}\";\n}\n", "Handler"},
+		{"code.py", "# def fake():\ndef handler():\n    return '}'\n\nprint(handler())\n", "handler"},
+		{"code.rs", "// fn fake() {}\npub fn handler<'a>(value: &'a str) {\n  println!(\"{}\", value);\n}\n", "handler"},
 	} {
-		t.Run(example.path, func(t *testing.T) {
-			source := ParseSource(example.path, []byte(example.source))
-			for line := 1; line <= len(source.Lines); line++ {
-				inSpan := example.span[0] <= line && line <= example.span[1]
-				if got := source.SymbolAt(line); (got == example.symbol) != inSpan {
-					t.Errorf("line %d symbol=%q, want %q to match exactly within %v", line, got, example.symbol, example.span)
-				}
+		t.Run(test.name, func(t *testing.T) {
+			source := ParseSource(test.name, []byte(test.code))
+			end := 4
+			if test.name == "code.py" {
+				end = 3
 			}
-			for _, line := range example.ignored {
-				if source.Substantive[line-1] {
-					t.Errorf("line %d unexpectedly substantive", line)
-				}
+			if spans := source.SymbolSpans(test.symbol); !slices.Equal(spans, [][2]int{{2, end}}) {
+				t.Fatalf("%s: %v", test.symbol, spans)
+			}
+			if spans := source.SymbolSpans("fake"); len(spans) != 0 {
+				t.Fatalf("comment projected: %v", spans)
 			}
 		})
 	}
 }
 
-func TestGranularityAndAnchorLineDocuments(t *testing.T) {
-	for _, document := range []struct{ name, data string }{
-		{JSONFile, `{"granularity":"leaf","nodes":[{"id":"leaf","code_anchors":[{"path":"source.go","lines":[[1,2],[9,4]]}]}]}`},
-		{YAMLFile, "granularity: leaf\nnodes:\n- id: leaf\n  code_anchors:\n  - path: source.go\n    lines: [[1, 2], [9, 4]]\n"},
-		{DirYAMLFile, "granularity: leaf\nnodes:\n- id: leaf\n  meta: {saved_span: &span [1, 2]}\n  code_anchors:\n  - path: source.go\n    lines: [*span, [9, 4]]\n"},
-	} {
-		t.Run(document.name, func(t *testing.T) {
-			tree, err := readDocumentTopology(document.name, []byte(document.data))
-			if err != nil || !tree.IsLeafGranularity() {
-				t.Fatalf("decode leaf topology: %v", err)
+func TestQueryProjectsSymbolsFromCurrentSource(t *testing.T) {
+	index := NewIndex(&Topology{Nodes: []Node{{
+		ID: "entry", Name: "Entry",
+		Anchors: []Anchor{{Path: "main.go", Symbols: []string{"run"}}},
+	}}})
+	for _, move := range []int{0, 1} {
+		code := "package main\n" + []string{"", "\n"}[move] + "func run() {\n}\n"
+		load := func(string) (*Source, error) { return ParseSource("main.go", []byte(code)), nil }
+		detail, err := index.Query(QueryOptions{Mode: "node", NodeID: "entry"}, nil, load, ProbeDocument{})
+		want := SymbolLocation{Symbol: "run", StartLine: 2 + move, EndLine: 3 + move}
+		if err != nil || detail.Node == nil || len(detail.Node.Anchors) != 1 ||
+			!slices.Equal(detail.Node.Anchors[0].SymbolLocations, []SymbolLocation{want}) {
+			t.Fatalf("node projection: %+v, %v", detail.Node, err)
+		}
+		for _, options := range []QueryOptions{
+			{Mode: "lookup", Symbol: "run"},
+			{Mode: "lookup", Path: "main.go", Line: want.EndLine},
+		} {
+			result, err := index.Query(options, nil, load, ProbeDocument{})
+			if err != nil || len(result.Matches) != 1 || result.Matches[0].MatchedLines != [2]int{want.StartLine, want.EndLine} {
+				t.Fatalf("lookup projection: %+v, %v", result.Matches, err)
 			}
-			if lines := tree.Nodes[0].Anchors[0].Lines; !slices.Equal(lines, [][2]int{{1, 2}, {9, 4}}) {
-				t.Fatalf("want line spans preserved including range for soft diagnostics; got %v", lines)
-			}
-			if _, err := readDocumentTopology(document.name, []byte(strings.Replace(document.data, "leaf", "invalid", 1))); err == nil {
-				t.Fatal("recognized an invalid granularity")
-			}
-		})
-	}
-	for _, interval := range []string{`[]`, `[1]`, `[1,2,3]`, `[1,null]`, `null`} {
-		document := `{"nodes":[{"id":"leaf","code_anchors":[{"path":"foo.go","lines":[` + interval + `]}]}]}`
-		if _, err := readDocumentTopology(JSONFile, []byte(document)); err == nil {
-			t.Errorf("accepted malformed interval %s", interval)
 		}
 	}
-	for _, interval := range []string{`[]`, `[1]`, `[1,2,3]`, `[1,null]`, `null`} {
-		document := "nodes:\n- id: leaf\n  code_anchors:\n  - path: foo.go\n    lines: [" + interval + "]\n"
-		if _, err := readDocumentTopology(YAMLFile, []byte(document)); err == nil {
-			t.Errorf("accepted malformed YAML interval %s", interval)
+}
+
+func TestLookupProjectsGlobAnchorForConcretePath(t *testing.T) {
+	index := NewIndex(&Topology{Nodes: []Node{{
+		ID: "routes", Name: "Routes",
+		Anchors: []Anchor{{Path: "api/*.go", Symbols: []string{"route"}}},
+	}}})
+	var reads int
+	load := func(name string) (*Source, error) {
+		reads++
+		if name != "api/routes.go" {
+			t.Fatalf("unexpected source read %q", name)
 		}
+		return ParseSource(name, []byte("package api\n\nfunc route() {}\n")), nil
+	}
+	result, err := index.Query(QueryOptions{Mode: "lookup", Path: "api/routes.go", Line: 3}, nil, load, ProbeDocument{})
+	want := SymbolLocation{Symbol: "route", StartLine: 3, EndLine: 3}
+	if err != nil || len(result.Matches) != 1 || result.Matches[0].Anchor == nil ||
+		!slices.Equal(result.Matches[0].Anchor.SymbolLocations, []SymbolLocation{want}) || reads != 1 {
+		t.Fatalf("glob projection: %+v, %d source reads, %v", result.Matches, reads, err)
 	}
 }

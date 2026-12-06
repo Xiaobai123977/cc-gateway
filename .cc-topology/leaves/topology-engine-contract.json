@@ -10,7 +10,6 @@
           "path": "internal/topology/topology.go",
           "symbols": [
             "Topology.BuildTaskContext",
-            "Contract.WithoutProbes",
             "trimContextNodes",
             "trimContextNode",
             "trimContextDependencies",
@@ -39,7 +38,8 @@
             "MaxVerifySteps",
             "Topology.ResolveTaskVerifyPlan",
             "Topology.ResolveVerifyPlan",
-            "CombineVerifyPlans"
+            "CombineVerifyPlans",
+            "VerifyPlansChanged"
           ]
         }
       ]
@@ -106,13 +106,17 @@
             "sourceDeclaration",
             "IsSourcePath",
             "ParseSource",
-            "Source.SubstantiveLineCount",
+            "Source.SymbolSpans",
+            "Source.parseGo",
             "Source.SymbolAt",
-            "Source.classifyText",
+            "textDeclarations",
+            "rustLifetime",
+            "Source.parseText",
             "sourceMask",
             "sourceMask.clean",
             "braceEnd",
-            "indentationEnd"
+            "indentationEnd",
+            "Source.HasSymbol"
           ]
         }
       ]
@@ -127,8 +131,7 @@
           "symbols": [
             "ProbeDocument",
             "DecodeProbeDocument",
-            "LoadProbeDocument",
-            "activeProbePath"
+            "LoadProbeDocument"
           ]
         }
       ]

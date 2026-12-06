@@ -14,17 +14,17 @@ func TestTopologyIndexCacheContentInvalidation(test *testing.T) {
 	if _, err := cache.Load(root); !errors.Is(err, ErrMissing) {
 		test.Fatalf("no topology: %v", err)
 	}
-	writeIndexTestFile(test, root, JSONFile, `{"nodes":[{"id":"alpha","name":"Alpha"}]}`)
+	writeIndexTestFile(test, root, DirJSONFile, `{"nodes":[{"id":"alpha","name":"Alpha"}]}`)
 	first := loadIndexForTest(test, &cache, root)
 	if first.ByID["alpha"] == nil || loadIndexForTest(test, &cache, root+string(os.PathSeparator)+".") != first {
 		test.Fatal("unchanged contents should reuse the index")
 	}
-	filename := filepath.Join(root, JSONFile)
+	filename := filepath.Join(root, DirJSONFile)
 	info, err := os.Stat(filename)
 	if err != nil {
 		test.Fatal(err)
 	}
-	writeIndexTestFile(test, root, JSONFile, `{"nodes":[{"id":"bravo","name":"Bravo"}]}`)
+	writeIndexTestFile(test, root, DirJSONFile, `{"nodes":[{"id":"bravo","name":"Bravo"}]}`)
 	if err := os.Chtimes(filename, info.ModTime(), info.ModTime()); err != nil {
 		test.Fatal(err)
 	}
@@ -32,31 +32,11 @@ func TestTopologyIndexCacheContentInvalidation(test *testing.T) {
 	if second == first || second.ByID["bravo"] == nil || second.ByID["alpha"] != nil {
 		test.Fatal("same-size edit with unchanged metadata did not invalidate the index")
 	}
-	writeIndexTestFile(test, root, YAMLFile, "nodes:\n  - id: yaml\n    name: YAML\n")
-	both := loadIndexForTest(test, &cache, root)
-	if both == second || both.ByID["bravo"] == nil || len(both.Tree().sourceDiagnostics) != 1 {
-		test.Fatal("adding YAML should invalidate the cache but preserve JSON precedence and parser diagnostics")
-	}
-	writeIndexTestFile(test, root, YAMLFile, "nodes:\n  - id: edited-yaml\n    name: Edited\n")
-	edited := loadIndexForTest(test, &cache, root)
-	if edited == both || edited.ByID["bravo"] == nil {
-		test.Fatal("editing the non-selected YAML should invalidate the index")
-	}
-	if err := os.Remove(filename); err != nil {
-		test.Fatal(err)
-	}
-	yaml := loadIndexForTest(test, &cache, root)
-	if yaml == edited || yaml.ByID["edited-yaml"] == nil || len(yaml.Tree().sourceDiagnostics) != 0 {
-		test.Fatal("removing JSON should activate YAML")
-	}
-	writeIndexTestFile(test, root, JSONFile, "")
+	writeIndexTestFile(test, root, DirJSONFile, "")
 	if _, err := cache.Load(root); err == nil || errors.Is(err, ErrMissing) {
 		test.Fatalf("an empty JSON file differs from absence: %v", err)
 	}
 	if err := os.Remove(filename); err != nil {
-		test.Fatal(err)
-	}
-	if err := os.Remove(filepath.Join(root, YAMLFile)); err != nil {
 		test.Fatal(err)
 	}
 	if _, err := cache.Load(root); !errors.Is(err, ErrMissing) {
@@ -70,7 +50,7 @@ func TestTopologyIndexCacheBoundedByRoot(test *testing.T) {
 	indexes := make([]*Index, len(roots))
 	for number := range roots {
 		roots[number] = test.TempDir()
-		writeIndexTestFile(test, roots[number], JSONFile, `{"nodes":[]}`)
+		writeIndexTestFile(test, roots[number], DirJSONFile, `{"nodes":[]}`)
 		if number < indexCacheCapacity {
 			indexes[number] = loadIndexForTest(test, &cache, roots[number])
 		}
@@ -87,7 +67,7 @@ func TestTopologyIndexCacheBoundedByRoot(test *testing.T) {
 func TestTopologyIndexCacheConcurrentLoads(test *testing.T) {
 	var cache IndexCache
 	root := test.TempDir()
-	writeIndexTestFile(test, root, JSONFile, `{"nodes":[]}`)
+	writeIndexTestFile(test, root, DirJSONFile, `{"nodes":[]}`)
 	type outcome struct {
 		index *Index
 		err   error
@@ -117,7 +97,7 @@ func TestTopologyIndexCacheRejectsNonRegularAndOversizedFiles(test *testing.T) {
 	test.Run("directory", func(test *testing.T) {
 		var cache IndexCache
 		root := test.TempDir()
-		if err := os.Mkdir(filepath.Join(root, JSONFile), 0700); err != nil {
+		if err := os.MkdirAll(filepath.Join(root, DirJSONFile), 0700); err != nil {
 			test.Fatal(err)
 		}
 		if _, err := cache.Load(root); err == nil || !strings.Contains(err.Error(), "regular file") {
@@ -127,8 +107,11 @@ func TestTopologyIndexCacheRejectsNonRegularAndOversizedFiles(test *testing.T) {
 	test.Run("symlink", func(test *testing.T) {
 		var cache IndexCache
 		root, outside := test.TempDir(), test.TempDir()
-		writeIndexTestFile(test, outside, JSONFile, `{"nodes":[]}`)
-		if err := os.Symlink(filepath.Join(outside, JSONFile), filepath.Join(root, JSONFile)); err != nil {
+		writeIndexTestFile(test, outside, DirJSONFile, `{"nodes":[]}`)
+		if err := os.MkdirAll(filepath.Join(root, Dir), 0700); err != nil {
+			test.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(outside, DirJSONFile), filepath.Join(root, DirJSONFile)); err != nil {
 			test.Skipf("symlinks unavailable: %v", err)
 		}
 		if _, err := cache.Load(root); err == nil || !strings.Contains(err.Error(), "regular file") {
@@ -138,8 +121,8 @@ func TestTopologyIndexCacheRejectsNonRegularAndOversizedFiles(test *testing.T) {
 	test.Run("oversized", func(test *testing.T) {
 		var cache IndexCache
 		root := test.TempDir()
-		writeIndexTestFile(test, root, JSONFile, "")
-		if err := os.Truncate(filepath.Join(root, JSONFile), SizeLimit+1); err != nil {
+		writeIndexTestFile(test, root, DirJSONFile, "")
+		if err := os.Truncate(filepath.Join(root, DirJSONFile), SizeLimit+1); err != nil {
 			test.Fatal(err)
 		}
 		if _, err := cache.Load(root); err == nil || !strings.Contains(err.Error(), "size limit") {
@@ -159,6 +142,9 @@ func loadIndexForTest(test *testing.T, cache *IndexCache, root string) *Index {
 
 func writeIndexTestFile(test *testing.T, root, name, content string) {
 	test.Helper()
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0700); err != nil {
+		test.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0600); err != nil {
 		test.Fatal(err)
 	}

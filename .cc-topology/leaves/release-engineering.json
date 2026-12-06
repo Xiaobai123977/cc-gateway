@@ -50,13 +50,7 @@
       "kind": "block",
       "code_anchors": [
         {
-          "path": "scripts/install.sh",
-          "lines": [
-            [
-              2,
-              45
-            ]
-          ]
+          "path": "scripts/install.sh"
         }
       ]
     },
@@ -66,13 +60,7 @@
       "kind": "block",
       "code_anchors": [
         {
-          "path": "scripts/install.sh",
-          "lines": [
-            [
-              46,
-              92
-            ]
-          ]
+          "path": "scripts/install.sh"
         }
       ]
     },
@@ -82,13 +70,7 @@
       "kind": "block",
       "code_anchors": [
         {
-          "path": "scripts/install.sh",
-          "lines": [
-            [
-              93,
-              127
-            ]
-          ]
+          "path": "scripts/install.sh"
         }
       ]
     },

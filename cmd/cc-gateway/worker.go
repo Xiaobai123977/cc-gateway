@@ -125,7 +125,7 @@ func workerCLI(ctx context.Context, args []string, stdin io.Reader, stdout io.Wr
 			}
 		case "verify_skipped":
 			fmt.Fprintln(stdout, "  Run worker submit to execute the declared verification plan.")
-		case "orphan_code":
+		case "orphan_code", "unowned_file":
 			if len(warning.Evidence) > 1 {
 				fmt.Fprintln(stdout, "  Exported symbols:", runner.Clip(strings.Join(warning.Evidence[1:], ", "), 2400))
 			}
@@ -135,13 +135,9 @@ func workerCLI(ctx context.Context, args []string, stdin io.Reader, stdout io.Wr
 			if detail := strings.TrimSpace(strings.Join(warning.Evidence, "\n")); detail != "" {
 				fmt.Fprintln(stdout, diagnosticTail(detail))
 			}
+		case "unreachable_file", "overlapping_owner", "missing_anchor_file", "missing_anchor_symbol", "missing_dep_manifest":
+			// The ledger message already gives the action to take.
 		default:
-			if warning.Code == "topology_stale" {
-				fmt.Fprintln(stdout, "  Update the affected node's code_anchors, constraints, or edges in the root topology to match the implementation.")
-			}
-			if warning.Code == "signature_drift" {
-				fmt.Fprintln(stdout, "  Update the affected code_anchors symbols or constraints to reflect the exported contract.")
-			}
 			if warning.Code != "out_of_scope_edit" && len(warning.Evidence) > 0 {
 				fmt.Fprintln(stdout, diagnosticTail(strings.Join(warning.Evidence, "\n")))
 			}

@@ -26,12 +26,10 @@ type VerifyOptions struct {
 	ApproveCandidateVerify string
 }
 
-func declaredVerifyPlan(root string, original *topology.Topology, missing bool, ids []string) ([]topology.VerifyStep, string, error) {
-	if missing && original == nil && len(ids) == 0 {
-		candidate, err := topology.Load(root)
-		if err == nil && candidate.Verify != nil && len(candidate.Verify.Steps) > 0 {
-			return candidate.Verify.Steps, "candidate", nil
-		}
+func declaredVerifyPlan(original, candidate *topology.Topology, changed bool, ids []string) ([]topology.VerifyStep, string, error) {
+	if changed {
+		plan, err := candidate.ResolveTaskVerifyPlan(ids)
+		return plan, "candidate", err
 	}
 	plan, err := original.ResolveTaskVerifyPlan(ids)
 	source := ""
@@ -86,14 +84,13 @@ func (m *Manager) reviewContext(parent context.Context, t *task) context.Context
 func (m *Manager) runGate(ctx context.Context, t *task, options VerifyOptions) (worktree.Diff, gate.Report, error) {
 	target := m.reviewTree(ctx, t)
 	var (
-		err     error
-		tree    *topology.Topology
-		diff    worktree.Diff
-		report  gate.Report
-		missing bool
+		err             error
+		tree, candidate *topology.Topology
+		diff            worktree.Diff
+		report          gate.Report
 	)
 	if t.workspace != nil {
-		diff, report, tree, missing, err = m.review(ctx, t, false)
+		diff, report, tree, candidate, err = m.review(ctx, t)
 		if err != nil {
 			return diff, report, err
 		}
@@ -101,12 +98,26 @@ func (m *Manager) runGate(ctx context.Context, t *task, options VerifyOptions) (
 		var before string
 		var files []string
 		var original *topology.Topology
+		var baseline gate.DebtReport
+		var changes []worktree.Change
 		if target.git {
 			before, files, err = m.git.SnapshotFiles(ctx, target.root, nil)
 			if err == nil {
-				var baselineErr error
-				original, baselineErr = m.trackedTopology(ctx, worktree.Repo{Root: target.root}, "HEAD")
-				missing = errors.Is(baselineErr, topology.ErrMissing)
+				repo := worktree.Repo{Root: target.root}
+				var head string
+				head, err = m.git.ResolveCommit(ctx, repo, "HEAD")
+				if err == nil {
+					original, err = m.trackedTopology(ctx, repo, head)
+					if err == nil || errors.Is(err, topology.ErrMissing) {
+						baseline, err = m.commitDebt(ctx, repo, head, original)
+					}
+					if err == nil {
+						changes, err = m.git.ChangedFiles(ctx, repo, head, before)
+					}
+				} else if ctx.Err() == nil {
+					// A repository with no commits has an empty baseline.
+					err = nil
+				}
 			}
 		} else {
 			var state directoryState
@@ -116,38 +127,40 @@ func (m *Manager) runGate(ctx context.Context, t *task, options VerifyOptions) (
 		if err != nil {
 			return diff, report, err
 		}
-		_, report, err = gate.ReviewTopology(ctx, target.root, before, original, files)
+		candidate, report, err = gate.ReviewTopology(ctx, target.root, before, original, baseline, files, changes, nil, nil)
 		if err != nil {
 			return diff, report, err
 		}
 		tree = original
+		report.VerifyChange = len(report.TopologyErrors) == 0 && topology.VerifyPlansChanged(original, candidate)
 	}
 	report.SetStaticChecks()
 	plan := options.Steps
-	var pending []topology.VerifyStep
-	if plan == nil {
-		plan, report.VerifySource, err = declaredVerifyPlan(target.root, tree, missing && len(options.ExtraCommands) == 0, t.NodeIDs)
+	if plan == nil || report.VerifyChange {
+		plan, report.VerifySource, err = declaredVerifyPlan(tree, candidate, report.VerifyChange, t.NodeIDs)
+		if err != nil {
+			report.HardErrors = append(report.HardErrors, runner.Clip("Invalid verification plan: "+err.Error(), 512))
+			plan = nil
+		}
 		if report.VerifySource == "candidate" && len(report.HardErrors) == 0 {
-			if options.ApproveCandidateVerify != "" {
+			if options.ApproveCandidateVerify != "" && options.Steps == nil && len(options.ExtraCommands) == 0 {
 				if options.ApproveCandidateVerify != report.TreeHash {
 					return diff, report, errors.New("candidate approval must match the current tree_hash")
 				}
 				if err := m.checkReviewTree(ctx, target, report.TreeHash); err != nil {
 					return diff, report, err
 				}
+				report.VerifyApproved = true
 			} else {
-				pending, plan = plan, nil
-			}
-		}
-		if err != nil {
-			report.Warn("topology_quality", "medium", "task_verify_plan", "The declared verification plan needs attention.", err.Error())
-			valid := make([]topology.VerifyStep, 0, min(len(plan), topology.MaxVerifySteps))
-			for _, step := range plan {
-				if topology.ValidateVerifySteps([]topology.VerifyStep{step}) == nil && len(valid) < topology.MaxVerifySteps {
-					valid = append(valid, step)
+				report, err = m.runVerification(ctx, t, target, report, nil, false, false)
+				report.VerifyStatus = "approval_required"
+				report.PlanHash = gate.PlanHash(plan)
+				for _, step := range plan {
+					report.VerifySteps = append(report.VerifySteps, gate.StepResult{Name: step.Name, Status: "pending"})
 				}
+				report.ApplyDispositions(t.dispositions)
+				return diff, report, err
 			}
-			plan = valid
 		}
 	}
 	for i, command := range options.ExtraCommands {
@@ -157,13 +170,6 @@ func (m *Manager) runGate(ctx context.Context, t *task, options VerifyOptions) (
 		return diff, report, err
 	}
 	report, err = m.runVerification(ctx, t, target, report, plan, options.ForceRerun, false)
-	if err == nil && len(pending) > 0 {
-		report.VerifyStatus = "approval_required"
-		report.PlanHash = gate.PlanHash(pending)
-		for _, step := range pending {
-			report.VerifySteps = append(report.VerifySteps, gate.StepResult{Name: step.Name, Status: "pending"})
-		}
-	}
 	return diff, report, err
 }
 
@@ -175,7 +181,7 @@ func (m *Manager) runVerification(ctx context.Context, t *task, target taskTree,
 	if candidate := t.submissionReceipt; candidate != nil {
 		planHash, env := gate.PlanHash(plan), gate.VerificationEnvironment()
 		matches := func(r *gate.Report) bool {
-			return r != nil && r.VerifyStatus == "passed" && !r.VerifySkipped && r.Matches(report.TreeHash, planHash) && (r.VerifyEnv == "" || r.VerifyEnv == env)
+			return r != nil && r.VerifyStatus == "passed" && !r.VerifySkipped && r.Matches(report.TreeHash, planHash) && r.VerifyEnv != "" && r.VerifyEnv == env
 		}
 		if matches(candidate) && !matches(prior) {
 			prior = candidate
@@ -184,13 +190,12 @@ func (m *Manager) runVerification(ctx context.Context, t *task, target taskTree,
 	report, err := gate.RunVerification(ctx, report, plan, target.root, filepath.Join(m.verifyLogs, t.ID),
 		prior, force, skip, m.publishVerification(t))
 	if err != nil {
-		report.CopyVerificationWarnings(t.receipt)
 		report.ApplyDispositions(t.dispositions)
 		report.Passed, report.VerifyStatus = false, "failed"
 		report.VerifyError = runner.Clip(err.Error(), 512)
 		return report, err
 	}
-	report.UpdateVerificationWarnings(t.receipt, plan)
+	report.UpdateVerificationWarnings(plan)
 	t.workerReasons(&report, nil, false)
 	report.ApplyDispositions(t.dispositions)
 	if report.LogRun != "" && !report.Cached {

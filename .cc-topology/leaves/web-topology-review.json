@@ -7,13 +7,7 @@
       "kind": "block",
       "code_anchors": [
         {
-          "path": "internal/web/static/topology.js",
-          "lines": [
-            [
-              1,
-              417
-            ]
-          ]
+          "path": "internal/web/static/topology.js"
         }
       ]
     },
@@ -23,13 +17,7 @@
       "kind": "block",
       "code_anchors": [
         {
-          "path": "internal/web/static/topology_inspector.js",
-          "lines": [
-            [
-              1,
-              234
-            ]
-          ]
+          "path": "internal/web/static/topology_inspector.js"
         }
       ]
     },
@@ -39,13 +27,7 @@
       "kind": "block",
       "code_anchors": [
         {
-          "path": "internal/web/static/topology_inspector.js",
-          "lines": [
-            [
-              235,
-              492
-            ]
-          ]
+          "path": "internal/web/static/topology_inspector.js"
         }
       ]
     }

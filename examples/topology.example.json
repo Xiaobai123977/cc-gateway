@@ -1,47 +1,4 @@
 {
-  "legend": {
-    "node_kinds": {
-      "service": {
-        "label": "运行模块",
-        "color": "#38bdf8",
-        "shape": "rect"
-      },
-      "store": {
-        "label": "状态存储",
-        "color": "#f59e0b",
-        "shape": "cylinder"
-      },
-      "external": {
-        "label": "外部角色",
-        "color": "#94a3b8",
-        "shape": "dashed"
-      }
-    },
-    "edge_layers": {
-      "data": {
-        "label": "业务数据",
-        "color": "#38bdf8",
-        "style": "solid"
-      },
-      "control": {
-        "label": "控制与审查",
-        "color": "#a78bfa",
-        "style": "dashed"
-      },
-      "wiring": {
-        "label": "启动装配",
-        "color": "#94a3b8",
-        "style": "dotted",
-        "default_visible": false
-      },
-      "observe": {
-        "label": "日志观测",
-        "color": "#2dd4bf",
-        "style": "dotted",
-        "default_visible": false
-      }
-    }
-  },
   "verify": {
     "steps": [
       {

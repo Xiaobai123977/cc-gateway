@@ -7,13 +7,7 @@
       "kind": "block",
       "code_anchors": [
         {
-          "path": "internal/web/static/topology_storage.js",
-          "lines": [
-            [
-              1,
-              171
-            ]
-          ]
+          "path": "internal/web/static/topology_storage.js"
         }
       ]
     }
