@@ -10,22 +10,20 @@
           "path": "internal/manager/history.go",
           "symbols": [
             "historyRecord",
-            "Manager.loadHistory",
-            "Manager.replayHistory"
+            "Manager.loadHistory"
           ]
         }
       ]
     },
     {
       "id": "task-history-history-persist",
-      "name": "Manager.persist / persistDispositions",
+      "name": "任务快照与交差回执持久化",
       "kind": "symbol",
       "code_anchors": [
         {
           "path": "internal/manager/history.go",
           "symbols": [
-            "Manager.persist",
-            "Manager.writeHistory"
+            "Manager.persist"
           ]
         }
       ]

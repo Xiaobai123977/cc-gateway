@@ -11,10 +11,7 @@
           "symbols": [
             "TopologyQueryResult",
             "Manager.QueryTopology",
-            "resolveWorkdir",
             "Manager.QueryWorkerTopology",
-            "Manager.queryTopology",
-            "Manager.topologyOccupancy",
             "Manager.TopologyOverview"
           ]
         }
@@ -43,7 +40,6 @@
         {
           "path": "internal/manager/topology_query.go",
           "symbols": [
-            "cachedSource",
             "sourceCache",
             "sourceCache.load"
           ]
@@ -66,14 +62,14 @@
       "to": "drift-gate-gate-coverage",
       "layer": "data",
       "direction": "roundtrip",
-      "label": "分页展示覆盖缺口"
+      "label": "按四象限分页展示文件与拓扑债务"
     },
     {
       "from": "topology-query-topo-query-coverage",
       "to": "git-worktree-worktree-create",
       "layer": "data",
       "direction": "oneway",
-      "label": "列出 Git 跟踪文件供覆盖扫描",
+      "label": "枚举跟踪文件与未忽略的新文件",
       "id": "topology-query-topo-query-coverage->git-worktree-worktree-create@data"
     },
     {

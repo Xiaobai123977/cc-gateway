@@ -45,29 +45,9 @@
       ]
     },
     {
-      "id": "release-install-sh-2-45",
-      "name": "install.sh:2-45",
-      "kind": "block",
-      "code_anchors": [
-        {
-          "path": "scripts/install.sh"
-        }
-      ]
-    },
-    {
-      "id": "release-install-sh-46-92",
-      "name": "install.sh:46-92",
-      "kind": "block",
-      "code_anchors": [
-        {
-          "path": "scripts/install.sh"
-        }
-      ]
-    },
-    {
-      "id": "release-install-sh-93-127",
-      "name": "install.sh:93-127",
-      "kind": "block",
+      "id": "release-install-sh",
+      "name": "install.sh",
+      "kind": "file",
       "code_anchors": [
         {
           "path": "scripts/install.sh"
@@ -121,6 +101,14 @@
       "label": "校验构建脚本语法"
     },
     {
+      "id": "release-ci-yml->release-install-sh@control",
+      "from": "release-ci-yml",
+      "to": "release-install-sh",
+      "layer": "control",
+      "direction": "oneway",
+      "label": "校验安装脚本语法"
+    },
+    {
       "id": "release-ci-yml->release-bump-sh@control",
       "from": "release-ci-yml",
       "to": "release-bump-sh",
@@ -129,9 +117,9 @@
       "label": "校验 AUR 版本更新脚本语法"
     },
     {
-      "id": "release-release-yml->release-install-sh-93-127@data",
+      "id": "release-release-yml->release-install-sh@data",
       "from": "release-release-yml",
-      "to": "release-install-sh-93-127",
+      "to": "release-install-sh",
       "layer": "data",
       "direction": "oneway",
       "label": "发布供安装校验的 SHA256SUMS 与平台产物"

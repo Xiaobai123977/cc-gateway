@@ -33,265 +33,255 @@
   ],
   "nodes": [
     {
-      "id": "gateway",
-      "name": "cc-gateway",
+      "id": "entrypoint",
+      "name": "网关命令入口",
       "kind": "service",
-      "summary": "启动本地 HTTP 服务，调度 Claude Code，并提供 MCP 和任务拓扑仪表盘。",
-      "constraints": [
-        "默认仅监听本地回环地址。",
-        "MCP 与仪表盘共享任务管理器。"
-      ],
+      "summary": "解析运行模式与服务配置，按平台监听退出信号。"
+    },
+    {
+      "id": "service-lifecycle",
+      "name": "启动与服务生命周期",
+      "kind": "service",
+      "summary": "启动前台或 Windows 托盘服务，管理数据目录与关闭流程。",
       "children": [
         {
-          "id": "entrypoint",
-          "name": "网关命令入口",
+          "id": "service-controller",
+          "name": "HTTP 服务启停",
           "kind": "service",
-          "summary": "解析运行模式与服务配置，按平台监听退出信号。"
-        },
-        {
-          "id": "service-lifecycle",
-          "name": "启动与服务生命周期",
-          "kind": "service",
-          "summary": "启动前台或 Windows 托盘服务，管理数据目录与关闭流程。",
-          "children": [
-            {
-              "id": "service-controller",
-              "name": "HTTP 服务启停",
-              "kind": "service",
-              "summary": "创建单个 HTTP 监听、任务管理器和路由，退出时关闭连接与后台任务。",
-              "constraints": [
-                "仪表盘、MCP 与 Worker 回调共用端口，Worker 从回环地址回调。"
-              ]
-            },
-            {
-              "id": "windows-tray",
-              "name": "Windows 系统托盘",
-              "kind": "service",
-              "summary": "提供托盘图标和同地址单实例保护，左键打开仪表盘，右键只显示退出。",
-              "constraints": [
-                "托盘与单实例检测仅在 Windows 桌面模式启用。"
-              ]
-            },
-            {
-              "id": "portable-data",
-              "name": "便携数据与日志",
-              "kind": "service",
-              "summary": "选择系统或便携数据目录，在启动时轮转达到大小阈值的托盘日志。"
-            }
+          "summary": "创建单个 HTTP 监听、任务管理器和路由，退出时关闭连接与后台任务。",
+          "constraints": [
+            "仪表盘、MCP 与 Worker 回调共用端口，Worker 从回环地址回调。",
+            "默认仅监听本地回环地址。",
+            "MCP 与仪表盘共享任务管理器。"
           ]
         },
         {
-          "id": "access",
-          "name": "客户端接入",
+          "id": "windows-tray",
+          "name": "Windows 系统托盘",
           "kind": "service",
-          "summary": "提供主控 MCP、子任务回环接口和浏览器仪表盘。",
-          "children": [
-            {
-              "id": "mcp",
-              "name": "MCP 服务",
-              "kind": "service",
-              "summary": "通过 /mcp 的 Streamable HTTP 提供拓扑查询、任务派发、等待、验收和合入。",
-              "constraints": [
-                "wait 最长阻塞 600 秒，仅 peek: true 可即时巡检。每 18 秒发送的协议心跳不重置缓存保活倒计时。",
-                "每次 wait 独立计时，默认 150 秒后返回精简 keepalive。任务完成优先，阈值由 --cache-keepalive-sec 配置，0 关闭。",
-                "就绪轮次按需返回最多 1024 字节的 diff_stat，包含未跟踪文件。",
-                "tools/list 固定按 topology、worker、wait、verify、merge 返回，五项描述均含 cc-gateway。",
-                "verify 与 merge 只返回有界的告警预览和待处理总数，完整报告可在仪表盘查阅。",
-                "merge 返回提交哈希、最多 50 项首父差异统计、以及同树验收复用摘要。",
-                "代码差异和完整审查报告由 Git 与仪表盘提供。"
-              ],
-              "meta": {
-                "协议": [
-                  "Streamable HTTP"
-                ]
-              }
-            },
-            {
-              "id": "worker-cli",
-              "name": "子任务 CLI",
-              "kind": "service",
-              "summary": "提供子任务 CLI 及回环路由，处理拓扑查询和交差验收。",
-              "constraints": [
-                "回环路由要求有效轮次令牌，拒绝浏览器 Origin。"
-              ]
-            },
-            {
-              "id": "dashboard",
-              "name": "任务与拓扑仪表盘",
-              "kind": "service",
-              "summary": "通过内嵌网页查看任务状态、验收日志和仓库拓扑。",
-              "constraints": [
-                "任务控制和 Git 操作由 MCP 执行。",
-                "浏览器资源随 Go 二进制内嵌分发。"
-              ],
-              "children": [
-                {
-                  "id": "web-server",
-                  "name": "内嵌 HTTP 服务入口",
-                  "kind": "service",
-                  "summary": "提供静态页面、任务查询和 SSE 订阅，注册拓扑路由。"
-                },
-                {
-                  "id": "web-task-board",
-                  "name": "任务看板",
-                  "kind": "service",
-                  "summary": "展示模块关系、四象限债务和 SSE 任务验收状态。"
-                },
-                {
-                  "id": "web-topology-api",
-                  "name": "拓扑查询接口",
-                  "kind": "service",
-                  "summary": "提供两层架构全景、模块详情、代码定位和四象限账本。"
-                }
-              ]
-            }
+          "summary": "提供托盘图标和同地址单实例保护，左键打开仪表盘，右键只显示退出。",
+          "constraints": [
+            "托盘与单实例检测仅在 Windows 桌面模式启用。"
           ]
         },
         {
-          "id": "execution",
-          "name": "任务执行",
+          "id": "portable-data",
+          "name": "便携数据与日志",
           "kind": "service",
-          "summary": "启动和管理 Claude Code 任务轮次，持续发布可恢复的任务状态。",
-          "children": [
-            {
-              "id": "task-manager",
-              "name": "任务生命周期",
-              "kind": "service",
-              "summary": "管理任务与轮次、并发提示、续跑中断及批量等待。",
-              "constraints": [
-                "等待跟踪发起时的任务轮次。",
-                "隔离任务在受管理的 Worktree 中执行，统计本轮 Read 工具目标。"
-              ]
-            },
-            {
-              "id": "claude-runner",
-              "name": "Claude Code 执行器",
-              "kind": "service",
-              "summary": "通过标准管道启动 Claude Code 子进程，处理流式输出和平台相关中断。",
-              "constraints": [
-                "使用指定的工作目录、权限模式、轮次上限和会话 ID。",
-                "使用 Claude Code 的 stream-json 协议，子任务命令引用 CC_GATEWAY_BIN。"
-              ],
-              "children": [
-                {
-                  "id": "stream-parser",
-                  "name": "Claude Code 输出解析",
-                  "kind": "service",
-                  "summary": "解析 Claude Code 的逐行 JSON，提取会话、工具活动与最终结果。",
-                  "constraints": [
-                    "限制事件摘要长度，兼容未知的消息类型。"
-                  ]
-                }
-              ]
-            },
-            {
-              "id": "task-history",
-              "name": "任务历史",
-              "kind": "store",
-              "summary": "以 JSONL 保存任务、契约、交差结果和验收回执。"
-            }
-          ]
-        },
-        {
-          "id": "local-pr",
-          "name": "本地合并与拓扑契约",
-          "kind": "service",
-          "summary": "管理隔离 Git 工作树，验收并合入代码与拓扑。",
-          "children": [
-            {
-              "id": "pr-manager",
-              "name": "本地审查协调",
-              "kind": "service",
-              "summary": "协调任务树验收、最终候选树验证和合入发布。",
-              "constraints": [
-                "相同基准、候选树、计划和工具链环境可以复用通过回执。",
-                "基准变化时检查候选树债务，匹配回执缺失时执行声明测试。",
-                "推进基准引用前比较两处 Git 引用和任务树。"
-              ]
-            },
-            {
-              "id": "worker-review",
-              "name": "子任务自检与提交",
-              "kind": "service",
-              "summary": "校验轮次令牌，执行静态门控、最新基准合并预检和声明测试。",
-              "constraints": [
-                "隔离任务的编辑范围来自基准拓扑；非隔离任务不安装文件范围 Hook，仍需凭轮次令牌提交验收。",
-                "机械故障阻止提交，子任务说明由主 Agent 对当前工作树快照批准。"
-              ]
-            },
-            {
-              "id": "git-worktree",
-              "name": "Git Worktree 管理",
-              "kind": "service",
-              "summary": "创建隔离工作树，预检冲突、准备合并候选并推进通过验收的提交。",
-              "constraints": [
-                "使用临时 Git 索引和 merge-tree 预检当前快照，提交时按需提供作者身份。",
-                "要求基准工作区干净，合并失败时回滚。",
-                "就绪摘要以合并基准统计工作树改动，单列未跟踪文件并排除网关注入文件。"
-              ]
-            },
-            {
-              "id": "drift-gate",
-              "name": "拓扑债务与验收",
-              "kind": "service",
-              "summary": "校验拓扑结构，比较生产文件归属、契约与可达性债务，发布验收结果。",
-              "constraints": [
-                "磁盘工作树和不可变 Git 提交共用债务扫描规则。",
-                "新增债务与本次变更文件上的残留债务均阻断合入。",
-                "变更涉及的模块按分片 parent 或最近的内联架构节点汇总。",
-                "根级或节点级验收策略改变时，授权绑定当前任务树。"
-              ]
-            },
-            {
-              "id": "topology-engine",
-              "name": "拓扑契约解析",
-              "kind": "service",
-              "summary": "解析与校验拓扑并生成无展示数据的任务契约、验收计划和画布投影。",
-              "constraints": [
-                "拓扑限制为 16 MiB、65536 节点和 32 层。",
-                "代码叶子以文件路径和逻辑符号定位，架构节点记录职责和真实连线。",
-                "生成的拓扑上下文超出 16 KiB 预算时软裁剪，worker 返回 context_warning。调用方显式传入超过 16 KiB 的 system_prompt 时拒绝派发。",
-                "内联探测和图例仅供仪表盘展示。任务上下文只注入结构和契约。",
-                "目录布局先读取骨架，再按文件名拼装分片。分片只挂到骨架节点，记录节点来源文件。"
-              ]
-            },
-            {
-              "id": "topology-query",
-              "name": "分层拓扑查询",
-              "kind": "service",
-              "summary": "查询仓库或任务工作树，返回跨分片导航、代码归属、来源文件和覆盖缺口。",
-              "constraints": [
-                "主 Agent 指定 workdir 或 task_id；子任务凭当前轮次令牌，只能查询自己的工作树。",
-                "深度默认 1、最大 3，返回条数默认 20、最大 50，并限制单次响应大小。"
-              ]
-            },
-            {
-              "id": "topology-file",
-              "name": "仓库拓扑文件",
-              "kind": "store",
-              "summary": "骨架和模块分片保存节点、连线与验收计划，依赖清单登记运行环境与外部依赖，探测台账保存节点实测记录。"
-            },
-            {
-              "id": "git-state",
-              "name": "本地 Git 状态",
-              "kind": "store",
-              "summary": "保存原生 Git 的分支、提交对象、索引和工作树登记信息。"
-            }
-          ]
-        },
-        {
-          "id": "release-engineering",
-          "name": "构建、安装与发布",
-          "kind": "service",
-          "summary": "编译平台产物、发布版本与校验和，并通过安装脚本和软件包交付。"
-        },
-        {
-          "id": "subprocess",
-          "name": "共享进程管理",
-          "kind": "service",
-          "summary": "为验收、Claude 执行器和 Git 命令提供进程树管理、Shell 与窗口选项。"
+          "summary": "选择系统或便携数据目录，在启动时轮转达到大小阈值的托盘日志。"
         }
       ]
+    },
+    {
+      "id": "access",
+      "name": "客户端接入",
+      "kind": "service",
+      "summary": "提供主控 MCP、子任务回环接口和浏览器仪表盘。",
+      "children": [
+        {
+          "id": "mcp",
+          "name": "MCP 服务",
+          "kind": "service",
+          "summary": "通过 /mcp 的 Streamable HTTP 提供拓扑查询、任务派发、等待、验收和合入。",
+          "constraints": [
+            "wait 最长阻塞 600 秒，仅 peek: true 可即时巡检。每 18 秒发送的协议心跳不重置缓存保活倒计时。",
+            "每次 wait 独立计时，默认 150 秒后返回精简 keepalive。任务完成优先，阈值由 --cache-keepalive-sec 配置，0 关闭。",
+            "就绪轮次按需返回最多 1024 字节的 diff_stat，包含未跟踪文件。",
+            "tools/list 固定按 topology、worker、wait、verify、merge 返回，五项描述均含 cc-gateway。",
+            "verify 与 merge 只返回有界的告警预览和待处理总数，完整报告可在仪表盘查阅。",
+            "merge 返回提交哈希、最多 50 项首父差异统计、以及同树验收复用摘要。",
+            "代码差异和完整审查报告由 Git 与仪表盘提供。"
+          ],
+          "meta": {
+            "协议": [
+              "Streamable HTTP"
+            ]
+          }
+        },
+        {
+          "id": "worker-cli",
+          "name": "子任务 CLI",
+          "kind": "service",
+          "summary": "提供子任务 CLI 及回环路由，处理拓扑查询和交差验收。",
+          "constraints": [
+            "回环路由要求有效轮次令牌，拒绝浏览器 Origin。"
+          ]
+        },
+        {
+          "id": "dashboard",
+          "name": "任务与拓扑仪表盘",
+          "kind": "service",
+          "summary": "通过内嵌网页查看任务状态、验收日志和仓库拓扑。",
+          "constraints": [
+            "任务控制和 Git 操作由 MCP 执行。",
+            "浏览器资源随 Go 二进制内嵌分发。"
+          ],
+          "children": [
+            {
+              "id": "web-server",
+              "name": "内嵌 HTTP 服务入口",
+              "kind": "service",
+              "summary": "提供静态页面、任务查询和 SSE 订阅，注册拓扑路由。"
+            },
+            {
+              "id": "web-task-board",
+              "name": "任务看板",
+              "kind": "service",
+              "summary": "展示模块关系、四象限债务和 SSE 任务验收状态。"
+            },
+            {
+              "id": "web-topology-api",
+              "name": "拓扑查询接口",
+              "kind": "service",
+              "summary": "提供两层架构全景、模块详情、代码定位和四象限账本。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "execution",
+      "name": "任务执行",
+      "kind": "service",
+      "summary": "启动和管理 Claude Code 任务轮次，持续发布可恢复的任务状态。",
+      "children": [
+        {
+          "id": "task-manager",
+          "name": "任务生命周期",
+          "kind": "service",
+          "summary": "管理任务与轮次、并发提示、续跑中断及批量等待。",
+          "constraints": [
+            "等待跟踪发起时的任务轮次。",
+            "隔离任务在受管理的 Worktree 中执行，统计本轮 Read 工具目标。"
+          ]
+        },
+        {
+          "id": "claude-runner",
+          "name": "Claude Code 执行器",
+          "kind": "service",
+          "summary": "通过标准管道启动 Claude Code 子进程，处理流式输出和平台相关中断。",
+          "constraints": [
+            "使用指定的工作目录、权限模式、轮次上限和会话 ID。",
+            "使用 Claude Code 的 stream-json 协议，子任务命令引用 CC_GATEWAY_BIN。"
+          ],
+          "children": [
+            {
+              "id": "stream-parser",
+              "name": "Claude Code 输出解析",
+              "kind": "service",
+              "summary": "解析 Claude Code 的逐行 JSON，提取会话、工具活动与最终结果。",
+              "constraints": [
+                "限制事件摘要长度，兼容未知的消息类型。"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "task-history",
+          "name": "任务历史",
+          "kind": "store",
+          "summary": "以 JSONL 保存任务、契约、交差结果和验收回执。"
+        }
+      ]
+    },
+    {
+      "id": "local-pr",
+      "name": "本地合并与拓扑契约",
+      "kind": "service",
+      "summary": "管理隔离 Git 工作树，验收并合入代码与拓扑。",
+      "children": [
+        {
+          "id": "pr-manager",
+          "name": "本地审查协调",
+          "kind": "service",
+          "summary": "协调任务树验收、最终候选树验证和合入发布。",
+          "constraints": [
+            "相同基准、候选树、计划和工具链环境可以复用通过回执。",
+            "基准变化时检查候选树债务，匹配回执缺失时执行声明测试。",
+            "推进基准引用前比较两处 Git 引用和任务树。"
+          ]
+        },
+        {
+          "id": "worker-review",
+          "name": "子任务自检与提交",
+          "kind": "service",
+          "summary": "校验轮次令牌，执行静态门控、最新基准合并预检和声明测试。",
+          "constraints": [
+            "节点绑定提供导航。子任务可在工作树内跨模块编辑，提交验收凭当前轮次令牌。",
+            "新增债务、验收失败或基准冲突会阻断交差。验收策略变化需要主 Agent 按候选树哈希批准。"
+          ]
+        },
+        {
+          "id": "git-worktree",
+          "name": "Git Worktree 管理",
+          "kind": "service",
+          "summary": "创建隔离工作树，预检冲突、准备合并候选并推进通过验收的提交。",
+          "constraints": [
+            "使用临时 Git 索引和 merge-tree 预检当前快照，提交时按需提供作者身份。",
+            "发布前核对基准引用和任务树，要求已检出的基准工作区干净。",
+            "就绪摘要按合并基准统计任务改动，单列未跟踪文件并排除配置的共享依赖路径。"
+          ]
+        },
+        {
+          "id": "drift-gate",
+          "name": "拓扑债务与验收",
+          "kind": "service",
+          "summary": "校验拓扑结构，比较生产文件归属、契约与可达性债务，发布验收结果。",
+          "constraints": [
+            "磁盘工作树和不可变 Git 提交共用债务扫描规则。",
+            "新增债务与本次变更文件上的残留债务均阻断合入。",
+            "变更涉及的模块按分片 parent 或最近的内联架构节点汇总。",
+            "根级或节点级验收策略改变时，授权绑定当前任务树。"
+          ]
+        },
+        {
+          "id": "topology-engine",
+          "name": "拓扑契约解析",
+          "kind": "service",
+          "summary": "读取 JSON 分片并生成工作树导航、验收计划与架构全景。",
+          "constraints": [
+            "拓扑限制为 16 MiB、65536 节点和 32 层。",
+            "代码叶子以文件路径和逻辑符号定位，架构节点记录职责和真实连线。",
+            "生成的拓扑上下文超出 16 KiB 预算时软裁剪，worker 返回 context_warning。调用方显式传入超过 16 KiB 的 system_prompt 时拒绝派发。",
+            "实测状态和备注由独立 probe.json 提供。任务上下文携带代码锚点、相关节点和分片导航。",
+            "目录布局先读取骨架，再按文件名拼装分片。分片只挂到骨架节点，记录节点来源文件。"
+          ]
+        },
+        {
+          "id": "topology-query",
+          "name": "分层拓扑查询",
+          "kind": "service",
+          "summary": "查询仓库或任务工作树，返回分片导航、代码归属、源码坐标和四象限债务。",
+          "constraints": [
+            "主 Agent 指定 workdir 或 task_id；子任务凭当前轮次令牌，只能查询自己的工作树。",
+            "仓库浅层查询默认展示两级架构，最大深度 3。分页默认 20 条、最多 50 条，并限制单次 MCP 响应大小。"
+          ]
+        },
+        {
+          "id": "topology-file",
+          "name": "仓库拓扑文件",
+          "kind": "store",
+          "summary": "骨架和模块分片保存节点、连线与验收计划，依赖清单登记运行环境与外部依赖，探测台账保存节点实测记录。"
+        },
+        {
+          "id": "git-state",
+          "name": "本地 Git 状态",
+          "kind": "store",
+          "summary": "保存原生 Git 的分支、提交对象、索引和工作树登记信息。"
+        }
+      ]
+    },
+    {
+      "id": "release-engineering",
+      "name": "构建、安装与发布",
+      "kind": "service",
+      "summary": "编译平台产物、发布版本与校验和，并通过安装脚本和软件包交付。"
+    },
+    {
+      "id": "subprocess",
+      "name": "共享底层工具",
+      "kind": "service",
+      "summary": "提供子进程管理、Shell、窗口选项和独立的 UTF-8 文本裁剪。"
     },
     {
       "id": "main-agent",

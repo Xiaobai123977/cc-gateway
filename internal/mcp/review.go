@@ -5,7 +5,7 @@ import (
 
 	"cc-gateway/internal/gate"
 	"cc-gateway/internal/manager"
-	"cc-gateway/internal/runner"
+	"cc-gateway/internal/textutil"
 	"cc-gateway/internal/topology"
 	"cc-gateway/internal/worktree"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -99,7 +99,7 @@ func warningsForMCP(items []gate.Warning) []warning {
 		if w.Code == "git_merge_conflict" && len(w.Evidence) > 0 {
 			summary += " " + w.Evidence[0]
 		}
-		out = append(out, warning{ID: w.ID, Kind: w.Code, Path: runner.Clip(w.Target, 512), Summary: runner.Clip(summary, 350), Status: w.Status})
+		out = append(out, warning{ID: w.ID, Kind: w.Code, Path: textutil.Clip(w.Target, 512), Summary: textutil.Clip(summary, 350), Status: w.Status})
 	}
 	return out
 }
@@ -123,7 +123,7 @@ func registerReview(s *sdk.Server, tasks *manager.Manager) {
 		}
 		r, err := tasks.Merge(ctx, args.ID, args.Message, manager.MergeOptions{Cleanup: args.Cleanup == nil || *args.Cleanup,
 			ApproveVerifyChange: args.ApproveVerifyChange})
-		out := mergeResult{Status: r.Status, Commit: r.Commit, Cleaned: r.Cleaned, CleanupError: runner.Clip(r.CleanupError, 512),
+		out := mergeResult{Status: r.Status, Commit: r.Commit, Cleaned: r.Cleaned, CleanupError: textutil.Clip(r.CleanupError, 512),
 			HardErrors: r.HardErrors, OpenWarnings: warningsForMCP(r.OpenWarnings)}
 		if r.Gate != nil {
 			out.OpenWarningCount = r.Gate.OpenWarningCount
@@ -153,7 +153,7 @@ func verificationSteps(tasks *manager.Manager, id string, r gate.Report) []verif
 	for i, step := range r.VerifySteps {
 		item := verifyStep{Name: step.Name, Status: step.Status}
 		if step.Status == "failed" || step.Status == "warning" {
-			item.Failure, item.LogPath = runner.Clip(step.FailureDigest, 500), tasks.VerifyLogPath(id, r.LogRun, i)
+			item.Failure, item.LogPath = textutil.Clip(step.FailureDigest, 500), tasks.VerifyLogPath(id, r.LogRun, i)
 		}
 		out = append(out, item)
 	}
@@ -163,7 +163,7 @@ func verificationSteps(tasks *manager.Manager, id string, r gate.Report) []verif
 func debtPreview(items []gate.DebtEntry) []gate.DebtEntry {
 	out := make([]gate.DebtEntry, 0, min(len(items), gate.WarningPreviewLimit))
 	for _, item := range items[:cap(out)] {
-		item.Path, item.Message = runner.Clip(item.Path, 512), runner.Clip(item.Message, 350)
+		item.Path, item.Message = textutil.Clip(item.Path, 512), textutil.Clip(item.Message, 350)
 		out = append(out, item)
 	}
 	return out

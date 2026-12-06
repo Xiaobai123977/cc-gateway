@@ -106,11 +106,9 @@ type Contract struct {
 	Nodes          []Node       `json:"nodes,omitempty"`
 	Neighbors      []Node       `json:"neighbors,omitempty"`
 	Edges          []Edge       `json:"edges,omitempty"`
-	AllowedPaths   []string     `json:"allowed_paths"`
 	TopologyShards []string     `json:"topology_shards,omitempty"`
 	TopologyLayout string       `json:"topology_layout,omitempty"`
 	TopologyPaths  []string     `json:"topology_paths,omitempty"`
-	OtherShards    []string     `json:"other_shards,omitempty"`
 	Dependencies   []Dependency `json:"dependencies,omitempty"`
 }
 
@@ -132,10 +130,8 @@ func (c *Contract) Clone() *Contract {
 	for i := range out.Edges {
 		out.Edges[i].Meta = cloneMetadata(out.Edges[i].Meta)
 	}
-	out.AllowedPaths = slices.Clone(c.AllowedPaths)
 	out.TopologyShards = slices.Clone(c.TopologyShards)
 	out.TopologyPaths = slices.Clone(c.TopologyPaths)
-	out.OtherShards = slices.Clone(c.OtherShards)
 	out.Dependencies = slices.Clone(c.Dependencies)
 	for i := range out.Dependencies {
 		d := &out.Dependencies[i]

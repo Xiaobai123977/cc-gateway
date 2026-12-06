@@ -38,11 +38,11 @@
     },
     "task-history": {
       "status": "probed",
-      "note": "临时 Git 仓库的历史回放测试验证续跑范围恢复、旧令牌失效和工作树变更后撤销提交状态。"
+      "note": "临时 Git 仓库验证历史回放、续跑时旧令牌失效，以及工作树变化后撤销过期交差状态。"
     },
     "pr-manager": {
       "status": "probed",
-      "note": "临时 Git 仓库验证同基础树复用验收回执，基准前进后复验最终树，最终树债务或测试失败会阻止分支推进。"
+      "note": "临时 Git 仓库验证同一基准和最终树复用回执，基准再次变化会触发复验，最终树债务或测试失败会阻止分支推进。"
     },
     "worker-review": {
       "status": "probed",
@@ -50,7 +50,7 @@
     },
     "topology-query": {
       "status": "probed",
-      "note": "临时 Git 仓库通过 MCP 实测浅层、节点、归属和覆盖查询。行号成功定位方法符号，覆盖查询分页返回缺口，task_id 读取候选拓扑，Worker CLI 经回环接口查询归属和覆盖。"
+      "note": "通过 MCP 验证两级架构、节点详情、实时方法行区间和四象限分页。task_id 查询读取候选工作树，Worker CLI 通过回环接口使用同一查询。"
     },
     "drift-gate": {
       "status": "probed",

@@ -30,7 +30,7 @@ func TestDashboardTopologyAndCoverage(t *testing.T) {
 		{"id":"app","name":"App","children":[{"id":"entry","name":"Entry","summary":"Runs the program","meta":{"entry":true},"constraints":["Stable interface"],"children":[{"id":"source","name":"Main source","kind":"symbol","meta":{"entry":true},"code_anchors":[{"path":"entry.go","symbols":["Run"]}]}]}]},
 		{"id":"other","name":"Other","code_anchors":[{"path":"dead.go"},{"path":"missing.go"}]}
 	],"edges":[{"from":"source","to":"other"}]}`)
-	write(topology.DirProbeJSONFile, `{"nodes":{"entry":{"status":"probed","note":"Runs the fixture"}}}`)
+	write(topology.DirProbeJSONFile, `{"nodes":{"entry":{"status":"probed","note":"Runs the fixture"},"source":{"status":"unprobeable","note":"Needs a physical device"},"missing":{"status":"probed","note":"Unknown node"}}}`)
 	write(topology.DirDepsJSONFile, `{"dependencies":[{"id":"git","kind":"cli","name":"Git","consumers":["entry"]}]}`)
 	write("entry.go", "package fixture\n\nfunc Run() {}\n")
 	write("dead.go", "package fixture\n\nfunc Obsolete() {}\n")
@@ -63,6 +63,10 @@ func TestDashboardTopologyAndCoverage(t *testing.T) {
 	if len(overview.Nodes) != 3 || overview.Nodes[2].ParentID != "app" || overview.Nodes[2].OwnedFiles != 1 ||
 		overview.Nodes[0].OwnedFiles != 1 || len(overview.Edges) != 1 || overview.Edges[0].From != "entry" || overview.Edges[0].To != "other" {
 		t.Fatalf("overview: %+v", overview)
+	}
+	if overview.ProbeCount != 2 || len(overview.Nodes[0].Probes) != 2 || len(overview.Nodes[2].Probes) != 2 ||
+		overview.Nodes[2].Probes[1].ID != "source" || overview.Nodes[2].Probes[1].Status != "unprobeable" || len(overview.Nodes[1].Probes) != 0 {
+		t.Fatalf("overview probes: %+v", overview)
 	}
 	var detail manager.TopologyQueryResult
 	get("&mode=node&node_id=entry", http.StatusOK, &detail)

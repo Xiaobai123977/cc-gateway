@@ -11,7 +11,7 @@ cc-gateway lets a coding agent start work in a large repository without inheriti
 
 ### Bounded Topology Context
 
-Bind a task to one or more nodes with `worker(node_ids=[...])`. The gateway combines their subtrees, incident edges, immediate neighbors, and allowed paths from the topology at the task's base revision. Agent contracts omit presentation styles and probe notes. If the context exceeds its 16 KiB prompt budget, the gateway trims it and returns a warning.
+Bind a task to one or more nodes with `worker(node_ids=[...])`. The gateway uses their subtrees, edges, neighbors, and source anchors as navigation hints. Workers can edit across modules inside their assigned worktree. If the context exceeds its 16 KiB prompt budget, the gateway trims it and returns a warning.
 
 ### Isolated Worktree
 

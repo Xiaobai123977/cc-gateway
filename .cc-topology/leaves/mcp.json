@@ -9,12 +9,8 @@
         {
           "path": "internal/mcp/server.go",
           "symbols": [
-            "Version",
             "Register",
-            "registerHTTP",
-            "newToolServer",
-            "newServer",
-            "add"
+            "registerHTTP"
           ]
         }
       ]
@@ -28,7 +24,6 @@
           "path": "internal/mcp/server.go",
           "symbols": [
             "WorkerArgs",
-            "workerResult",
             "worker"
           ]
         }
@@ -42,14 +37,8 @@
         {
           "path": "internal/mcp/server.go",
           "symbols": [
-            "waitArgs",
-            "waitResult",
-            "keepaliveResult",
             "wait",
-            "DefaultCacheKeepalive",
-            "maxWaitSeconds",
-            "protocolHeartbeat",
-            "cacheKeepaliveNext"
+            "DefaultCacheKeepalive"
           ]
         }
       ]
@@ -62,17 +51,7 @@
         {
           "path": "internal/mcp/review.go",
           "symbols": [
-            "warningsForMCP",
-            "registerReview",
-            "verifyArgs",
-            "verifyResult",
-            "mergeArgs",
-            "mergeResult",
-            "mergeStep",
-            "reusedVerify",
-            "verificationSteps",
-            "warning",
-            "verifyStep"
+            "registerReview"
           ]
         }
       ]
@@ -124,7 +103,7 @@
       "to": "topology-query-topo-query-entry",
       "layer": "data",
       "direction": "roundtrip",
-      "label": "查询仓库或任务工作树拓扑、覆盖缺口与外部依赖"
+      "label": "查询仓库或任务工作树的拓扑、四象限债务与外部依赖"
     },
     {
       "id": "mcp-mcp-wait-tool->task-manager-manager-wait@data",

@@ -9,10 +9,7 @@
         {
           "path": "internal/web/topology.go",
           "symbols": [
-            "registerTopology",
-            "queryInt",
-            "writeTopologyJSON",
-            "writeTopologyError"
+            "registerTopology"
           ]
         }
       ]

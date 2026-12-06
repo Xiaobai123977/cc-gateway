@@ -3,13 +3,13 @@ package gate
 import (
 	"errors"
 
-	"cc-gateway/internal/runner"
+	"cc-gateway/internal/textutil"
 	"cc-gateway/internal/topology"
 )
 
 func (r *Report) checkTopology(candidate, original *topology.Topology, err error) {
 	hard := func(message string) {
-		message = runner.Clip(message, 512)
+		message = textutil.Clip(message, 512)
 		r.TopologyErrors = append(r.TopologyErrors, message)
 		r.HardErrors = append(r.HardErrors, message)
 	}

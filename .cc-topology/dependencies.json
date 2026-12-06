@@ -7,9 +7,6 @@
       "version": "1.25.0",
       "phase": "runtime",
       "manifest": "go.mod",
-      "consumers": [
-        "gateway"
-      ],
       "probeability": "local",
       "note": "go.mod 的 go 指令声明的最低 Go 版本；构建与验收需要本机 Go 工具链，发布二进制静态链接。"
     },
@@ -187,7 +184,7 @@
         "worker-cli"
       ],
       "probeability": "local",
-      "note": "当前子任务轮次 ID，由任务轮次注入；清单不记录具体值。"
+      "note": "网关注入当前任务 ID。回环令牌另按运行轮次签发。"
     },
     {
       "id": "env-cc-gateway-worker-token",
@@ -209,7 +206,7 @@
         "worker-cli"
       ],
       "probeability": "local",
-      "note": "网关可执行文件路径，供子任务 worker CLI 与编辑 Hook 调用；值由网关注入。"
+      "note": "网关注入可执行文件路径，供子任务的 worker topology 和 worker submit 使用。"
     }
   ]
 }

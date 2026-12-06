@@ -66,7 +66,7 @@ func (m *Manager) TopologyOverview(ctx context.Context, dir string) (topology.Ov
 			regular = append(regular, file)
 		}
 	}
-	return index.Overview(regular), nil
+	return index.Overview(regular, topology.LoadProbeDocument(target.root)), nil
 }
 
 func (m *Manager) QueryTopology(ctx context.Context, options topology.QueryOptions) (TopologyQueryResult, error) {

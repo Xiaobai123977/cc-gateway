@@ -156,7 +156,7 @@ func TestRepositoryTopologies(t *testing.T) {
 				t.Fatal(err)
 			}
 			index := NewIndex(tree)
-			level := index.Overview(nil)
+			level := index.Overview(nil, ProbeDocument{})
 			if len(level.Nodes) == 0 || len(level.Edges) == 0 {
 				t.Fatalf("overview: %+v", level)
 			}
@@ -170,7 +170,7 @@ func TestRepositoryTopologies(t *testing.T) {
 	}
 }
 
-func TestTaskContextFoldsAnchorDetailsBeforeDroppingScope(t *testing.T) {
+func TestTaskContextFoldsAnchorDetailsBeforeDroppingRelatedContext(t *testing.T) {
 	root := t.TempDir()
 	layoutFile(t, root, DirJSONFile, `{"nodes":[{"id":"parent","name":"Parent"},{"id":"peer","name":"Peer"}]}`)
 	layoutFile(t, root, LeavesDir+"/parent.json", `{"parent":"parent","nodes":[{"id":"child","name":"Child"}],"edges":[{"from":"child","to":"neighbor"}]}`)
@@ -191,14 +191,15 @@ func TestTaskContextFoldsAnchorDetailsBeforeDroppingScope(t *testing.T) {
 		if err != nil || !trimmed || len(prompt) > budget || !strings.HasPrefix(prompt, taskContextHeader) {
 			t.Fatalf("context for %v: %d bytes, trimmed=%v, err=%v", ids, len(prompt), trimmed, err)
 		}
+		if strings.Contains(prompt, `"allowed_paths"`) || strings.Contains(prompt, `"other_shards"`) {
+			t.Fatal("navigation context contains obsolete scope fields")
+		}
 		var view Contract
 		if err := json.NewDecoder(strings.NewReader(strings.TrimPrefix(prompt, taskContextHeader))).Decode(&view); err != nil {
 			t.Fatal(err)
 		}
 		if len(view.Edges) != 1 || len(view.Neighbors) != 1 || view.Neighbors[0].ID != "neighbor" ||
-			!slices.Equal(view.AllowedPaths, contract.AllowedPaths) || !slices.Contains(view.AllowedPaths, "src/child.go") ||
 			!slices.Equal(view.TopologyPaths, contract.TopologyPaths) || len(view.TopologyPaths) == 0 ||
-			!slices.Equal(view.OtherShards, []string{LeavesDir + "/parent-extra.json"}) ||
 			len(view.Dependencies) != 1 || view.Dependencies[0].ID != "go" || view.Dependencies[0].Note != "" {
 			t.Fatalf("middle tier lost contract context: %+v", view)
 		}

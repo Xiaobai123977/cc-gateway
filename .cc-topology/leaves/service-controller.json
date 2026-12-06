@@ -10,9 +10,7 @@
           "path": "cmd/cc-gateway/service.go",
           "symbols": [
             "serviceOptions",
-            "openBrowser",
-            "serve",
-            "listenGateway"
+            "serve"
           ]
         }
       ]
@@ -31,7 +29,6 @@
         {
           "path": "internal/tray/open_windows.go",
           "symbols": [
-            "shellExecute",
             "OpenURL"
           ]
         },

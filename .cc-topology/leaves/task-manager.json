@@ -10,20 +10,12 @@
           "path": "internal/manager/manager.go",
           "symbols": [
             "Status",
-            "Status.Active",
             "Snapshot",
             "Event",
             "WaitResult",
-            "WaitTask",
             "Inspection",
             "StartRequest",
             "Executor",
-            "Queued",
-            "Running",
-            "Idle",
-            "Aborted",
-            "Failed",
-            "action",
             "round",
             "task"
           ]
@@ -42,54 +34,37 @@
             "New",
             "Manager.Start",
             "Manager.Continue",
-            "Manager.begin",
-            "Manager.execute",
             "Manager.Close",
-            "Manager.Interrupt",
-            "workdirKey",
-            "turns",
-            "validatePrompt",
-            "Manager.find"
+            "Manager.Interrupt"
           ]
         }
       ]
     },
     {
       "id": "task-manager-manager-wait",
-      "name": "Manager.Wait / WaitDiffStat",
+      "name": "Manager.Wait",
       "kind": "symbol",
       "code_anchors": [
         {
           "path": "internal/manager/manager.go",
           "symbols": [
-            "Manager.Wait",
-            "Snapshot.clone",
-            "task.snapshot",
-            "task.waitResult",
-            "WaitTaskLimit"
+            "Manager.Wait"
           ]
         }
       ]
     },
     {
       "id": "task-manager-manager-events",
-      "name": "Manager.onEvent / Inspect / List",
+      "name": "任务事件、列表与详情",
       "kind": "symbol",
       "code_anchors": [
         {
           "path": "internal/manager/manager.go",
           "symbols": [
             "Manager.onEvent",
-            "Manager.transition",
-            "Manager.record",
-            "Manager.broadcast",
             "Manager.Changes",
             "Manager.List",
-            "Manager.Inspect",
-            "ring",
-            "ring.add",
-            "ring.tail",
-            "EventLimit"
+            "Manager.Inspect"
           ]
         }
       ]
@@ -102,7 +77,7 @@
       "to": "claude-runner-runner-cli",
       "layer": "data",
       "direction": "roundtrip",
-      "label": "执行任务轮次，传递回环凭据和 Hook 设置"
+      "label": "启动 Claude Code 轮次并传递回环凭据"
     },
     {
       "id": "task-manager->task-history@data#38",
@@ -134,15 +109,7 @@
       "to": "worker-review-worker-protocol",
       "layer": "control",
       "direction": "roundtrip",
-      "label": "生成工作协议与临时权限配置"
-    },
-    {
-      "id": "task-manager-manager-wait->git-worktree-worktree-diff@data",
-      "from": "task-manager-manager-wait",
-      "to": "git-worktree-worktree-diff",
-      "layer": "data",
-      "direction": "roundtrip",
-      "label": "读取完成轮次的工作树差异摘要"
+      "label": "生成子任务回环协议"
     }
   ]
 }

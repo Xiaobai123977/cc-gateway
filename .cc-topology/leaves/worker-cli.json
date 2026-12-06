@@ -35,8 +35,7 @@
         {
           "path": "cmd/cc-gateway/worker.go",
           "symbols": [
-            "printSubmitFindings",
-            "diagnosticTail"
+            "printSubmitFindings"
           ]
         }
       ]
@@ -90,7 +89,7 @@
       "to": "worker-review-worker-submit",
       "layer": "control",
       "direction": "roundtrip",
-      "label": "转交范围检查、理由登记和提交",
+      "label": "按轮次令牌转交工作树交差",
       "response": "诊断与提交摘要"
     },
     {

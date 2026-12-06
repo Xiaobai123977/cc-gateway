@@ -7,7 +7,8 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
+
+	"cc-gateway/internal/textutil"
 )
 
 type Kind string
@@ -42,18 +43,6 @@ type Event struct {
 }
 
 const ResultLimit = 4096
-
-// Clip bounds text by UTF-8 bytes, preserving complete characters.
-func Clip(s string, limit int) string {
-	if len(s) <= limit {
-		return s
-	}
-	i := limit - len("...")
-	for i > 0 && !utf8.RuneStart(s[i]) {
-		i--
-	}
-	return s[:i] + "..."
-}
 
 type block struct {
 	Type      string
@@ -129,7 +118,7 @@ func (b *fragmentBatch) add(kind Kind, index int, value string) {
 	if value == "" {
 		return
 	}
-	value = Clip(value, fragmentLimit)
+	value = textutil.Clip(value, fragmentLimit)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.text.Len() > 0 && (b.kind != kind || b.index != index || b.text.Len()+len(value) > fragmentLimit) {
@@ -198,13 +187,13 @@ func Parse(input io.Reader, emit func(Event)) error {
 		var msg envelope
 		if err := json.Unmarshal(scanner.Bytes(), &msg); err != nil {
 			fragments.flush()
-			emit(Event{Kind: Error, Summary: Clip("Invalid Claude JSON: "+err.Error(), 240)})
+			emit(Event{Kind: Error, Summary: textutil.Clip("Invalid Claude JSON: "+err.Error(), 240)})
 			continue
 		}
 		if msg.SessionID != "" && msg.SessionID != sessionID &&
 			(msg.Type == "result" || msg.Type == "system" && msg.Subtype == "init") {
 			fragments.flush()
-			sessionID = Clip(msg.SessionID, 128)
+			sessionID = textutil.Clip(msg.SessionID, 128)
 			emit(Event{Kind: Session, SessionID: sessionID, Summary: "Session captured"})
 		}
 		switch msg.Type {
@@ -291,7 +280,7 @@ func Parse(input io.Reader, emit func(Event)) error {
 				}
 			}
 			emit(Event{
-				Kind: Result, Summary: Clip(summary, ResultLimit), Failed: failed,
+				Kind: Result, Summary: textutil.Clip(summary, ResultLimit), Failed: failed,
 				Stats: Stats{Turns: msg.Turns, CostUSD: msg.Cost, DurationMS: msg.Duration},
 			})
 		case "system":
@@ -301,7 +290,7 @@ func Parse(input io.Reader, emit func(Event)) error {
 				if notice := strings.TrimSpace(msg.Message.notice); notice != "" {
 					summary += ": " + notice
 				}
-				emit(Event{Kind: Error, Summary: Clip(summary, 240)})
+				emit(Event{Kind: Error, Summary: textutil.Clip(summary, 240)})
 			}
 		}
 	}
@@ -310,7 +299,7 @@ func Parse(input io.Reader, emit func(Event)) error {
 
 func emitFragment(kind Kind, value string, emit func(Event)) {
 	if value != "" {
-		emit(Event{Kind: kind, Summary: Clip(value, 360)})
+		emit(Event{Kind: kind, Summary: textutil.Clip(value, 360)})
 	}
 }
 
@@ -328,10 +317,10 @@ func emitTool(item block, seen map[string]string, emit func(Event)) {
 		Description string
 	}
 	_ = json.Unmarshal(item.Input, &args)
-	label := Clip(item.Name, 72)
+	label := textutil.Clip(item.Name, 72)
 	for _, target := range []string{args.FilePath, args.Command, args.Path, args.Pattern, args.Query, args.URL, args.Description} {
 		if target != "" {
-			label = Clip(label+" "+strings.Join(strings.Fields(target), " "), 240)
+			label = textutil.Clip(label+" "+strings.Join(strings.Fields(target), " "), 240)
 			break
 		}
 	}

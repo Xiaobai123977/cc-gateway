@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"cc-gateway/internal/manager"
-	"cc-gateway/internal/runner"
+	"cc-gateway/internal/textutil"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -166,12 +166,12 @@ func wait(ctx context.Context, tasks *manager.Manager, req *sdk.CallToolRequest,
 	}
 	out := waitResult{ID: result.ID, Status: result.Status, TimedOut: result.TimedOut, OtherTasks: result.OtherTasks, FilesRead: result.FilesRead}
 	for i := range out.OtherTasks {
-		out.OtherTasks[i].CurrentTool = runner.Clip(out.OtherTasks[i].CurrentTool, 120)
+		out.OtherTasks[i].CurrentTool = textutil.Clip(out.OtherTasks[i].CurrentTool, 120)
 	}
 	if result.TimedOut || args.Peek {
-		out.Phase, out.CurrentTool = result.Phase, runner.Clip(result.CurrentTool, 120)
+		out.Phase, out.CurrentTool = result.Phase, textutil.Clip(result.CurrentTool, 120)
 		for _, action := range result.RecentActions {
-			out.RecentActions = append(out.RecentActions, runner.Clip(action, 120))
+			out.RecentActions = append(out.RecentActions, textutil.Clip(action, 120))
 		}
 	}
 	if result.TimedOut {
@@ -179,7 +179,7 @@ func wait(ctx context.Context, tasks *manager.Manager, req *sdk.CallToolRequest,
 	}
 	out.WorktreePath = result.WorktreePath
 	if result.Error != "" {
-		out.Summary = runner.Clip(result.Error, 500)
+		out.Summary = textutil.Clip(result.Error, 500)
 	}
 	if result.WorktreePath != "" || result.Submission != nil {
 		submitted := result.Submitted
@@ -190,7 +190,7 @@ func wait(ctx context.Context, tasks *manager.Manager, req *sdk.CallToolRequest,
 		}
 	}
 	if out.Summary == "" && (out.Submitted == nil || !*out.Submitted || result.Status == manager.Failed) {
-		out.Summary = runner.Clip(result.FinalResult, 800)
+		out.Summary = textutil.Clip(result.FinalResult, 800)
 	}
 	return out, nil
 }
@@ -242,7 +242,7 @@ func add[In, Out any](s *sdk.Server, name, description string, invoke func(conte
 	sdk.AddTool(s, &sdk.Tool{Name: name, Description: description}, func(ctx context.Context, req *sdk.CallToolRequest, in In) (*sdk.CallToolResult, any, error) {
 		out, err := invoke(ctx, req, in)
 		if err != nil {
-			data, _ := json.Marshal(map[string]string{"error": runner.Clip(err.Error(), 512)})
+			data, _ := json.Marshal(map[string]string{"error": textutil.Clip(err.Error(), 512)})
 			return &sdk.CallToolResult{IsError: true, StructuredContent: json.RawMessage(data),
 				Content: []sdk.Content{&sdk.TextContent{Text: string(data)}}}, nil, nil
 		}

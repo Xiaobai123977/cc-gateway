@@ -11,8 +11,6 @@
           "symbols": [
             "Manager.prepareWorkspace",
             "Manager.trackedTopology",
-            "commitTopologyKey",
-            "commitTopologyEntry",
             "commitTopologyCache"
           ]
         }
@@ -26,12 +24,8 @@
         {
           "path": "internal/manager/review.go",
           "symbols": [
-            "Manager.reviewTask",
-            "Manager.claimReview",
-            "Manager.finishReview",
             "Manager.review",
-            "Manager.saveReview",
-            "reviewStatus"
+            "Manager.saveReview"
           ]
         }
       ]
@@ -49,10 +43,7 @@
             "MergeOptions",
             "Manager.checkIsolated",
             "Manager.finalReview",
-            "mergeReview",
-            "Manager.markCleaned",
-            "Manager.Cleanup",
-            "ReusedVerification"
+            "Manager.Cleanup"
           ]
         }
       ]
@@ -67,14 +58,8 @@
           "symbols": [
             "VerifyOptions",
             "Manager.Verify",
-            "Manager.reviewContext",
-            "Manager.runGate",
-            "Manager.publishVerification",
-            "Manager.checkTree",
             "Manager.OpenVerifyLog",
-            "Manager.VerifyLogPath",
-            "Manager.runVerification",
-            "preparePlan"
+            "Manager.runVerification"
           ]
         }
       ]
@@ -89,8 +74,6 @@
           "symbols": [
             "taskTree",
             "Manager.reviewTree",
-            "Manager.checkReviewTree",
-            "directoryState",
             "scanDirectory"
           ]
         }
@@ -104,7 +87,6 @@
         {
           "path": "internal/manager/debt.go",
           "symbols": [
-            "commitDebtEntry",
             "commitDebtCache",
             "Manager.commitDebt"
           ]

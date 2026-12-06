@@ -17,7 +17,7 @@ description: 通过 cc-gateway 的 MCP 派发 Claude Code 隔离任务，维护 
 ## 维护 JSON 分片拓扑
 
 - 在 `.cc-topology/topology.json` 写一二级架构骨架、根级验收和外围路径。模块节点用稳定的全局唯一 ID、清晰名称和一句职责说明。
-- 在 `.cc-topology/leaves/*.json` 用 `parent` 指向骨架模块。文件或符号叶子用语义名称。精确的 `code_anchors` 使用仓库相对路径和真实 `symbols`，当前源码行区间由节点详情和反查实时计算。
+- 在 `.cc-topology/leaves/*.json` 用 `parent` 指向骨架模块。文件或符号叶子用语义名称。`code_anchors` 使用仓库相对路径，`symbols` 选取阅读入口、核心类型和关键内部边界。节点详情和反查实时计算源码行区间。
 - 真实叶子之间的调用边写在分片中，骨架的 `edges` 保持空数组。双向请求与返回使用 `direction: "roundtrip"`。
 - 用 `auxiliary_paths` 登记外围文件。遇到重复归属、断锚点和不可达文件时，用 `coverage` 分页核对。四象限可用 `quadrant` 选择，也可用 `all` 看全部债务。
 - 在 `.cc-topology/dependencies.json` 记录直接运行前提、消费者和清单路径。用 `mode="deps"` 查询。实测结果按节点 ID 写入 `.cc-topology/probe.json` 的 `nodes`，说明证据和实测边界。

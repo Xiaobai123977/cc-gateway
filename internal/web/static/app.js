@@ -126,7 +126,9 @@ function renderGraph(data) {
   const card = (node) => {
     const button = element("button", null, "module");
     button.setAttribute("aria-pressed", false);
-    button.append(element("strong", node.name), element("span", node.owned_files + " 个归属文件", "muted"));
+    const counts = [node.owned_files + " 个归属文件"];
+    if (node.probes?.length) counts.push(node.probes.length + " 条实测记录");
+    button.append(element("strong", node.name), element("span", counts.join(" · "), "muted"));
     button.addEventListener("click", () => selectModule(node));
     boxes.set(node.id, button);
     return button;
@@ -141,7 +143,8 @@ function renderGraph(data) {
   byId("graph-scroll").hidden = !roots.length;
   byId("graph-empty").hidden = Boolean(roots.length);
   byId("graph-empty").textContent = "没有一二级模块";
-  byId("graph-count").textContent = data.nodes.length + " 个模块 · " + data.edges.length + " 组连线";
+  byId("graph-count").textContent = [data.nodes.length + " 个模块", data.edges.length + " 组连线",
+    data.probe_count + " 条实测记录"].join(" · ");
   drawEdges();
 }
 
@@ -194,7 +197,9 @@ function selectModule(node) {
     moduleDetail.replaceChildren(element("h3", node.name), element("p", detail.summary || node.summary || "暂无职责说明"),
       element("p", node.owned_files + " 个归属文件", "detail-line muted"));
     sectionList(moduleDetail, "约束", detail.constraints || []);
-    sectionList(moduleDetail, "实测台账", detail.probe ? [detail.probe.note] : ["暂无实测记录"]);
+    const probes = (node.probes || []).map((probe) =>
+      [probe.name, probe.status === "probed" ? "已实测" : "受限", probe.note].join(" · "));
+    sectionList(moduleDetail, "实测台账", probes.length ? probes : ["暂无实测记录"]);
     sectionList(moduleDetail, "外部依赖", (detail.dependencies || []).map((dep) => [dep.name, dep.version, dep.note].filter(Boolean).join(" · ")));
     const names = new Map(graphData.nodes.map((item) => [item.id, item.name]));
     sectionList(moduleDetail, "模块连线", graphData.edges.filter((edge) => edge.from === node.id || edge.to === node.id)
@@ -253,8 +258,8 @@ function renderTasks() {
     const badge = element("span", states[status] || status, "state");
     badge.dataset.status = status;
     button.setAttribute("aria-pressed", selectedTask === task.task_id);
-    button.append(element("strong", task.title || task.task_id), badge,
-      element("small", (task.files_read || 0) + " 个读取文件 · " + (task.touched_modules || []).join("、")));
+    const activity = [(task.files_read || 0) + " 个读取文件", (task.touched_modules || []).join("、")];
+    button.append(element("strong", task.title || task.task_id), badge, element("small", activity.filter(Boolean).join(" · ")));
     button.addEventListener("click", () => { selectedTask = task.task_id; taskRevision = -1; renderTasks(); });
     buttons.push(button);
   }

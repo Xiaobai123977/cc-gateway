@@ -15,17 +15,13 @@
         {
           "path": "internal/subprocess/tree_unix.go",
           "symbols": [
-            "Shell",
-            "startTree"
+            "Shell"
           ]
         },
         {
           "path": "internal/subprocess/tree_windows.go",
           "symbols": [
-            "Shell",
-            "startTree",
-            "attachAndResume",
-            "resumeThread"
+            "Shell"
           ]
         },
         {
@@ -38,6 +34,19 @@
           "path": "internal/subprocess/window_other.go",
           "symbols": [
             "HideWindow"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "subprocess-utf8-clip",
+      "name": "UTF-8 文本裁剪",
+      "kind": "symbol",
+      "code_anchors": [
+        {
+          "path": "internal/textutil/clip.go",
+          "symbols": [
+            "Clip"
           ]
         }
       ]

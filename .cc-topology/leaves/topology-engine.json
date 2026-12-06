@@ -10,34 +10,21 @@
           "path": "internal/topology/model.go",
           "symbols": [
             "Topology",
-            "ProbeSpec.Valid",
             "Node",
             "Edge",
             "Anchor",
             "Contract",
-            "Contract.Clone",
-            "cloneContractNode",
-            "cloneMetadata",
             "ProbeSpec",
             "NodeRef",
-            "Dir",
-            "DirJSONFile",
-            "DirDepsJSONFile",
-            "LeavesDir",
-            "DirProbeJSONFile",
             "LeafShard",
             "DependencyDocument",
-            "Dependency",
-            "externalRef"
+            "Dependency"
           ]
         },
         {
           "path": "internal/topology/topology.go",
           "symbols": [
-            "Topology.index",
-            "Topology.Node",
-            "blank",
-            "brief"
+            "Topology.Node"
           ]
         },
         {
@@ -58,38 +45,16 @@
         {
           "path": "internal/topology/topology.go",
           "symbols": [
-            "decodeFile",
             "Topology.Validate",
-            "Topology.validateStructure",
-            "Edge.withDefaults",
-            "CompilePath",
-            "SizeLimit",
-            "MaxDepth",
-            "MaxNodes",
-            "ErrMissing"
+            "CompilePath"
           ]
         },
         {
           "path": "internal/topology/layout.go",
           "symbols": [
             "Load",
-            "IsFile",
-            "IsDepsFile",
-            "IsProbeFile",
-            "TotalSizeLimit",
-            "MaxShards",
-            "IsShardFile",
-            "IsTopologyPath",
             "FileSource",
-            "diskSource",
-            "diskSource.ReadFile",
-            "diskSource.ListDir",
-            "topologyDocuments",
-            "snapshotTopology",
-            "ReadSource",
-            "topologyDocuments.assemble",
-            "Topology.recordSources",
-            "Topology.loadDependencies"
+            "ReadSource"
           ]
         }
       ]
@@ -102,21 +67,7 @@
         {
           "path": "internal/topology/dependencies.go",
           "symbols": [
-            "MaxDependencies",
-            "dependencyKinds",
-            "dependencyPhases",
-            "dependencyProbeabilities",
-            "dependencyKindRank",
-            "dependencyPlatform",
-            "Dependency.validate",
-            "hasControl",
-            "Topology.validateDependencies",
-            "Topology.validateDependencyConsumers",
-            "dependencyKindOrder",
-            "compareDependencies",
-            "sortedDependencies",
-            "Topology.dependenciesFor",
-            "Topology.allDependencies"
+            "Topology.dependenciesFor"
           ]
         }
       ]

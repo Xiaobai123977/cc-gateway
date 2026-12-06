@@ -9,7 +9,6 @@
         {
           "path": "cmd/cc-gateway/main.go",
           "symbols": [
-            "defaultAddr",
             "main",
             "run"
           ]

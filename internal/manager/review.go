@@ -10,7 +10,7 @@ import (
 	"sync"
 
 	"cc-gateway/internal/gate"
-	"cc-gateway/internal/runner"
+	"cc-gateway/internal/textutil"
 	"cc-gateway/internal/topology"
 	"cc-gateway/internal/worktree"
 )
@@ -137,7 +137,7 @@ func (m *Manager) prepareWorkspace(ctx context.Context, t *task, req StartReques
 			prompt = "Use worker topology to locate the bound nodes before editing."
 		}
 		t.ContextTrimmed = trimmed
-		t.systemPrompt = strings.TrimSpace(runner.Clip(t.systemPrompt, max(3, (16<<10)-len(prompt)-len(protocol)-4)) + "\n\n" + prompt)
+		t.systemPrompt = strings.TrimSpace(textutil.Clip(t.systemPrompt, max(3, (16<<10)-len(prompt)-len(protocol)-4)) + "\n\n" + prompt)
 		t.contract = &contract
 	}
 	if workerEnabled {

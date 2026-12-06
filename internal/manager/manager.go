@@ -18,6 +18,7 @@ import (
 
 	"cc-gateway/internal/gate"
 	"cc-gateway/internal/runner"
+	"cc-gateway/internal/textutil"
 	"cc-gateway/internal/topology"
 	"cc-gateway/internal/worktree"
 )
@@ -278,7 +279,7 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (Snapshot, error)
 	}
 
 	t := &task{
-		Snapshot: Snapshot{ID: hex.EncodeToString(token[:]), Title: runner.Clip(title, 120), Workdir: path, CreatedAt: time.Now(), NodeIDs: ids},
+		Snapshot: Snapshot{ID: hex.EncodeToString(token[:]), Title: textutil.Clip(title, 120), Workdir: path, CreatedAt: time.Now(), NodeIDs: ids},
 		key:      workdirKey(path), permissionMode: mode, maxTurns: maxTurns, systemPrompt: req.SystemPrompt,
 	}
 	if len(ids) != 0 {
@@ -407,7 +408,7 @@ func (m *Manager) begin(t *task, prompt string, status Status) {
 		PermissionMode: t.permissionMode, MaxTurns: t.maxTurns, SystemPrompt: t.systemPrompt}
 	if m.workerURL != "" {
 		protocol := workerProtocol()
-		req.SystemPrompt = strings.TrimSpace(runner.Clip(req.SystemPrompt, (16<<10)-len(protocol)-2) + "\n\n" + protocol)
+		req.SystemPrompt = strings.TrimSpace(textutil.Clip(req.SystemPrompt, (16<<10)-len(protocol)-2) + "\n\n" + protocol)
 		r.workerToken = rand.Text()
 		req.WorkerURL, req.WorkerID, req.WorkerBin, req.WorkerToken = m.workerURL, t.ID, m.workerBin, r.workerToken
 	}
@@ -456,12 +457,12 @@ func (m *Manager) execute(ctx context.Context, t *task, r *round, req runner.Req
 	case r.interrupted:
 		t.Status = Aborted
 	case r.resultFailed:
-		t.Status, t.Error = Failed, runner.Clip(t.FinalResult, 512)
+		t.Status, t.Error = Failed, textutil.Clip(t.FinalResult, 512)
 		if t.Error == "" {
 			t.Error = "Claude returned an error result"
 		}
 	case err != nil:
-		t.Status, t.Error = Failed, runner.Clip(err.Error(), 512)
+		t.Status, t.Error = Failed, textutil.Clip(err.Error(), 512)
 	case !r.resultSeen:
 		t.Status, t.Error = Failed, "Claude exited without a result"
 	}
@@ -538,7 +539,7 @@ func (m *Manager) onEvent(t *task, r *round, e runner.Event) {
 		if r.interrupted {
 			e.Summary = "Claude Code stopped"
 		} else {
-			t.FinalResult = runner.Clip(e.Summary, runner.ResultLimit)
+			t.FinalResult = textutil.Clip(e.Summary, runner.ResultLimit)
 		}
 	}
 	if t.Status == Running {

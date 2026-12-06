@@ -13,12 +13,8 @@
             "DebtEntry",
             "DebtDelta",
             "FileReachability",
-            "debtAnchor",
             "ScanDebt",
             "ScanCommitDebt",
-            "scanDebt",
-            "debtModule",
-            "ignoredDirectory",
             "Report.applyDebt"
           ]
         }
@@ -32,11 +28,7 @@
         {
           "path": "internal/gate/paths.go",
           "symbols": [
-            "pathBindings",
-            "newPathBindings",
-            "pathBindings.add",
-            "pathBindings.matching",
-            "globBinding"
+            "pathBindings"
           ]
         }
       ]
@@ -63,9 +55,7 @@
           "path": "internal/gate/scan.go",
           "symbols": [
             "readTree",
-            "diskTree",
-            "diskTree.Lstat",
-            "diskTree.ReadFile"
+            "diskTree"
           ]
         }
       ]
@@ -78,23 +68,10 @@
         {
           "path": "internal/gate/reachability.go",
           "symbols": [
-            "scannedGoFile",
             "referenceGraph",
-            "newReferenceGraph",
-            "isReachabilityFile",
-            "graphReads",
-            "naturalEntry",
-            "referenceGraph.add",
-            "byteStrings",
             "referenceGraph.reachable",
             "linkGoFiles",
-            "textReferences",
-            "jsModuleRef",
-            "pythonImport",
-            "rustModule",
-            "htmlResource",
-            "goEmbed",
-            "receiverType"
+            "textReferences"
           ]
         }
       ]

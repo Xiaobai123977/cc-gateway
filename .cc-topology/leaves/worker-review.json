@@ -24,10 +24,7 @@
           "path": "internal/manager/worker.go",
           "symbols": [
             "Submission",
-            "Submission.clone",
-            "Manager.workerTask",
             "ErrWorkerAccess",
-            "task.invalidateSubmission",
             "Manager.SubmitWorker"
           ]
         }
@@ -56,6 +53,13 @@
       "layer": "control",
       "direction": "roundtrip",
       "label": "在最新基准上质检合并候选树"
+    },
+    {
+      "from": "worker-review-worker-submit",
+      "to": "git-worktree-worktree-diff",
+      "layer": "data",
+      "direction": "roundtrip",
+      "label": "生成有界的交差差异摘要"
     }
   ]
 }

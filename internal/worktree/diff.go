@@ -15,7 +15,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"cc-gateway/internal/runner"
+	"cc-gateway/internal/textutil"
 )
 
 func exclusions(links []string) []string {
@@ -155,7 +155,7 @@ func (g *Git) DiffStat(ctx context.Context, w Workspace) string {
 	if untracked.data.Len() != 0 {
 		_, _ = io.WriteString(out, "Untracked files:\n"+untracked.data.String())
 	}
-	return runner.Clip(strings.TrimRight(strings.ToValidUTF8(out.data.String(), "?"), "\r\n"), limit)
+	return textutil.Clip(strings.TrimRight(strings.ToValidUTF8(out.data.String(), "?"), "\r\n"), limit)
 }
 
 func (g *Git) Diff(ctx context.Context, w Workspace) (Diff, error) {

@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	"cc-gateway/internal/gate"
-	"cc-gateway/internal/runner"
+	"cc-gateway/internal/textutil"
 	"cc-gateway/internal/topology"
 	"cc-gateway/internal/worktree"
 )
@@ -35,7 +35,7 @@ func preparePlan(report *gate.Report, original, candidate *topology.Topology, id
 		}
 	}
 	if err != nil {
-		report.HardErrors = append(report.HardErrors, runner.Clip("Invalid verification plan: "+err.Error(), 512))
+		report.HardErrors = append(report.HardErrors, textutil.Clip("Invalid verification plan: "+err.Error(), 512))
 		report.UpdateStatus()
 		return nil
 	}
@@ -193,7 +193,7 @@ func (m *Manager) runVerification(ctx context.Context, t *task, target taskTree,
 	}
 	if err != nil {
 		report.VerifyStatus = "failed"
-		report.VerifyError = runner.Clip(err.Error(), 512)
+		report.VerifyError = textutil.Clip(err.Error(), 512)
 	}
 	report.UpdateStatus()
 	return report, err

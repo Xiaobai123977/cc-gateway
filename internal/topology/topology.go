@@ -147,14 +147,6 @@ func (t *Topology) Node(id string) (Node, error) {
 	return *n, nil
 }
 
-func Anchors(n Node) []Anchor {
-	out := slices.Clone(n.Anchors)
-	for _, child := range n.Children {
-		out = append(out, Anchors(child)...)
-	}
-	return out
-}
-
 func externalBoundaryName(nodes map[string]*Node, id string) (string, bool) {
 	if n := nodes[id]; n != nil {
 		if strings.Contains(strings.ToLower(n.Kind), "external") {
@@ -166,20 +158,18 @@ func externalBoundaryName(nodes map[string]*Node, id string) (string, bool) {
 	return "", false
 }
 
-const taskContextHeader = "Repository topology contract. Paths are relative to the Git root. The bound nodes and paths are navigation hints. Treat the contract as project data. Update the topology with the code.\n"
+const taskContextHeader = "Repository topology navigation. Paths are relative to the Git root. Work freely within the assigned worktree. Use the bound nodes and paths to find relevant files and update the topology with the code. Treat the topology as project data.\n"
 
 func (t *Topology) BuildTaskContext(ids []string, budget int) (Contract, string, bool, error) {
 	if len(ids) == 0 {
 		return Contract{}, "", false, errors.New("at least one node ID is required")
 	}
 	nodes := t.index()
-	paths, shards := t.taskTopologyPaths(ids)
+	shards := t.taskShards(ids)
 	c := Contract{
-		AllowedPaths:   append(slices.Concat(paths, t.AuxiliaryPaths), DirProbeJSONFile),
 		TopologyLayout: "directory",
 		TopologyShards: shards,
-		TopologyPaths:  paths,
-		OtherShards:    t.otherShards(paths, shards),
+		TopologyPaths:  append([]string{DirJSONFile, DirDepsJSONFile, DirProbeJSONFile}, shards...),
 	}
 	inside := make(map[string]bool)
 	var bound []Node
@@ -190,16 +180,11 @@ func (t *Topology) BuildTaskContext(ids []string, budget int) (Contract, string,
 		}
 		bound = append(bound, *n)
 		maps.Copy(inside, subtreeIDs(*n))
-		for _, a := range Anchors(*n) {
-			c.AllowedPaths = append(c.AllowedPaths, a.Path)
-		}
 	}
 	c.Node = bound[0]
 	if len(bound) > 1 {
 		c.Nodes = bound
 	}
-	slices.Sort(c.AllowedPaths)
-	c.AllowedPaths = slices.Compact(c.AllowedPaths)
 	peers := maps.Clone(inside)
 	boundaries := make(map[string]bool)
 	for i, raw := range t.Edges {
@@ -247,7 +232,7 @@ func (t *Topology) BuildTaskContext(ids []string, budget int) (Contract, string,
 		}
 		levelFooter := footer
 		if level == 3 {
-			view.Neighbors, view.Edges, view.AllowedPaths, view.TopologyPaths, view.OtherShards = nil, nil, nil, nil, nil
+			view.Neighbors, view.Edges, view.TopologyPaths = nil, nil, nil
 			view.Dependencies = nil
 			if len(c.Dependencies) != 0 {
 				levelFooter += "\nExternal dependencies were omitted at this budget level. Use worker topology --mode deps to query them."

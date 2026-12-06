@@ -15,8 +15,7 @@
             "Change",
             "MergeResult",
             "MergedFile",
-            "MergedTree",
-            "MergeResult.Clone"
+            "MergedTree"
           ]
         }
       ]
@@ -30,37 +29,11 @@
           "path": "internal/worktree/git.go",
           "symbols": [
             "Git",
-            "Git.Lock",
-            "command",
-            "run",
-            "runWithInput",
-            "line",
-            "fields",
-            "baseRef",
             "Git.Detect",
-            "Git.MainRoot",
-            "Git.ResolveCommit",
-            "TopologyFiles",
-            "TopologyFiles.ReadFile",
-            "TopologyFiles.ListDir",
-            "topologyBlob",
             "Git.ReadTopology",
-            "readTopologyBlobs",
-            "decodeTopologyBlobs",
-            "taskID",
             "Git.Create",
-            "within",
-            "link",
-            "samePath",
             "Git.CheckoutRoot",
-            "capped",
-            "capped.Write",
-            "stream",
-            "Git.Cleanup",
-            "managedDirectory",
-            "removeCheckoutResidue",
-            "checkCleanupStatus",
-            "Workspace.hasSharedLink"
+            "Git.Cleanup"
           ]
         }
       ]
@@ -73,22 +46,12 @@
         {
           "path": "internal/worktree/diff.go",
           "symbols": [
-            "exclusions",
-            "stageSnapshot",
-            "snapshotIndex",
             "Git.SnapshotFingerprint",
             "Git.SnapshotFiles",
             "Git.TopologyFiles",
-            "diffBase",
             "Git.DiffStat",
             "Git.Diff",
-            "linkedChange",
-            "checkPaths",
-            "previewMerge",
-            "patch",
-            "Git.ChangedFiles",
-            "linkStaysWithin",
-            "validLinkTarget"
+            "Git.ChangedFiles"
           ]
         }
       ]
@@ -102,21 +65,10 @@
           "path": "internal/worktree/merge.go",
           "symbols": [
             "Workspace.Check",
-            "Workspace.head",
             "Git.CommitSnapshot",
-            "runWithIdentity",
             "Git.PrepareMerge",
             "Git.PublishMerge",
             "MergeCandidate",
-            "MergeCandidate.Close",
-            "ErrMergeChanged",
-            "publishRef",
-            "candidateCheckout",
-            "mergeCandidate",
-            "mergeFileLimit",
-            "mergedFiles",
-            "cleanCheckout",
-            "mergeCheckout",
             "Git.CheckCandidatePaths"
           ]
         }
@@ -131,13 +83,7 @@
           "path": "internal/worktree/commit_tree.go",
           "symbols": [
             "CommitTree",
-            "commitEntry",
-            "CommitTree.Files",
-            "CommitTree.ListDir",
-            "CommitTree.Lstat",
             "CommitTree.ReadFile",
-            "CommitTree.startBatch",
-            "CommitTree.Close",
             "Git.OpenCommitTree"
           ]
         }
@@ -174,6 +120,13 @@
       "layer": "control",
       "direction": "roundtrip",
       "label": "配置平台子进程窗口"
+    },
+    {
+      "from": "git-worktree-worktree-diff",
+      "to": "subprocess-utf8-clip",
+      "layer": "control",
+      "direction": "oneway",
+      "label": "按 UTF-8 字节裁剪输出"
     }
   ]
 }

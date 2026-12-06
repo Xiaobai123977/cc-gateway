@@ -10,7 +10,7 @@ import (
 
 	"cc-gateway/internal/gate"
 	"cc-gateway/internal/manager"
-	"cc-gateway/internal/runner"
+	"cc-gateway/internal/textutil"
 	"cc-gateway/internal/topology"
 )
 
@@ -73,7 +73,7 @@ func Register(mux *http.ServeMux, tasks *manager.Manager) {
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Cache-Control", "no-store")
 			if err != nil {
-				out.Error = runner.Clip(strings.ReplaceAll(err.Error(), token, "[redacted]"), 1024)
+				out.Error = textutil.Clip(strings.ReplaceAll(err.Error(), token, "[redacted]"), 1024)
 				if errors.Is(err, manager.ErrWorkerAccess) {
 					w.WriteHeader(http.StatusForbidden)
 				} else {

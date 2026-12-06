@@ -17,7 +17,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"cc-gateway/internal/runner"
+	"cc-gateway/internal/textutil"
 	"cc-gateway/internal/topology"
 	"cc-gateway/internal/workerapi"
 )
@@ -54,13 +54,13 @@ func workerCLI(ctx context.Context, args []string, stdout io.Writer) error {
 
 func printSubmitFindings(stdout io.Writer, out workerapi.WorkerResponse) {
 	for _, finding := range out.HardErrors {
-		fmt.Fprintln(stdout, runner.Clip(finding, 512))
+		fmt.Fprintln(stdout, textutil.Clip(finding, 512))
 	}
 	for _, item := range out.BlockingDebt {
-		fmt.Fprintf(stdout, "%s %s: %s\n", item.Kind, runner.Clip(item.Path, 512), runner.Clip(item.Message, 500))
+		fmt.Fprintf(stdout, "%s %s: %s\n", item.Kind, textutil.Clip(item.Path, 512), textutil.Clip(item.Message, 500))
 	}
 	for _, warning := range out.Warnings {
-		fmt.Fprintf(stdout, "%s %s: %s\n", warning.Code, runner.Clip(warning.Target, 512), runner.Clip(warning.Message, 500))
+		fmt.Fprintf(stdout, "%s %s: %s\n", warning.Code, textutil.Clip(warning.Target, 512), textutil.Clip(warning.Message, 500))
 		if detail := diagnosticTail(strings.Join(warning.Evidence, "\n")); detail != "" {
 			fmt.Fprintln(stdout, detail)
 		}
@@ -179,7 +179,7 @@ func callWorker(ctx context.Context, operation string, in, out any) error {
 					}
 					return char
 				}, strings.ReplaceAll(failure.Error, token, "[redacted]"))
-				failure.Error = runner.Clip(failure.Error, 512)
+				failure.Error = textutil.Clip(failure.Error, 512)
 			}
 			return fmt.Errorf("worker API returned %s: %s", status, failure.Error)
 		}

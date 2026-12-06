@@ -12,11 +12,7 @@
             "Request",
             "CLI",
             "WorkerCommands",
-            "arguments",
-            "CLI.Run",
-            "CLI.run",
-            "limitedText",
-            "limitedText.Write"
+            "CLI.Run"
           ]
         }
       ]
@@ -29,7 +25,6 @@
         {
           "path": "internal/runner/process_unix.go",
           "symbols": [
-            "sdkInterrupt",
             "resolve",
             "configureProcess",
             "softStop",
@@ -39,7 +34,6 @@
         {
           "path": "internal/runner/process_windows.go",
           "symbols": [
-            "sdkInterrupt",
             "resolve",
             "configureProcess",
             "softStop",

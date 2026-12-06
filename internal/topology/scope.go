@@ -7,36 +7,16 @@ import (
 	"strings"
 )
 
-func (t *Topology) otherShards(paths, shards []string) []string {
-	var blocked []string
-	for _, file := range t.sourceFiles {
-		if !IsShardFile(file) || slices.Contains(shards, file) {
-			continue
-		}
-		for _, pattern := range paths {
-			if re, err := CompilePath(pattern); err == nil && re.MatchString(file) {
-				blocked = append(blocked, file)
-				break
-			}
-		}
-	}
-	return blocked
-}
-
-func (t *Topology) taskTopologyPaths(ids []string) (paths, shards []string) {
-	paths = []string{DirJSONFile, DirDepsJSONFile}
+func (t *Topology) taskShards(ids []string) []string {
+	var shards []string
 	for _, id := range ids {
 		shards = append(shards, t.SubtreeShards(id)...)
 		if file := t.SourceFile(id); IsShardFile(file) {
 			shards = append(shards, file)
 		}
-		if ValidateRelative(id) && !strings.ContainsAny(id, "/*?") && (t.ShardParent(t.SourceFile(id)) == "" || len(t.SubtreeShards(id)) == 0) {
-			paths = append(paths, LeavesDir+"/"+id+".json", LeavesDir+"/"+id+"-*.json")
-		}
 	}
 	slices.Sort(shards)
-	shards = slices.Compact(shards)
-	return append(paths, shards...), shards
+	return slices.Compact(shards)
 }
 
 func IsTestPath(name string) bool {

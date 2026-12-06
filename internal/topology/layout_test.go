@@ -50,7 +50,7 @@ func TestDirectoryTopologyIndexAndContract(t *testing.T) {
 	}
 	contract, _, _, err := tree.BuildTaskContext([]string{"a"}, 64)
 	if err != nil || !slices.Equal(contract.TopologyShards, []string{a, nested}) ||
-		!slices.Contains(contract.TopologyPaths, LeavesDir+"/a-*.json") || !slices.Equal(contract.OtherShards, []string{b}) {
+		!slices.Equal(contract.TopologyPaths, []string{DirJSONFile, DirDepsJSONFile, DirProbeJSONFile, a, nested}) {
 		t.Fatalf("contract shard guidance: %+v, %v", contract, err)
 	}
 	layoutFile(t, root, nested, `{"parent":"a","nodes":[{"id":"second","name":"Edited"}]}`)

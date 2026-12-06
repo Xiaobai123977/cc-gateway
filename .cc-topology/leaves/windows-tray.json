@@ -10,18 +10,9 @@
           "path": "internal/tray/tray_windows.go",
           "symbols": [
             "trayWindow",
-            "point",
-            "message",
-            "windowClass",
-            "notifyIconData",
             "Claim",
             "AttachConsole",
-            "Run",
-            "windowProc",
-            "trayWindow.updateIcon",
-            "trayWindow.popup",
-            "loadIcon",
-            "utf16Ptr"
+            "Run"
           ]
         }
       ]

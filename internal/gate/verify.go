@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"cc-gateway/internal/runner"
 	"cc-gateway/internal/subprocess"
+	"cc-gateway/internal/textutil"
 	"cc-gateway/internal/topology"
 )
 
@@ -149,7 +149,7 @@ func (r *Report) UpdateVerificationWarnings(plan []topology.VerifyStep) {
 					command = string(argv)
 				}
 				r.Warn("verify_failed", "high", target, fmt.Sprintf("Verification step %q failed.", step.Name),
-					step.FailureDigest, "Command: "+runner.Clip(command, 800))
+					step.FailureDigest, "Command: "+textutil.Clip(command, 800))
 			}
 		}
 	}
@@ -248,7 +248,7 @@ func failureDigest(log *os.File) string {
 					continue
 				}
 			}
-			lines[i] = runner.Clip(strings.TrimSuffix(lines[i], "\r"), min(800, left))
+			lines[i] = textutil.Clip(strings.TrimSuffix(lines[i], "\r"), min(800, left))
 			selected[i] = true
 			left -= len(lines[i]) + 1
 			used++
@@ -260,5 +260,5 @@ func failureDigest(log *os.File) string {
 			out = append(out, line)
 		}
 	}
-	return runner.Clip(strings.Join(out, "\n"), maxBytes)
+	return textutil.Clip(strings.Join(out, "\n"), maxBytes)
 }

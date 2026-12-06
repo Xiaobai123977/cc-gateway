@@ -12,14 +12,7 @@
             "Kind",
             "Stats",
             "Event",
-            "Clip",
-            "Parse",
-            "ResultLimit",
-            "block",
-            "message",
-            "message.UnmarshalJSON",
-            "envelope",
-            "emitTool"
+            "Parse"
           ]
         }
       ]
@@ -32,12 +25,7 @@
         {
           "path": "internal/runner/events.go",
           "symbols": [
-            "partialTool",
-            "fragmentBatch",
-            "fragmentBatch.add",
-            "fragmentBatch.flush",
-            "fragmentBatch.flushLocked",
-            "emitFragment"
+            "fragmentBatch"
           ]
         }
       ]
@@ -51,6 +39,13 @@
       "layer": "control",
       "direction": "roundtrip",
       "label": "批处理流式文本和工具参数片段"
+    },
+    {
+      "from": "stream-parser-stream-events",
+      "to": "subprocess-utf8-clip",
+      "layer": "control",
+      "direction": "oneway",
+      "label": "按 UTF-8 字节裁剪输出"
     }
   ]
 }

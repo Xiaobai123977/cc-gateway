@@ -9,9 +9,7 @@
         {
           "path": "cmd/cc-gateway/data.go",
           "symbols": [
-            "dataDirectory",
-            "resolveDataDirectory",
-            "writableDirectory"
+            "dataDirectory"
           ]
         }
       ]

@@ -9,13 +9,7 @@
         {
           "path": "internal/topology/topology.go",
           "symbols": [
-            "Topology.BuildTaskContext",
-            "trimContextNodes",
-            "trimContextNode",
-            "trimContextDependencies",
-            "subtreeIDs",
-            "externalBoundaryName",
-            "taskContextHeader"
+            "Topology.BuildTaskContext"
           ]
         }
       ]
@@ -30,15 +24,8 @@
           "symbols": [
             "VerifySpec",
             "VerifyStep",
-            "VerifyStep.CommandKey",
-            "VerifyStep.Timeout",
-            "VerifyStep.IsRequired",
-            "VerifySpec.validate",
             "ValidateVerifySteps",
-            "MaxVerifySteps",
             "Topology.ResolveTaskVerifyPlan",
-            "Topology.ResolveVerifyPlan",
-            "CombineVerifyPlans",
             "VerifyPlansChanged"
           ]
         }
@@ -46,7 +33,7 @@
     },
     {
       "id": "topology-engine-topo-scope",
-      "name": "绑定节点、分片路径与测试文件识别",
+      "name": "绑定节点和导航路径",
       "kind": "symbol",
       "code_anchors": [
         {
@@ -54,14 +41,12 @@
           "symbols": [
             "IsTestPath",
             "NormalizeNodeIDs",
-            "Topology.taskTopologyPaths",
-            "Topology.otherShards"
+            "Topology.taskShards"
           ]
         },
         {
           "path": "internal/topology/topology.go",
           "symbols": [
-            "Anchors",
             "ValidateRelative"
           ]
         }
@@ -76,11 +61,7 @@
           "path": "internal/topology/diagnostics.go",
           "symbols": [
             "Diagnostic",
-            "Diagnose",
-            "deepCodeLeaves",
-            "qualityDiagnostics",
-            "siblingDiagnostics",
-            "terminal"
+            "Diagnose"
           ]
         }
       ]
@@ -94,20 +75,10 @@
           "path": "internal/topology/source.go",
           "symbols": [
             "Source",
-            "sourceDeclaration",
             "IsSourcePath",
             "ParseSource",
             "Source.SymbolSpans",
-            "Source.parseGo",
-            "Source.SymbolAt",
-            "textDeclarations",
-            "rustLifetime",
-            "Source.parseText",
-            "sourceMask",
-            "sourceMask.clean",
-            "braceEnd",
-            "indentationEnd",
-            "Source.HasSymbol"
+            "Source.SymbolAt"
           ]
         }
       ]
@@ -121,7 +92,6 @@
           "path": "internal/topology/probe.go",
           "symbols": [
             "ProbeDocument",
-            "DecodeProbeDocument",
             "LoadProbeDocument"
           ]
         }
@@ -135,7 +105,7 @@
       "to": "topology-engine-topo-scope",
       "layer": "data",
       "direction": "roundtrip",
-      "label": "解析绑定节点的分片和允许路径"
+      "label": "定位绑定节点的分片"
     }
   ]
 }

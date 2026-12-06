@@ -10,17 +10,8 @@
           "path": "internal/gate/model.go",
           "symbols": [
             "Report",
-            "WarningSummary",
             "Warning",
-            "Report.Warn",
-            "Report.UpdateStatus",
-            "Report.Clone",
             "Receipt",
-            "Report.Receipt",
-            "cloneSteps",
-            "clonePointer",
-            "warningID",
-            "Check",
             "StepResult"
           ]
         }
@@ -51,14 +42,9 @@
           "path": "internal/gate/verify.go",
           "symbols": [
             "RunVerification",
-            "executeStep",
-            "failureDigest",
             "PlanHash",
             "VerificationEnvironment",
-            "Report.SetStaticChecks",
-            "Report.UpdateVerificationWarnings",
-            "LogPath",
-            "stepDirectory"
+            "LogPath"
           ]
         }
       ]
@@ -107,7 +93,7 @@
       "to": "drift-gate-gate-quality",
       "layer": "control",
       "direction": "roundtrip",
-      "label": "检查候选拓扑、依赖和源码覆盖"
+      "label": "检查候选拓扑结构与硬阻断项"
     },
     {
       "from": "drift-gate-gate-review",
@@ -115,6 +101,13 @@
       "layer": "data",
       "direction": "oneway",
       "label": "比较候选树与基准的客观债务"
+    },
+    {
+      "from": "drift-gate-gate-verify",
+      "to": "subprocess-utf8-clip",
+      "layer": "control",
+      "direction": "oneway",
+      "label": "按 UTF-8 字节裁剪输出"
     }
   ]
 }

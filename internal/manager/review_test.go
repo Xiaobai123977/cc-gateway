@@ -103,7 +103,8 @@ func TestParallelTopologyBranchesMerge(t *testing.T) {
 	dir := repoFixture(t, true)
 	a := isolated(t, m, ctx, dir, "alpha")
 	ra := nextRun(t, ctx, executor)
-	if ra.req.Workdir != a.WorktreePath || !strings.Contains(ra.req.SystemPrompt, `"allowed_paths"`) {
+	if ra.req.Workdir != a.WorktreePath || !strings.Contains(ra.req.SystemPrompt, "Work freely within the assigned worktree") ||
+		!strings.Contains(ra.req.SystemPrompt, `"path":"a.go"`) {
 		t.Fatalf("runner not bound: %+v", ra.req)
 	}
 	b := isolated(t, m, ctx, dir, "beta")

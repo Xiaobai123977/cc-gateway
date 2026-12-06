@@ -11,40 +11,20 @@
           "symbols": [
             "Index",
             "NewIndex",
-            "Index.Tree",
-            "Index.position",
-            "Index.indexAnchors",
-            "Index.indexDependencies",
             "Index.SubtreeDeps",
-            "Index.visitPath",
-            "Index.Ancestors",
-            "Index.visibleLevels",
             "PathBinding",
-            "SymbolBinding",
-            "indexGlob",
-            "indexField",
-            "indexedNode",
-            "Index.Stats",
-            "Index.nodeShards"
+            "SymbolBinding"
           ]
         },
         {
           "path": "internal/topology/index_projection.go",
           "symbols": [
-            "Index.indexEdges",
-            "Index.visitEdges",
             "Index.projectEdges",
-            "indexedEdge",
-            "indexProjectedEdge",
-            "queryEdgeLayer",
-            "queryEdgeDirection",
-            "Index.groupEdges",
             "Index.Overview",
             "Overview",
             "OverviewNode",
             "OverviewEdge",
-            "isArchitectureNode",
-            "Index.architectureEdges"
+            "OverviewProbe"
           ]
         }
       ]
@@ -58,52 +38,18 @@
           "path": "internal/topology/index_query.go",
           "symbols": [
             "QueryOptions",
-            "QueryOptions.Normalized",
-            "MaxQueryBytes",
-            "maxQueryLimit",
-            "queryPayloadSize",
-            "queryEdgeBytes",
-            "queryAnchorBytes",
             "Index.Query",
-            "QueryResult.finishPage",
-            "cloneQueryPointer",
-            "Index.queryMatches",
-            "Index.queryNode",
-            "Index.queryDependencies",
-            "Index.summary",
-            "Index.compactAncestors",
-            "Index.compactProjectedEdge",
-            "Index.compactDependencyView",
-            "compactQueryAnchor",
-            "compactQueryVerify",
-            "compactQueryEdge",
-            "compactDependency",
-            "dependencyMatches",
             "QueryResult",
             "QueryNode",
             "DependencyView",
-            "NodeSummary",
             "QueryEdge",
-            "LookupMatch",
-            "QueryPage",
-            "IndexStats",
-            "queryBudget",
-            "queryBudget.take",
-            "queryStringSize",
-            "queryList",
-            "clipQueryText",
-            "NodeDependency",
-            "maxQueryNodeIDs",
-            "QueryAnchor",
-            "SymbolLocation",
-            "Index.depsSource"
+            "LookupMatch"
           ]
         },
         {
           "path": "internal/topology/query_schema.go",
           "symbols": [
-            "QuerySchema",
-            "querySchema"
+            "QuerySchema"
           ]
         }
       ]
@@ -116,11 +62,7 @@
         {
           "path": "internal/topology/index_lookup.go",
           "symbols": [
-            "indexHit",
-            "Index.leaf",
             "Index.lookup",
-            "keepIndexHit",
-            "Index.search",
             "Index.lookupPath"
           ]
         }
@@ -135,12 +77,7 @@
           "path": "internal/topology/index_cache.go",
           "symbols": [
             "IndexCache",
-            "IndexCache.Load",
-            "IndexCache.promote",
-            "readIndexFile",
-            "indexCacheEntry",
-            "indexFileDigest",
-            "indexCacheCapacity"
+            "IndexCache.Load"
           ]
         },
         {

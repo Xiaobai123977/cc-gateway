@@ -9,8 +9,7 @@
         {
           "path": "internal/web/web.go",
           "symbols": [
-            "Register",
-            "static"
+            "Register"
           ]
         },
         {
@@ -74,7 +73,7 @@
       "to": "task-manager-manager-events",
       "layer": "data",
       "direction": "roundtrip",
-      "label": "查询任务详情与完整告警"
+      "label": "查询任务详情与验收报告"
     }
   ]
 }

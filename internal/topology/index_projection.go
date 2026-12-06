@@ -137,9 +137,15 @@ func (idx *Index) groupEdges(start, end, limit int, endpoint func(int, string) (
 
 type OverviewNode struct {
 	NodeRef
-	ParentID   string `json:"parent_id,omitempty"`
-	Summary    string `json:"summary,omitempty"`
-	OwnedFiles int    `json:"owned_files"`
+	ParentID   string          `json:"parent_id,omitempty"`
+	Summary    string          `json:"summary,omitempty"`
+	OwnedFiles int             `json:"owned_files"`
+	Probes     []OverviewProbe `json:"probes,omitempty"`
+}
+
+type OverviewProbe struct {
+	NodeRef
+	ProbeSpec
 }
 
 type OverviewEdge struct {
@@ -151,8 +157,9 @@ type OverviewEdge struct {
 }
 
 type Overview struct {
-	Nodes []OverviewNode `json:"nodes"`
-	Edges []OverviewEdge `json:"edges"`
+	Nodes      []OverviewNode `json:"nodes"`
+	Edges      []OverviewEdge `json:"edges"`
+	ProbeCount int            `json:"probe_count"`
 }
 
 func isArchitectureNode(node *Node) bool {
@@ -175,7 +182,7 @@ func (idx *Index) architectureEdges(limit int) ([]indexProjectedEdge, bool) {
 	})
 }
 
-func (idx *Index) Overview(files []string) Overview {
+func (idx *Index) Overview(files []string, probes ProbeDocument) Overview {
 	out := Overview{Nodes: []OverviewNode{}, Edges: []OverviewEdge{}}
 	visible := make(map[int]int)
 	for _, level := range idx.visibleLevels(-1, 2) {
@@ -185,7 +192,7 @@ func (idx *Index) Overview(files []string) Overview {
 				continue
 			}
 			item := OverviewNode{NodeRef: NodeRef{entry.node.ID, entry.node.Name, entry.node.Kind}, Summary: entry.node.Summary}
-			if entry.parent >= 0 {
+			if _, parentVisible := visible[entry.parent]; parentVisible {
 				item.ParentID = idx.nodes[entry.parent].node.ID
 			}
 			visible[pos] = len(out.Nodes)
@@ -202,6 +209,21 @@ func (idx *Index) Overview(files []string) Overview {
 				}
 			}
 		})
+	}
+	for pos, entry := range idx.nodes {
+		if probe := probes.Nodes[entry.node.ID]; probe.Valid() {
+			item := OverviewProbe{NodeRef{entry.node.ID, entry.node.Name, entry.node.Kind}, *probe}
+			counted := false
+			for ancestor := pos; ancestor >= 0; ancestor = idx.nodes[ancestor].parent {
+				if row, ok := visible[ancestor]; ok {
+					out.Nodes[row].Probes = append(out.Nodes[row].Probes, item)
+					counted = true
+				}
+			}
+			if counted {
+				out.ProbeCount++
+			}
+		}
 	}
 	edges, _ := idx.architectureEdges(len(idx.edges))
 	for _, edge := range edges {
