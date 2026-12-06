@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"maps"
 	"os"
 	"time"
 
@@ -17,20 +16,19 @@ import (
 )
 
 type historyRecord struct {
-	ID                string                             `json:"task_id"`
-	Event             Event                              `json:"event"`
-	Task              *Snapshot                          `json:"task,omitempty"`
-	PermissionMode    string                             `json:"permission_mode,omitempty"`
-	MaxTurns          int                                `json:"max_turns,omitempty"`
-	SystemPrompt      string                             `json:"system_prompt,omitempty"`
-	Workspace         *worktree.Workspace                `json:"workspace,omitempty"`
-	Contract          *topology.Contract                 `json:"contract,omitempty"`
-	Report            *gate.Report                       `json:"gate_report,omitempty"`
-	Conflict          *worktree.MergeResult              `json:"conflict,omitempty"`
-	Dispositions      map[string]gate.WarningDisposition `json:"warning_dispositions,omitempty"`
-	Explanations      map[string]string                  `json:"worker_explanations,omitempty"`
-	Submission        *Submission                        `json:"worker_submission,omitempty"`
-	SubmissionReceipt *gate.Report                       `json:"worker_receipt,omitempty"`
+	ID             string                `json:"task_id"`
+	Event          Event                 `json:"event"`
+	Task           *Snapshot             `json:"task,omitempty"`
+	PermissionMode string                `json:"permission_mode,omitempty"`
+	MaxTurns       int                   `json:"max_turns,omitempty"`
+	SystemPrompt   string                `json:"system_prompt,omitempty"`
+	Workspace      *worktree.Workspace   `json:"workspace,omitempty"`
+	Contract       *topology.Contract    `json:"contract,omitempty"`
+	Report         *gate.Report          `json:"gate_report,omitempty"`
+	Conflict       *worktree.MergeResult `json:"conflict,omitempty"`
+	Submission     *Submission           `json:"worker_submission,omitempty"`
+	Receipt        *gate.Receipt         `json:"receipt,omitempty"`
+	SubmittedTree  string                `json:"submitted_tree,omitempty"`
 }
 
 func (m *Manager) loadHistory(path string) error {
@@ -48,9 +46,6 @@ func (m *Manager) loadHistory(path string) error {
 	}
 	m.history = f
 	for _, t := range m.tasks {
-		if t.contract != nil {
-			t.scope = t.contract.Scope()
-		}
 		if t.Status.Active() {
 			t.invalidateSubmission()
 			t.Status, t.Phase, t.CurrentTool = Failed, "", ""
@@ -94,26 +89,19 @@ func (m *Manager) replayHistory(f *os.File) error {
 			if len(t.NodeIDs) == 0 && t.NodeID != "" {
 				t.NodeIDs = []string{t.NodeID}
 			}
-			t.explanations, t.submission = record.Explanations, record.Submission
-			t.submissionReceipt = record.SubmissionReceipt
+			t.submission, t.receipt, t.submittedTree = record.Submission, record.Receipt, record.SubmittedTree
+			if t.submittedTree == "" {
+				t.invalidateSubmission()
+			}
 			t.permissionMode, t.maxTurns, t.systemPrompt = record.PermissionMode, record.MaxTurns, record.SystemPrompt
 			t.key = workdirKey(t.Workdir)
 			t.workspace, t.contract, t.report, t.conflict = record.Workspace, record.Contract, record.Report, record.Conflict
-			if t.report != nil && !t.report.CheckedAt.IsZero() {
-				t.receipt = t.report
-			}
 			if t.workspace != nil {
 				t.key = workdirKey(t.workspace.RunDir)
 			}
 		}
 		t.Revision = record.Event.Sequence
 		t.events.add(record.Event)
-		if len(record.Dispositions) > 0 {
-			if t.dispositions == nil {
-				t.dispositions = make(map[string]gate.WarningDisposition)
-			}
-			maps.Copy(t.dispositions, record.Dispositions)
-		}
 	}
 }
 
@@ -127,8 +115,7 @@ func (m *Manager) persist(t *task, event Event, saveSnapshot bool) {
 		record.Task = &s
 		record.PermissionMode, record.MaxTurns, record.SystemPrompt = t.permissionMode, t.maxTurns, t.systemPrompt
 		record.Workspace, record.Contract, record.Report, record.Conflict = t.workspace, t.contract, t.report, t.conflict
-		record.Explanations, record.Submission = t.explanations, t.submission
-		record.SubmissionReceipt = t.submissionReceipt
+		record.Submission, record.Receipt, record.SubmittedTree = t.submission, t.receipt, t.submittedTree
 	}
 	if err := m.writeHistory(record); err != nil {
 		slog.Error("write history", "error", err)
@@ -145,21 +132,5 @@ func (m *Manager) writeHistory(record historyRecord) error {
 		m.history = nil
 		return m.historyErr
 	}
-	return nil
-}
-
-func (m *Manager) persistDispositions(t *task, dispositions map[string]gate.WarningDisposition) error {
-	event := Event{Sequence: t.Revision + 1, Time: time.Now(), Round: t.Round, Kind: "warnings",
-		Summary: "warning dispositions recorded"}
-	if err := m.writeHistory(historyRecord{ID: t.ID, Event: event, Dispositions: dispositions}); err != nil {
-		return err
-	}
-	if t.dispositions == nil {
-		t.dispositions = make(map[string]gate.WarningDisposition)
-	}
-	maps.Copy(t.dispositions, dispositions)
-	t.Revision = event.Sequence
-	t.events.add(event)
-	m.broadcast()
 	return nil
 }

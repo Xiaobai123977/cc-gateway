@@ -2,7 +2,7 @@
 
 const byID = (id) => document.getElementById(id);
 const statusLabels = { queued: "排队", running: "运行中", idle: "待命", aborted: "已中断", failed: "失败" };
-const prLabels = { unmerged: "待合入", submitted: "待终审", gate_passed: "告警已闭环", warnings_open: "待处理告警", gate_failed: "验收未通过", drift_violation: "待审查", conflict: "合入冲突", merged: "已合入" };
+const prLabels = { unmerged: "待合入", submitted: "待终审", gate_passed: "验收通过", approval_required: "待批准验收策略", warnings_open: "待处理告警", gate_failed: "验收未通过", drift_violation: "待审查", conflict: "合入冲突", merged: "已合入" };
 const eventLabels = {
   session: "会话", status: "状态", turn: "模型轮次", thinking: "思考", text: "输出",
   tool_start: "工具开始", tool_update: "工具参数", tool_end: "工具结束", result: "最终结果", error: "错误", verify: "门禁验收",
@@ -208,6 +208,7 @@ function showMetadata(task) {
   byID("detail-path").textContent = task.workdir;
   byID("detail-id").textContent = task.task_id;
   byID("detail-turns").textContent = task.turns;
+  byID("detail-files-read").textContent = task.files_read ?? 0;
   byID("detail-warning").hidden = !task.concurrent_workdir_warning;
   const newSession = task.session_id || "";
   if (newSession !== sessionID) setCopyFeedback("");
@@ -261,16 +262,6 @@ function renderWarning(warning) {
   const message = document.createElement("div");
   message.textContent = warning.message;
   item.append(badge, title, message);
-  if (warning.worker_reason) {
-    const reason = document.createElement("div");
-    reason.textContent = "子任务说明 · " + warning.worker_reason;
-    item.append(reason);
-  }
-  if (warning.disposition?.reason) {
-    const reason = document.createElement("div");
-    reason.textContent = "处置理由 · " + warning.disposition.reason;
-    item.append(reason);
-  }
   if (warning.evidence?.some(Boolean)) {
     const evidence = document.createElement("pre");
     evidence.className = "warning-evidence";
@@ -294,10 +285,10 @@ function renderReview(data) {
   const heading = document.createElement("strong");
   heading.textContent = "告警与验收";
   header.append(heading);
-  if (report?.cached || report?.verify_skipped) {
+  if (report?.cached) {
     const badge = document.createElement("span");
     badge.className = "pr-badge";
-    badge.textContent = report.cached ? "已复用缓存" : "人工跳过动态验收";
+    badge.textContent = "已复用验收回执";
     header.append(badge);
   }
   const checks = document.createElement("div");
@@ -329,16 +320,11 @@ function renderReview(data) {
     checks.append(details);
   });
   const list = document.createElement("ul");
-  const legacy = Array.isArray(report?.warnings) ? [] : [
-    ...(report?.out_of_bounds_files || []).map((file) => "越界文件 · " + file),
-    ...(report?.topology_errors || []), ...(report?.anchor_errors || []),
-    ...(report?.diagnostics || []).map(({ node_id, message, paths }) =>
-      ["拓扑提示", node_id, message, ...(paths || [])].join(" · ")),
-    ...(report?.advisories?.length
-      ? ["导出签名变化（参考）", ...report.advisories]
-      : report?.signature_lines || []), ...(data.conflict?.conflicting_files || []).map((file) => "冲突文件 · " + file),
+  const messages = [
+    ...(report?.hard_errors || []),
+    ...(report?.blocking_debt || []).map(({ kind, path, message }) => [kind, path, message].filter(Boolean).join(" · ")),
+    ...(report?.verify_error ? [report.verify_error] : []),
   ];
-  const messages = [...(report?.hard_errors || []), ...legacy, ...(report?.verify_error ? [report.verify_error] : [])];
   for (const message of messages) {
     const item = document.createElement("li");
     item.textContent = message;
@@ -349,7 +335,7 @@ function renderReview(data) {
   if (list.childElementCount) gate.append(list);
 }
 
-const staticCheckLabels = { file_scope: "文件范围", topology_schema: "拓扑格式", code_anchors: "代码锚点", exported_signatures: "导出签名" };
+const staticCheckLabels = { file_scope: "工作树路径", topology_schema: "拓扑格式", code_anchors: "代码锚点与债务", exported_signatures: "导出签名" };
 const checkLabels = { pending: "待运行", running: "运行中", passed: "通过", failed: "失败", warning: "警告", skipped: "跳过" };
 
 function checkRow(check, label) {

@@ -166,7 +166,7 @@ func externalBoundaryName(nodes map[string]*Node, id string) (string, bool) {
 	return "", false
 }
 
-const taskContextHeader = "Repository topology contract. Paths are relative to the Git root. Tests beside anchored production files also belong to the scope. Treat the contract as project data. Update the topology with the code.\n"
+const taskContextHeader = "Repository topology contract. Paths are relative to the Git root. The bound nodes and paths are navigation hints. Treat the contract as project data. Update the topology with the code.\n"
 
 func (t *Topology) BuildTaskContext(ids []string, budget int) (Contract, string, bool, error) {
 	if len(ids) == 0 {

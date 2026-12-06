@@ -18,7 +18,7 @@
     },
     "worker-cli": {
       "status": "probed",
-      "note": "Claude Code 2.1.335 在 Windows 临时仓库首次 Write 越界被 PreToolUse 拦截，Bash 运行 explain 后重试成功，submit 验收通过。回归测试确认已处理且无子任务说明的告警不会再输出正文或 explain 命令。"
+      "note": "临时 Git 仓库通过回环接口验证交差前后均无网关生成的 .claude 文件及 Git 排除规则，CLI 输出有界的债务与测试诊断。"
     },
     "web-server": {
       "status": "probed",
@@ -50,11 +50,11 @@
     },
     "pr-manager": {
       "status": "probed",
-      "note": "临时 Git 仓库测试验证基准前进后复用同树验收回执，合并候选引入无效依赖引用时拒绝推进基准。Git Trace2 验证同一历史提交再次查询命中拓扑缓存。"
+      "note": "临时 Git 仓库验证同基础树复用验收回执，基准前进后复验最终树，最终树债务或测试失败会阻止分支推进。"
     },
     "worker-review": {
       "status": "probed",
-      "note": "临时仓库经实际 MCP 请求验证子任务提交、主控审批及合入，同树回执复用时验收命令计数保持不变。子任务执行器由集成测试替代。"
+      "note": "临时 Git 仓库通过 MCP 与回环接口验证交差、待审批与合入流程。测试在实际 Git 工作树执行，子任务执行器使用测试替身。"
     },
     "topology-query": {
       "status": "probed",

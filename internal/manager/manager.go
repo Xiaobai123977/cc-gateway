@@ -47,6 +47,7 @@ type Snapshot struct {
 	StartedAt           time.Time `json:"started_at,omitzero"`
 	FinishedAt          time.Time `json:"finished_at,omitzero"`
 	ElapsedSec          int64     `json:"elapsed_sec"`
+	FilesRead           int       `json:"files_read"`
 	Revision            uint64    `json:"revision"`
 	Round               int       `json:"round"`
 	runner.Stats
@@ -82,7 +83,6 @@ type WaitResult struct {
 	TimedOut      bool        `json:"timed_out"`
 	OtherTasks    []WaitTask  `json:"other_tasks,omitempty"`
 	Submission    *Submission `json:"submission,omitempty"`
-	workspace     *worktree.Workspace
 }
 
 type WaitTask struct {
@@ -156,31 +156,29 @@ type round struct {
 	ctx          context.Context
 	workerToken  string
 	submitDone   chan struct{}
+	readPaths    map[string]struct{}
 }
 
 type task struct {
 	Snapshot
-	permissionMode    string
-	systemPrompt      string
-	maxTurns          int
-	key               string
-	current           *round
-	events            ring
-	actions           []action
-	activeTools       []action
-	workspace         *worktree.Workspace
-	contract          *topology.Contract
-	report            *gate.Report
-	receipt           *gate.Report
-	verification      *gate.Report
-	reviewCancel      context.CancelFunc
-	conflict          *worktree.MergeResult
-	dispositions      map[string]gate.WarningDisposition
-	explanations      map[string]string
-	submission        *Submission
-	submissionReceipt *gate.Report
-	scope             topology.Scope
-	busy              bool
+	permissionMode string
+	systemPrompt   string
+	maxTurns       int
+	key            string
+	current        *round
+	events         ring
+	actions        []action
+	activeTools    []action
+	workspace      *worktree.Workspace
+	contract       *topology.Contract
+	report         *gate.Report
+	receipt        *gate.Receipt
+	verification   *gate.Report
+	reviewCancel   context.CancelFunc
+	conflict       *worktree.MergeResult
+	submission     *Submission
+	submittedTree  string
+	busy           bool
 }
 
 type Manager struct {
@@ -198,7 +196,6 @@ type Manager struct {
 	completed       uint64
 	workerURL       string
 	workerBin       string
-	workerPaths     []workerPathMask
 	topologyIndex   topology.IndexCache
 	committedTrees  commitTopologyCache
 	committedDebt   commitDebtCache
@@ -308,7 +305,7 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (Snapshot, error)
 	}
 	m.tasks[t.ID] = t
 	m.begin(t, req.Prompt, Queued)
-	return t.Snapshot, nil
+	return t.snapshot(), nil
 }
 
 func (m *Manager) find(id string) (*task, error) {
@@ -349,7 +346,7 @@ func (m *Manager) Continue(id, prompt string, maxTurns *int) (Snapshot, error) {
 	}
 	t.maxTurns = limit
 	m.begin(t, prompt, Running)
-	return t.Snapshot, nil
+	return t.snapshot(), nil
 }
 
 func (m *Manager) begin(t *task, prompt string, status Status) {
@@ -366,7 +363,8 @@ func (m *Manager) begin(t *task, prompt string, status Status) {
 	t.CurrentTool, t.Error, t.FinalResult = "", "", ""
 	t.Stats = runner.Stats{}
 	t.actions, t.activeTools = nil, nil
-	t.Submitted, t.submission = false, nil
+	t.invalidateSubmission()
+	t.FilesRead = 0
 	t.ConcurrentNodeTasks = nil
 	if t.NodeID != "" {
 		for _, other := range m.tasks {
@@ -407,13 +405,7 @@ func (m *Manager) begin(t *task, prompt string, status Status) {
 	req := runner.Request{Workdir: dir, Prompt: prompt, SessionID: t.SessionID,
 		PermissionMode: t.permissionMode, MaxTurns: t.maxTurns, SystemPrompt: t.systemPrompt}
 	if m.workerURL != "" {
-		protocol := nonIsolatedWorkerProtocol()
-		if t.workspace != nil {
-			protocol = workerProtocol()
-			if t.workspace.WorkerHook {
-				req.SettingsPath = filepath.Join(t.workspace.Path, worktree.WorkerSettingsPath)
-			}
-		}
+		protocol := workerProtocol()
 		req.SystemPrompt = strings.TrimSpace(runner.Clip(req.SystemPrompt, (16<<10)-len(protocol)-2) + "\n\n" + protocol)
 		r.workerToken = rand.Text()
 		req.WorkerURL, req.WorkerID, req.WorkerBin, req.WorkerToken = m.workerURL, t.ID, m.workerBin, r.workerToken
@@ -432,17 +424,7 @@ func (m *Manager) execute(ctx context.Context, t *task, r *round, req runner.Req
 
 	var err error
 	if ctx.Err() == nil {
-		if req.WorkerToken != "" && req.SettingsPath == "" {
-			req.SettingsPath, err = nonIsolatedSettings()
-		}
-		if err == nil {
-			err = m.executor.Run(ctx, req, func(e runner.Event) { m.onEvent(t, r, e) })
-			if req.WorkerToken != "" && (t.workspace == nil || !t.workspace.WorkerHook) {
-				if cleanupErr := os.Remove(req.SettingsPath); cleanupErr != nil && !errors.Is(cleanupErr, os.ErrNotExist) {
-					slog.Warn("failed to remove temporary worker settings", "task_id", t.ID, "error", cleanupErr)
-				}
-			}
-		}
+		err = m.executor.Run(ctx, req, func(e runner.Event) { m.onEvent(t, r, e) })
 	}
 	m.mu.Lock()
 	r.cancel()
@@ -453,10 +435,7 @@ func (m *Manager) execute(ctx context.Context, t *task, r *round, req runner.Req
 		<-submitDone
 	}
 	m.mu.Lock()
-	var submittedTree string
-	if t.submission != nil && t.submission.Submitted {
-		submittedTree = t.submission.TreeHash
-	}
+	submittedTree := t.submittedTree
 	m.mu.Unlock()
 	var stale bool
 	if submittedTree != "" {
@@ -467,7 +446,7 @@ func (m *Manager) execute(ctx context.Context, t *task, r *round, req runner.Req
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if stale && t.submission != nil && t.submission.TreeHash == submittedTree {
+	if stale && t.submittedTree == submittedTree {
 		t.invalidateSubmission()
 	}
 	t.Status, t.Phase, t.CurrentTool = Idle, "", ""
@@ -510,6 +489,21 @@ func (m *Manager) execute(ctx context.Context, t *task, r *round, req runner.Req
 func (m *Manager) onEvent(t *task, r *round, e runner.Event) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if e.ReadPath != "" {
+		if r.readPaths == nil {
+			r.readPaths = make(map[string]struct{})
+		}
+		path := e.ReadPath
+		if !filepath.IsAbs(path) {
+			root := t.Workdir
+			if t.workspace != nil {
+				root = t.workspace.RunDir
+			}
+			path = filepath.Join(root, path)
+		}
+		r.readPaths[workdirKey(filepath.Clean(path))] = struct{}{}
+		t.FilesRead = len(r.readPaths)
+	}
 	switch e.Kind {
 	case runner.Session:
 		t.SessionID = e.SessionID
@@ -619,6 +613,9 @@ func (m *Manager) Wait(ctx context.Context, ids []string, timeout time.Duration)
 				case <-r.done:
 					if single || r != t.current {
 						view = r.final
+						view.Snapshot = view.Snapshot.clone()
+						view.Submission = view.Submission.clone()
+						view.RecentActions = slices.Clone(view.RecentActions)
 					}
 					finished = r.finished
 				default:
@@ -656,8 +653,14 @@ func (m *Manager) Wait(ctx context.Context, ids []string, timeout time.Duration)
 	}
 }
 
+func (s Snapshot) clone() Snapshot {
+	s.NodeIDs = slices.Clone(s.NodeIDs)
+	s.ConcurrentNodeTasks = slices.Clone(s.ConcurrentNodeTasks)
+	return s
+}
+
 func (t *task) snapshot() Snapshot {
-	s := t.Snapshot
+	s := t.Snapshot.clone()
 	if !s.StartedAt.IsZero() {
 		end := s.FinishedAt
 		if end.IsZero() {
@@ -669,24 +672,11 @@ func (t *task) snapshot() Snapshot {
 }
 
 func (t *task) waitResult(timedOut bool) WaitResult {
-	result := WaitResult{Snapshot: t.snapshot(), TimedOut: timedOut, RecentActions: make([]string, 0, len(t.actions)), Submission: t.submission}
+	result := WaitResult{Snapshot: t.snapshot(), TimedOut: timedOut, RecentActions: make([]string, 0, len(t.actions)), Submission: t.submission.clone()}
 	for _, item := range t.actions {
 		result.RecentActions = append(result.RecentActions, item.label)
 	}
-	if !timedOut && !t.Cleaned {
-		result.workspace = t.workspace
-	}
 	return result
-}
-
-func (m *Manager) WaitDiffStat(ctx context.Context, result WaitResult) string {
-	if result.workspace == nil || result.TimedOut || result.Status.Active() {
-		return ""
-	}
-	// The optional summary should not delay a completed round if Git is slow.
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	return m.git.DiffStat(ctx, *result.workspace)
 }
 
 func (m *Manager) Interrupt(ctx context.Context, id, redirect string) (Snapshot, error) {
@@ -715,9 +705,9 @@ func (m *Manager) Interrupt(ctx context.Context, id, redirect string) (Snapshot,
 		return Snapshot{}, ctx.Err()
 	case <-r.done:
 		if r.redirected != nil {
-			return *r.redirected, nil
+			return r.redirected.clone(), nil
 		}
-		return r.final.Snapshot, nil
+		return r.final.Snapshot.clone(), nil
 	}
 }
 
@@ -744,7 +734,7 @@ func (m *Manager) Inspect(id string, tail int) (Inspection, error) {
 	if err != nil {
 		return Inspection{}, err
 	}
-	return Inspection{Task: t.snapshot(), Events: t.events.tail(max(0, tail)), Contract: t.contract, Gate: t.report, Verification: t.verification, Conflict: t.conflict}, nil
+	return Inspection{Task: t.snapshot(), Events: t.events.tail(max(0, tail)), Contract: t.contract.Clone(), Gate: t.report.Clone(), Verification: t.verification.Clone(), Conflict: t.conflict.Clone()}, nil
 }
 
 // Changes returns a broadcast channel closed on the next update. Subscribe

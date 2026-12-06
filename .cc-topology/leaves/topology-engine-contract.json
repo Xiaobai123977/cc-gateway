@@ -46,23 +46,14 @@
     },
     {
       "id": "topology-engine-topo-scope",
-      "name": "scope.go TaskScope",
+      "name": "绑定节点、分片路径与测试文件识别",
       "kind": "symbol",
       "code_anchors": [
         {
           "path": "internal/topology/scope.go",
           "symbols": [
-            "Scope",
-            "AnchoredScope",
-            "Topology.TaskScope",
-            "Contract.Scope",
-            "Scope.allow",
-            "Scope.Contains",
-            "Scope.matches",
-            "Scope.ContainsPackageTest",
             "IsTestPath",
             "NormalizeNodeIDs",
-            "Scope.allowTopology",
             "Topology.taskTopologyPaths",
             "Topology.otherShards"
           ]
@@ -145,14 +136,6 @@
       "layer": "data",
       "direction": "roundtrip",
       "label": "解析绑定节点的分片和允许路径"
-    },
-    {
-      "id": "topology-engine-topo-verify-plan->topology-engine-topo-scope@control",
-      "from": "topology-engine-topo-verify-plan",
-      "to": "topology-engine-topo-scope",
-      "layer": "control",
-      "direction": "roundtrip",
-      "label": "校验验收步骤的仓库相对工作目录"
     }
   ]
 }

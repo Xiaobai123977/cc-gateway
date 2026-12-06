@@ -23,7 +23,6 @@ import (
 	"cc-gateway/internal/runner"
 	"cc-gateway/internal/topology"
 	"cc-gateway/internal/workerapi"
-	"cc-gateway/internal/worktree"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -283,15 +282,18 @@ func TestLocalPRThroughMCP(t *testing.T) {
 	if req.WorkerToken == "" || req.WorkerID != start.ID || len(req.SystemPrompt) > 16<<10 ||
 		!strings.Contains(req.SystemPrompt, "alpha/a.go") || !strings.Contains(req.SystemPrompt, "beta/b.go") ||
 		strings.Contains(req.SystemPrompt, "Long description. ") || strings.Contains(req.SystemPrompt, exe) {
-		t.Fatalf("generated worker configuration: settings=%q prompt length=%d", req.SettingsPath, len(req.SystemPrompt))
+		t.Fatalf("generated worker prompt length=%d", len(req.SystemPrompt))
 	}
-	if _, err := os.Stat(req.SettingsPath); err != nil {
-		t.Fatal(err)
+	if _, err := os.Stat(filepath.Join(start.WorktreePath, ".claude")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected .claude directory: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, ".git", "info", "exclude")); err != nil || strings.Contains(string(data), ".cc-gateway-worker") {
+		t.Fatalf("unexpected Git excludes: %q, %v", data, err)
 	}
 	if status := git(start.WorktreePath, "status", "--porcelain", "--untracked-files=all"); status != "" {
 		t.Fatalf("worker settings polluted status: %s", status)
 	}
-	workerCall := func(op string, input workerapi.WorkerInput, want int) workerapi.WorkerResponse {
+	workerCall := func(op string, input any, want int) workerapi.WorkerResponse {
 		t.Helper()
 		body, err := json.Marshal(input)
 		if err != nil {
@@ -313,16 +315,6 @@ func TestLocalPRThroughMCP(t *testing.T) {
 		}
 		return out
 	}
-	check := func(file, outside string) {
-		t.Helper()
-		out := workerCall("check", workerapi.WorkerInput{File: file, Cwd: req.Workdir}, http.StatusOK)
-		if out.OutsideScope != outside {
-			t.Fatalf("hook %s: %+v", file, out)
-		}
-	}
-	check("alpha/a_test.go", "")
-	check("beta/b.go", "")
-	check("external.md", "external.md")
 	put(start.WorktreePath, "alpha/a_test.go", "package alpha\n")
 	put(start.WorktreePath, "beta/b.go", "package beta\n\n// updated\n")
 	for i := range 52 {
@@ -337,16 +329,14 @@ func TestLocalPRThroughMCP(t *testing.T) {
 		t.Fatalf("topology did not read the candidate worktree: %+v", candidate)
 	}
 	put(start.WorktreePath, "external.md", "break\n")
-	failed := workerCall("submit", workerapi.WorkerInput{}, http.StatusOK)
-	if failed.Submission == nil || failed.Submission.Submitted || failed.Submission.VerifyStatus != "failed" ||
-		len(failed.Warnings) != 2 {
+	failed := workerCall("submit", struct{}{}, http.StatusOK)
+	if failed.Submission != nil || failed.VerifyStatus != "failed" || len(failed.Warnings) != 1 {
 		t.Fatalf("failed submission: %+v", failed)
 	}
 	if !slices.ContainsFunc(failed.Warnings, func(w gate.Warning) bool {
 		detail := strings.Join(w.Evidence, "\n")
 		return w.Code == "verify_failed" && strings.Contains(w.Message, "shared check") &&
-			strings.Contains(detail, "Command:") && strings.Contains(detail, "fixture check failed") &&
-			strings.Contains(detail, "<gateway-data>") && !strings.Contains(detail, "verify-logs") && !strings.Contains(detail, "log_run=")
+			strings.Contains(detail, "Command:") && strings.Contains(detail, "fixture check failed")
 	}) {
 		t.Fatalf("missing redacted inline diagnostics: %+v", failed.Warnings)
 	}
@@ -359,13 +349,9 @@ func TestLocalPRThroughMCP(t *testing.T) {
 	if err != nil || !bytes.Contains(data, []byte(filepath.Join(dataDir, "verify-logs"))) {
 		t.Fatalf("original log: %q, %v", data, err)
 	}
-	const reason = "The fixture documents the new test behavior."
-	workerCall("explain", workerapi.WorkerInput{File: "external.md", Reason: reason}, http.StatusOK)
-	check("external.md", "")
 	put(start.WorktreePath, "external.md", "updated\n")
-	submit := workerCall("submit", workerapi.WorkerInput{}, http.StatusOK)
-	if submit.Submission == nil || !submit.Submission.Submitted || len(submit.Warnings) != 1 ||
-		submit.Warnings[0].Status != "open" || submit.Warnings[0].WorkerReason != reason {
+	submit := workerCall("submit", struct{}{}, http.StatusOK)
+	if submit.Submission == nil || !submit.Submission.Submitted || len(submit.Warnings) != 0 {
 		t.Fatalf("submission: %+v", submit)
 	}
 	id := map[string]any{"task_id": start.ID}
@@ -382,18 +368,14 @@ func TestLocalPRThroughMCP(t *testing.T) {
 	call("wait", id, &ready)
 	if ready.Status != manager.Idle || ready.Submitted == nil || !*ready.Submitted ||
 		ready.Summary != "" ||
-		ready.Unresolved == nil || *ready.Unresolved || ready.VerifyStatus != "passed" ||
-		len(ready.WorkerReasons) != 1 || ready.WorkerReasons[0].Reason != reason ||
-		len(ready.DiffStat) > 1024 || !utf8.ValidString(ready.DiffStat) || !strings.HasSuffix(ready.DiffStat, "...") ||
-		!strings.Contains(ready.DiffStat, "beta/b.go") || !strings.Contains(ready.DiffStat, "Untracked files:\nalpha/a_test.go\nbeta/extra-fixture-00.md") ||
-		strings.Contains(ready.DiffStat, worktree.WorkerSettingsPath) {
+		ready.VerifyStatus != "passed" || !slices.Equal(ready.TouchedModules, []string{"beta", "docs"}) ||
+		len(ready.DiffStat) > 1024 || !utf8.ValidString(ready.DiffStat) || !strings.Contains(ready.DiffStat, "external.md") {
 		t.Fatalf("wait: %+v", ready)
 	}
-	workerCall("explain", workerapi.WorkerInput{File: "external.md", Reason: reason}, http.StatusForbidden)
 	var verified verifyResult
 	call("verify", id, &verified)
 	if !verified.Cached || len(verified.Steps) != 1 || verified.VerifyStatus != "passed" ||
-		len(verified.Warnings) != 1 || verified.Warnings[0].WorkerReason != reason {
+		len(verified.Warnings) != 0 {
 		t.Fatalf("verify: %+v", verified)
 	}
 	defaultPlan := verified.PlanHash
@@ -403,13 +385,8 @@ func TestLocalPRThroughMCP(t *testing.T) {
 	if verified.Cached || verified.PlanHash == defaultPlan || verified.VerifyStatus != "passed" {
 		t.Fatalf("additional plan: %+v", verified)
 	}
-	var blocked mergeResult
-	call("merge", id, &blocked)
-	if blocked.Status != "warnings_open" || blocked.OpenWarningCount != 1 || len(blocked.OpenWarnings) != 1 || blocked.OpenWarnings[0].WorkerReason != reason {
-		t.Fatalf("merge without approval: %+v", blocked)
-	}
 	var merged mergeResult
-	body := call("merge", map[string]any{"task_id": start.ID, "approve_worker_reasons": true}, &merged)
+	body := call("merge", id, &merged)
 	if merged.Status != "merged" || !merged.Cleaned || git(dir, "rev-parse", "HEAD") != merged.Commit ||
 		git(dir, "status", "--porcelain") != "" {
 		t.Fatalf("merge: %+v", merged)
@@ -488,19 +465,14 @@ func TestNonIsolatedTaskWorkerProtocolAndFullAnchorGate(t *testing.T) {
 	}
 	if started.WorktreePath != "" || request.WorkerToken == "" || request.WorkerURL != server.URL ||
 		request.WorkerBin != bin || request.WorkerID != started.ID ||
-		!strings.Contains(request.SystemPrompt, "Do not inspect the gateway installation, source, or data directories.") ||
 		!strings.Contains(request.SystemPrompt, `"$CC_GATEWAY_BIN" worker`) ||
-		!strings.Contains(request.SystemPrompt, "worker submit") || !strings.Contains(request.SystemPrompt, "worker explain --warning") {
+		!strings.Contains(request.SystemPrompt, "worker submit") {
 		t.Fatalf("non-isolated worker protocol: %+v %+v", started, request)
-	}
-	settings, err := os.ReadFile(request.SettingsPath)
-	if err != nil || !bytes.Contains(settings, []byte(`"mcp__cc-gateway__*"`)) || bytes.Contains(settings, []byte(`"hooks"`)) {
-		t.Fatalf("non-isolated settings: %s, %v", settings, err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, ".claude")); !os.IsNotExist(err) {
 		t.Fatalf("non-isolated settings polluted repository: %v", err)
 	}
-	workerCall := func(operation string, input workerapi.WorkerInput, want int) workerapi.WorkerResponse {
+	workerCall := func(operation string, input any, want int) workerapi.WorkerResponse {
 		t.Helper()
 		body, err := json.Marshal(input)
 		if err != nil {
@@ -533,24 +505,15 @@ func TestNonIsolatedTaskWorkerProtocolAndFullAnchorGate(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	workerCall("explain", workerapi.WorkerInput{File: "fixture.go", Reason: "Not a scoped edit"}, http.StatusBadRequest)
-	before := workerCall("submit", workerapi.WorkerInput{}, http.StatusOK)
-	if before.Submission == nil || before.Submission.Submitted || before.Submission.VerifyStatus != "skipped" ||
-		len(before.HardErrors) != 0 || len(before.Warnings) != 1 ||
-		before.Warnings[0].Target != "missing.go" || before.Warnings[0].Code != "missing_anchor_file" || before.Warnings[0].ID == "" {
+	before := workerCall("submit", struct{}{}, http.StatusOK)
+	if before.Submission != nil || len(before.HardErrors) != 0 || len(before.BlockingDebt) != 1 ||
+		before.BlockingDebt[0].Path != "missing.go" || before.BlockingDebt[0].Kind != "missing_anchor_file" {
 		t.Fatalf("initial submit did not check anchors: %+v", before)
-	}
-	warn := before.Warnings[0]
-	const reason = "The optional build is unavailable in the fixture."
-	workerCall("explain", workerapi.WorkerInput{Warning: warn.ID, Reason: reason}, http.StatusOK)
-	stillBlocked := workerCall("submit", workerapi.WorkerInput{}, http.StatusOK)
-	if stillBlocked.Submission == nil || stillBlocked.Submission.Submitted {
-		t.Fatalf("explanation waived an objective debt: %+v", stillBlocked)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "missing.go"), []byte("package fixture\nfunc Deferred() {}\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	submitted := workerCall("submit", workerapi.WorkerInput{}, http.StatusOK)
+	submitted := workerCall("submit", struct{}{}, http.StatusOK)
 	if submitted.Submission == nil || !submitted.Submission.Submitted || len(submitted.Warnings) != 0 {
 		t.Fatalf("fixed submit: %+v", submitted)
 	}
@@ -563,12 +526,9 @@ func TestNonIsolatedTaskWorkerProtocolAndFullAnchorGate(t *testing.T) {
 	if err != nil || wait.Status != manager.Idle {
 		t.Fatalf("wait: %+v, %v", wait, err)
 	}
-	if _, err := os.Stat(request.SettingsPath); !os.IsNotExist(err) {
-		t.Fatalf("temporary settings were not removed: %v", err)
-	}
 	var ready waitResult
 	call("wait", map[string]any{"task_id": started.ID}, false, &ready)
-	if ready.Submitted == nil || !*ready.Submitted || len(ready.WorkerReasons) != 0 {
+	if ready.Submitted == nil || !*ready.Submitted {
 		t.Fatalf("non-isolated MCP wait lost submission: %+v", ready)
 	}
 	var verified verifyResult

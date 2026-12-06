@@ -34,7 +34,7 @@
     },
     {
       "id": "pr-manager-pr-review",
-      "name": "manager/review.go 差异审查与告警处置",
+      "name": "manager/review.go 差异审查与报告",
       "kind": "symbol",
       "code_anchors": [
         {
@@ -45,9 +45,7 @@
             "Manager.finishReview",
             "Manager.review",
             "Manager.saveReview",
-            "reviewStatus",
-            "Manager.applyDispositions",
-            "DispositionRequest"
+            "reviewStatus"
           ]
         }
       ]
@@ -61,10 +59,10 @@
           "path": "internal/manager/review.go",
           "symbols": [
             "ReviewMerge",
-            "errGate",
             "Manager.Merge",
             "MergeOptions",
-            "Manager.rejectMerge",
+            "Manager.checkIsolated",
+            "Manager.finalReview",
             "mergeReview",
             "Manager.markCleaned",
             "Manager.Cleanup",
@@ -90,7 +88,7 @@
             "Manager.OpenVerifyLog",
             "Manager.VerifyLogPath",
             "Manager.runVerification",
-            "declaredVerifyPlan"
+            "preparePlan"
           ]
         }
       ]
@@ -147,14 +145,6 @@
       "response": "层级视图、连线投影与依赖摘要所用索引"
     },
     {
-      "id": "pr-manager->worker-review@control#36",
-      "from": "pr-manager-pr-merge",
-      "to": "worker-review-worker-submit",
-      "layer": "control",
-      "direction": "roundtrip",
-      "label": "核对当前树上的子任务说明并处理主 Agent 的批准"
-    },
-    {
       "id": "pr-manager->git-worktree@control#40",
       "from": "pr-manager-pr-merge",
       "to": "git-worktree-worktree-merge",
@@ -180,14 +170,6 @@
       "label": "复用同树验收回执或执行声明计划"
     },
     {
-      "id": "pr-manager-pr-workspace->git-worktree-worktree-hook@control",
-      "from": "pr-manager-pr-workspace",
-      "to": "git-worktree-worktree-hook",
-      "layer": "control",
-      "direction": "roundtrip",
-      "label": "安装并排除隔离子任务 Hook 设置"
-    },
-    {
       "id": "pr-manager-pr-workspace->topology-engine-topo-contract@control",
       "from": "pr-manager-pr-workspace",
       "to": "topology-engine-topo-contract",
@@ -209,7 +191,7 @@
       "to": "drift-gate-gate-review",
       "layer": "control",
       "direction": "roundtrip",
-      "label": "检查隔离任务的范围和候选拓扑"
+      "label": "检查隔离任务的拓扑和债务"
     },
     {
       "id": "pr-manager-pr-verify->pr-manager-pr-tree@control",
@@ -225,7 +207,7 @@
       "to": "topology-engine-topo-loader",
       "layer": "control",
       "direction": "roundtrip",
-      "label": "确认合并候选拓扑可以解析"
+      "label": "校验最终候选拓扑"
     },
     {
       "from": "pr-manager-pr-review",

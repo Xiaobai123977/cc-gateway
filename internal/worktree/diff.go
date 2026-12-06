@@ -71,13 +71,6 @@ func snapshotIndex(ctx context.Context, root string, links []string) (string, fu
 	return index, cleanup, nil
 }
 
-func (w Workspace) ExcludedPaths() []string {
-	if !w.WorkerHook {
-		return w.LinkedPaths
-	}
-	return append(slices.Clone(w.LinkedPaths), WorkerSettingsPath)
-}
-
 // SnapshotFingerprint hashes the tree that would be committed using a
 // temporary index. Ignored files and configured shared links are excluded.
 func (g *Git) SnapshotFingerprint(ctx context.Context, root string, links []string) (string, error) {
@@ -148,7 +141,7 @@ func (g *Git) DiffStat(ctx context.Context, w Workspace) string {
 		return ""
 	}
 	const limit = 1024
-	paths := exclusions(w.ExcludedPaths())
+	paths := exclusions(w.LinkedPaths)
 	out := &capped{limit: limit + 1}
 	args := []string{"-c", "core.quotePath=false", "diff", "--stat=1024,900", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color", base}
 	if err := stream(ctx, w.Path, "", out, append(args, paths...)...); err != nil {
@@ -165,11 +158,11 @@ func (g *Git) DiffStat(ctx context.Context, w Workspace) string {
 	return runner.Clip(strings.TrimRight(strings.ToValidUTF8(out.data.String(), "?"), "\r\n"), limit)
 }
 
-func (g *Git) Diff(ctx context.Context, w Workspace, maxBytes int) (Diff, error) {
+func (g *Git) Diff(ctx context.Context, w Workspace) (Diff, error) {
 	if err := w.Check(ctx); err != nil {
 		return Diff{}, err
 	}
-	index, cleanup, err := snapshotIndex(ctx, w.Path, w.ExcludedPaths())
+	index, cleanup, err := snapshotIndex(ctx, w.Path, w.LinkedPaths)
 	if err != nil {
 		return Diff{}, err
 	}
@@ -179,7 +172,7 @@ func (g *Git) Diff(ctx context.Context, w Workspace, maxBytes int) (Diff, error)
 		return Diff{}, err
 	}
 	args := []string{"diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color", "--ignore-submodules=none"}
-	raw, err := run(ctx, w.Path, index, append(slices.Clone(args), "--numstat", "-z", base, "--")...)
+	raw, err := run(ctx, w.Path, index, append(args, "--numstat", "-z", base, "--")...)
 	if err != nil {
 		return Diff{}, err
 	}
@@ -187,7 +180,7 @@ func (g *Git) Diff(ctx context.Context, w Workspace, maxBytes int) (Diff, error)
 	if err != nil {
 		return Diff{}, err
 	}
-	out := Diff{Files: make([]Change, 0), TreeHash: line(tree), BaseHead: baseHead}
+	out := Diff{Files: make([]Change, 0), TreeHash: line(tree), BaseHead: baseHead, Ancestor: base}
 	for _, entry := range fields(raw) {
 		parts := strings.SplitN(entry, "\t", 3)
 		if len(parts) != 3 {
@@ -209,15 +202,7 @@ func (g *Git) Diff(ctx context.Context, w Workspace, maxBytes int) (Diff, error)
 			return out, err
 		}
 	}
-	tracked, err := run(ctx, w.Path, index, "ls-files", "--cached", "-z")
-	if err != nil {
-		return Diff{}, err
-	}
-	out.Tracked = fields(tracked)
-	if maxBytes > 0 {
-		out.Patch, out.PatchTruncated, err = patch(ctx, w.Path, index, maxBytes, append(args, "--patch", base, "--")...)
-	}
-	return out, err
+	return out, nil
 }
 
 func linkedChange(name, linked string) bool {
@@ -229,15 +214,6 @@ func linkedChange(name, linked string) bool {
 
 func checkPaths(ctx context.Context, w Workspace, index, base string, changes []Change) ([]string, error) {
 	var hard []string
-	if w.WorkerHook {
-		tracked, err := run(ctx, w.Path, "", "ls-files", "-z", "--", WorkerSettingsPath)
-		if err != nil {
-			return nil, err
-		}
-		if len(tracked) > 0 {
-			hard = append(hard, "Gateway worker settings must stay untracked: "+WorkerSettingsPath)
-		}
-	}
 	if len(w.LinkedPaths) != 0 {
 		staged, err := run(ctx, w.Path, "", "diff", "--cached", "--name-only", "-z", "--")
 		if err != nil {
@@ -274,14 +250,17 @@ func checkPaths(ctx context.Context, w Workspace, index, base string, changes []
 		if err != nil {
 			return nil, err
 		}
-		target := filepath.FromSlash(string(data))
-		destination := filepath.Join(w.Path, filepath.Dir(filepath.FromSlash(name)), target)
-		if filepath.IsAbs(target) || filepath.VolumeName(target) != "" || !within(w.Path, destination) ||
-			!linkStaysWithin(w.Path, destination, 0) {
+		if !validLinkTarget(w.Path, name, data) {
 			hard = append(hard, fmt.Sprintf("symlink %q escapes the task worktree", name))
 		}
 	}
 	return hard, nil
+}
+
+func validLinkTarget(root, name string, data []byte) bool {
+	target := filepath.FromSlash(string(data))
+	destination := filepath.Join(root, filepath.Dir(filepath.FromSlash(name)), target)
+	return !filepath.IsAbs(target) && filepath.VolumeName(target) == "" && linkStaysWithin(root, destination, 0)
 }
 
 func linkStaysWithin(root, destination string, depth int) bool {

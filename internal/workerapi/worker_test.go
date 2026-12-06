@@ -104,6 +104,11 @@ func TestWorkerTopologyEndpoint(t *testing.T) {
 		!bytes.Contains(lookup.Body.Bytes(), []byte(`"mode":"lookup"`)) || !bytes.Contains(lookup.Body.Bytes(), []byte(`"match_kind":"line"`)) {
 		t.Fatalf("lookup: HTTP %d, %s", lookup.Code, lookup.Body)
 	}
+	for _, operation := range []string{"check", "explain"} {
+		if out := request(operation, `{}`, local, "", "Bearer "+token); out.Code != http.StatusNotFound {
+			t.Fatalf("retired worker route %s returned HTTP %d", operation, out.Code)
+		}
+	}
 	coverage := request("topology", `{"mode":"coverage","limit":1,"offset":2}`, local, "", "Bearer "+token)
 	var out manager.TopologyQueryResult
 	if err := json.Unmarshal(coverage.Body.Bytes(), &out); err != nil || coverage.Code != http.StatusOK || out.Mode != "coverage" || out.Coverage == nil ||
@@ -112,8 +117,7 @@ func TestWorkerTopologyEndpoint(t *testing.T) {
 	}
 	submit := request("submit", `{}`, local, "", "Bearer "+token)
 	var preview WorkerResponse
-	if err := json.Unmarshal(submit.Body.Bytes(), &preview); err != nil || submit.Code != http.StatusOK || !preview.WarningsTruncated ||
-		len(preview.Warnings) != gate.WarningPreviewLimit || preview.OpenWarningCount != gapCount || preview.Submission == nil || preview.Submission.Submitted {
+	if err := json.Unmarshal(submit.Body.Bytes(), &preview); err != nil || submit.Code != http.StatusOK || len(preview.BlockingDebt) != gate.WarningPreviewLimit || preview.FindingCount != gapCount || preview.Submission != nil {
 		t.Fatalf("submit: HTTP %d, %s, %v", submit.Code, submit.Body, err)
 	}
 	inspection, err := tasks.Inspect(task.ID, 0)

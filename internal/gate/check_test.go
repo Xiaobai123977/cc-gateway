@@ -24,7 +24,7 @@ func TestRepositoryTopologyAnchors(t *testing.T) {
 		t.Fatal(err)
 	}
 	tracked := strings.Split(strings.TrimSuffix(string(data), "\x00"), "\x00")
-	_, report, err := ReviewTopology(t.Context(), root, "repository", nil, DebtReport{}, tracked, nil, nil, nil)
+	_, report, err := ReviewTopology(t.Context(), root, "repository", nil, DebtReport{}, tracked, nil, nil)
 	if err != nil || !report.Passed {
 		for _, item := range report.BlockingDebt {
 			t.Log(item.Kind, item.Path, item.Message)
@@ -114,7 +114,7 @@ func TestDebtIsStableAcrossDiskAndCommit(t *testing.T) {
 }
 
 func TestRemovedTopologyBlocks(t *testing.T) {
-	_, report, err := ReviewTopology(context.Background(), t.TempDir(), "tree", &topology.Topology{}, DebtReport{}, nil, nil, nil, nil)
+	_, report, err := ReviewTopology(context.Background(), t.TempDir(), "tree", &topology.Topology{}, DebtReport{}, nil, nil, nil)
 	if err != nil || len(report.HardErrors) != 1 || !strings.Contains(report.HardErrors[0], "topology_removed") || report.Passed {
 		t.Fatalf("%+v %v", report, err)
 	}
@@ -136,7 +136,7 @@ func TestDebtGateRejectsNewDebtOnCleanBaseline(t *testing.T) {
 
 	writeFixture(t, root, "orphan.go", "package main\nfunc unused() {}\n")
 	_, report, err := ReviewTopology(t.Context(), root, "candidate", tree, base,
-		append(files, "orphan.go"), []worktree.Change{{Path: "orphan.go"}}, nil, nil)
+		append(files, "orphan.go"), []worktree.Change{{Path: "orphan.go"}}, nil)
 	want := DebtDelta{CandidateDebtCount: 2, NewDebtCount: 2}
 	if err != nil || report.Passed || report.DebtDelta != want || len(report.BlockingDebt) != 2 ||
 		report.BlockingDebt[0].Kind != "unowned_file" || report.BlockingDebt[1].Kind != "unreachable_file" {
@@ -179,7 +179,7 @@ func TestDebtGateAllowsLeavingOrReducingUntouchedHistoricalDebt(t *testing.T) {
 	t.Run("modifying an owned file", func(t *testing.T) {
 		writeFixture(t, root, "main.go", main.String()+"// An unrelated edit.\n")
 		_, report, err := ReviewTopology(t.Context(), root, "edit", tree, base, files,
-			[]worktree.Change{{Path: "main.go"}}, nil, []string{"app"})
+			[]worktree.Change{{Path: "main.go"}}, nil)
 		want := DebtDelta{BaselineDebtCount: 13, CandidateDebtCount: 13}
 		if err != nil || !report.Passed || report.DebtDelta != want || len(report.BlockingDebt) != 0 {
 			t.Fatalf("untouched historical debt blocked an owned edit: %+v, %v", report, err)
@@ -193,7 +193,7 @@ func TestDebtGateAllowsLeavingOrReducingUntouchedHistoricalDebt(t *testing.T) {
 		}
 		remaining := slices.DeleteFunc(slices.Clone(files), func(name string) bool { return name == removed })
 		_, report, err := ReviewTopology(t.Context(), root, "deletion", tree, base, remaining,
-			[]worktree.Change{{Path: removed}}, nil, nil)
+			[]worktree.Change{{Path: removed}}, nil)
 		want := DebtDelta{BaselineDebtCount: 13, CandidateDebtCount: 11, ResolvedDebtCount: 2}
 		if err != nil || !report.Passed || report.DebtDelta != want || len(report.BlockingDebt) != 0 {
 			t.Fatalf("debt-reducing deletion was blocked: %+v, %v", report, err)
@@ -233,7 +233,7 @@ func TestDebtReportsShardedAndInlineModules(t *testing.T) {
 	const workerShard = topology.LeavesDir + "/worker.json"
 	writeFixture(t, root, workerShard, `{"parent":"worker","nodes":[{"id":"other","name":"Other leaf","kind":"file","code_anchors":[{"path":"shared.txt"}]}]}`)
 	changes := []worktree.Change{{Path: firstShard}, {Path: workerShard}, {Path: "model.txt"}, {Path: "shared.txt"}}
-	_, report, err := ReviewTopology(t.Context(), root, "candidate", tree, base, append(files, workerShard), changes, nil, nil)
+	_, report, err := ReviewTopology(t.Context(), root, "candidate", tree, base, append(files, workerShard), changes, nil)
 	if err != nil || report.Passed || !slices.Equal(report.TouchedModules, []string{"data", "mcp", "worker"}) ||
 		len(report.BlockingDebt) != 1 || report.BlockingDebt[0].Kind != "overlapping_owner" ||
 		report.BlockingDebt[0].Path != "shared.txt" {
@@ -241,7 +241,7 @@ func TestDebtReportsShardedAndInlineModules(t *testing.T) {
 	}
 
 	_, report, err = ReviewTopology(t.Context(), root, "shard-only", tree, base, append(files, workerShard),
-		[]worktree.Change{{Path: workerShard}}, nil, nil)
+		[]worktree.Change{{Path: workerShard}}, nil)
 	if err != nil || !slices.Equal(report.TouchedModules, []string{"worker"}) {
 		t.Fatalf("shard-only module attribution: %+v, %v", report, err)
 	}
@@ -263,8 +263,8 @@ func TestReportPassedUsesBlockingFindings(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			report := Report{BlockingDebt: test.debt, VerifyStatus: test.status}
 			report.HardErrors = test.hard
-			report.Warn("out_of_scope_edit", "medium", "example.go", "A finding for review.")
-			report.ApplyDispositions(nil)
+			report.Warn("verify_failed", "medium", "example.go", "An optional step failed.")
+			report.UpdateStatus()
 			if report.Passed != test.passed || report.OpenWarningCount != 1+len(test.debt) {
 				t.Fatalf("unexpected report: %+v", report)
 			}
@@ -280,5 +280,25 @@ func writeFixture(t *testing.T, root, name, data string) {
 	}
 	if err := os.WriteFile(full, []byte(data), 0600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestGoReachabilityFollowsDeclaredPackageAndReceiver(t *testing.T) {
+	graph := newReferenceGraph()
+	graph.add("go.mod", []byte("module example.test/project\n"))
+	sources := map[string]string{
+		"cmd/main.go":               "package main\nimport \"example.test/project/net-server/v2\"\nfunc main() { srv := &network.Server[int]{}; srv.Handle() }",
+		"net-server/v2/server.go":   "package network\ntype Server[T any] struct{}",
+		"net-server/v2/handlers.go": "package network\nfunc (*Server[T]) Handle() {}",
+		"net-server/v2/unused.go":   "package network\nfunc unused() {}",
+	}
+	files := make(map[string]bool)
+	for name, code := range sources {
+		graph.add(name, []byte(code))
+		files[name] = true
+	}
+	active, err := graph.reachable(t.Context(), files, make(map[string]bool))
+	if err != nil || !active["net-server/v2/server.go"] || !active["net-server/v2/handlers.go"] || active["net-server/v2/unused.go"] {
+		t.Fatalf("reachable: %v, %v", active, err)
 	}
 }

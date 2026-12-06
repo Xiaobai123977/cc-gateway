@@ -9,7 +9,6 @@
         {
           "path": "internal/workerapi/worker.go",
           "symbols": [
-            "WorkerInput",
             "WorkerResponse",
             "Register"
           ]

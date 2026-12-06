@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -22,7 +21,16 @@ import (
 )
 
 func PlanHash(plan []topology.VerifyStep) string {
-	data, _ := json.Marshal(plan)
+	type stepKey struct {
+		Name, Command string
+		Timeout       int
+		Required      bool
+	}
+	keys := make([]stepKey, 0, len(plan))
+	for _, step := range plan {
+		keys = append(keys, stepKey{step.Name, step.CommandKey(), step.Timeout(), step.IsRequired()})
+	}
+	data, _ := json.Marshal(keys)
 	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 
@@ -50,8 +58,6 @@ func (r *Report) SetStaticChecks() {
 	}
 	if len(r.HardErrors) > 0 && len(r.TopologyErrors) == 0 {
 		r.StaticChecks[0].Status = "failed"
-	} else if len(r.OutOfBounds) != 0 {
-		r.StaticChecks[0].Status = "warning"
 	}
 	if len(r.TopologyErrors) != 0 {
 		r.StaticChecks[1].Status = "warning"
@@ -67,13 +73,9 @@ func (r *Report) SetStaticChecks() {
 	}
 }
 
-func (r Report) Matches(tree, plan string) bool {
-	return tree != "" && r.TreeHash == tree && r.PlanHash == plan
-}
-
 // RunVerification completes the dynamic stage and publishes immutable
 // progress snapshots. Hard errors prevent commands from starting.
-func RunVerification(ctx context.Context, report Report, plan []topology.VerifyStep, root, logRoot string, prior *Report, force, skip bool, publish func(Report)) (Report, error) {
+func RunVerification(ctx context.Context, report Report, plan []topology.VerifyStep, root, logRoot, base string, prior *Receipt, publish func(Report)) (Report, error) {
 	report.PlanHash, report.CheckedAt = PlanHash(plan), time.Now().UTC()
 	report.VerifyEnv = VerificationEnvironment()
 	report.VerifyStatus = "skipped"
@@ -81,14 +83,19 @@ func RunVerification(ctx context.Context, report Report, plan []topology.VerifyS
 	for i, step := range plan {
 		report.VerifySteps[i] = StepResult{Name: step.Name, Status: "skipped"}
 	}
-	report.VerifySkipped = skip
-	if len(report.HardErrors) > 0 || len(report.BlockingDebt) > 0 || skip || len(plan) == 0 {
+	if len(report.HardErrors) > 0 || len(report.BlockingDebt) > 0 {
 		return report, nil
 	}
-	if !force && prior != nil && prior.VerifyStatus == "passed" && prior.Matches(report.TreeHash, report.PlanHash) &&
-		prior.VerifyEnv != "" && prior.VerifyEnv == report.VerifyEnv {
-		report.VerifyStatus, report.Cached, report.CheckedAt = "passed", true, prior.CheckedAt
-		report.VerifySteps, report.LogRun = slices.Clone(prior.VerifySteps), prior.LogRun
+	if prior != nil && prior.Passed && report.TreeHash != "" && prior.TreeHash == report.TreeHash &&
+		prior.BaseHead == base && prior.PlanHash == report.PlanHash && prior.Env == report.VerifyEnv {
+		report.Cached = true
+		if len(plan) > 0 {
+			report.VerifyStatus = "passed"
+		}
+		report.VerifySteps, report.LogRun = cloneSteps(prior.Steps), prior.LogRun
+		return report, nil
+	}
+	if len(plan) == 0 {
 		return report, nil
 	}
 	var nonce [12]byte
@@ -106,7 +113,7 @@ func RunVerification(ctx context.Context, report Report, plan []topology.VerifyS
 	}
 	progress := func() {
 		view := report
-		view.VerifySteps = slices.Clone(report.VerifySteps)
+		view.VerifySteps = cloneSteps(report.VerifySteps)
 		if publish != nil {
 			publish(view)
 		}
@@ -131,9 +138,6 @@ func RunVerification(ctx context.Context, report Report, plan []topology.VerifyS
 }
 
 func (r *Report) UpdateVerificationWarnings(plan []topology.VerifyStep) {
-	if r.VerifySkipped && len(r.VerifySteps) > 0 && len(r.HardErrors) == 0 {
-		r.Warn("verify_skipped", "high", "verification", "The declared verification plan was explicitly skipped.")
-	}
 	for i, step := range r.VerifySteps {
 		switch step.Status {
 		case "passed", "failed", "warning":

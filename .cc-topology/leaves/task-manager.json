@@ -63,7 +63,7 @@
           "path": "internal/manager/manager.go",
           "symbols": [
             "Manager.Wait",
-            "Manager.WaitDiffStat",
+            "Snapshot.clone",
             "task.snapshot",
             "task.waitResult",
             "WaitTaskLimit"

@@ -131,12 +131,16 @@ func (g *referenceGraph) reachable(ctx context.Context, files, roots map[string]
 
 func linkGoFiles(files map[string]scannedGoFile, modules map[string]string, roots map[string]bool, edges map[string][]string) {
 	packages := make(map[string]map[string][]string)
+	pkgNames := make(map[string]string)
+	typeFiles := make(map[string]map[string][]string)
 	initializers := make(map[string][]string)
 	for name, source := range files {
 		pkg := source.dir
 		if packages[pkg] == nil {
 			packages[pkg] = make(map[string][]string)
+			typeFiles[pkg] = make(map[string][]string)
 		}
+		pkgNames[pkg] = source.file.Name.Name
 		for _, decl := range source.file.Decls {
 			switch decl := decl.(type) {
 			case *ast.FuncDecl:
@@ -166,6 +170,7 @@ func linkGoFiles(files map[string]scannedGoFile, modules map[string]string, root
 						}
 					case *ast.TypeSpec:
 						packages[pkg][spec.Name.Name] = append(packages[pkg][spec.Name.Name], name)
+						typeFiles[pkg][spec.Name.Name] = append(typeFiles[pkg][spec.Name.Name], name)
 					}
 				}
 			}
@@ -173,6 +178,15 @@ func linkGoFiles(files map[string]scannedGoFile, modules map[string]string, root
 	}
 	for name, source := range files {
 		pkg := source.dir
+		for _, decl := range source.file.Decls {
+			if method, ok := decl.(*ast.FuncDecl); ok && method.Recv != nil && len(method.Recv.List) != 0 {
+				for _, owner := range typeFiles[pkg][receiverType(method.Recv.List[0].Type)] {
+					if owner != name {
+						edges[owner] = append(edges[owner], name)
+					}
+				}
+			}
+		}
 		edges[name] = append(edges[name], initializers[pkg]...)
 		imports := make(map[string]string)
 		for _, spec := range source.file.Imports {
@@ -189,7 +203,7 @@ func linkGoFiles(files map[string]scannedGoFile, modules map[string]string, root
 			if packages[dir] == nil {
 				continue
 			}
-			alias := path.Base(importPath)
+			alias := pkgNames[dir]
 			if spec.Name != nil {
 				alias = spec.Name.Name
 			}
@@ -213,6 +227,22 @@ func linkGoFiles(files map[string]scannedGoFile, modules map[string]string, root
 			return true
 		})
 	}
+}
+
+func receiverType(expr ast.Expr) string {
+	switch expr := expr.(type) {
+	case *ast.Ident:
+		return expr.Name
+	case *ast.StarExpr:
+		return receiverType(expr.X)
+	case *ast.IndexExpr:
+		return receiverType(expr.X)
+	case *ast.IndexListExpr:
+		return receiverType(expr.X)
+	case *ast.ParenExpr:
+		return receiverType(expr.X)
+	}
+	return ""
 }
 
 func textReferences(name, extension string, data []byte, files map[string]bool) []string {

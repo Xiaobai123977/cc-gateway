@@ -88,20 +88,23 @@ type waitArgs struct {
 }
 
 type waitResult struct {
-	ID            string                 `json:"task_id"`
-	Status        manager.Status         `json:"status"`
-	TimedOut      bool                   `json:"timed_out"`
-	Phase         string                 `json:"phase,omitempty"`
-	CurrentTool   string                 `json:"current_tool,omitempty"`
-	RecentActions []string               `json:"recent_actions,omitempty"`
-	OtherTasks    []manager.WaitTask     `json:"other_tasks,omitempty"`
-	WorktreePath  string                 `json:"worktree_path,omitempty"`
-	DiffStat      string                 `json:"diff_stat,omitempty"`
-	Submitted     *bool                  `json:"submitted,omitempty"`
-	VerifyStatus  string                 `json:"verify_status,omitempty"`
-	Unresolved    *bool                  `json:"has_unresolved_warnings,omitempty"`
-	WorkerReasons []manager.WorkerReason `json:"worker_reasons,omitempty"`
-	Summary       string                 `json:"summary,omitempty"`
+	ID                string             `json:"task_id"`
+	Status            manager.Status     `json:"status"`
+	TimedOut          bool               `json:"timed_out"`
+	Phase             string             `json:"phase,omitempty"`
+	CurrentTool       string             `json:"current_tool,omitempty"`
+	RecentActions     []string           `json:"recent_actions,omitempty"`
+	OtherTasks        []manager.WaitTask `json:"other_tasks,omitempty"`
+	WorktreePath      string             `json:"worktree_path,omitempty"`
+	DiffStat          string             `json:"diff_stat,omitempty"`
+	Submitted         *bool              `json:"submitted,omitempty"`
+	TouchedModules    []string           `json:"touched_modules,omitempty"`
+	ProbeUpdated      *bool              `json:"probe_updated,omitempty"`
+	ResolvedDebtCount *int               `json:"resolved_debt_count,omitempty"`
+	TreeHash          string             `json:"tree_hash,omitempty"`
+	FilesRead         int                `json:"files_read"`
+	VerifyStatus      string             `json:"verify_status,omitempty"`
+	Summary           string             `json:"summary,omitempty"`
 }
 
 const cacheKeepaliveNext = "Cache keep-alive only. Do not analyze or run any other tool; immediately call wait again with these task_ids."
@@ -161,7 +164,7 @@ func wait(ctx context.Context, tasks *manager.Manager, req *sdk.CallToolRequest,
 	if result.TimedOut && keepaliveFirst {
 		return keepaliveResult{"keepalive", len(ids), ids, cacheKeepaliveNext}, nil
 	}
-	out := waitResult{ID: result.ID, Status: result.Status, TimedOut: result.TimedOut, OtherTasks: result.OtherTasks}
+	out := waitResult{ID: result.ID, Status: result.Status, TimedOut: result.TimedOut, OtherTasks: result.OtherTasks, FilesRead: result.FilesRead}
 	for i := range out.OtherTasks {
 		out.OtherTasks[i].CurrentTool = runner.Clip(out.OtherTasks[i].CurrentTool, 120)
 	}
@@ -178,18 +181,12 @@ func wait(ctx context.Context, tasks *manager.Manager, req *sdk.CallToolRequest,
 	if result.Error != "" {
 		out.Summary = runner.Clip(result.Error, 500)
 	}
-	if result.WorktreePath != "" && !args.Peek {
-		out.DiffStat = tasks.WaitDiffStat(ctx, result)
-	}
 	if result.WorktreePath != "" || result.Submission != nil {
-		submitted, unresolved := false, true
-		out.Submitted, out.Unresolved = &submitted, &unresolved
+		submitted := result.Submitted
+		out.Submitted = &submitted
 		if s := result.Submission; s != nil {
-			out.Submitted, out.Unresolved, out.VerifyStatus = &s.Submitted, &s.Unresolved, s.VerifyStatus
-			out.WorkerReasons = append([]manager.WorkerReason(nil), s.Reasons...)
-			for i := range out.WorkerReasons {
-				out.WorkerReasons[i].Reason = runner.Clip(out.WorkerReasons[i].Reason, 500)
-			}
+			out.VerifyStatus, out.TreeHash, out.DiffStat = s.VerifyStatus, s.TreeHash, s.DiffStat
+			out.TouchedModules, out.ProbeUpdated, out.ResolvedDebtCount = s.TouchedModules, &s.ProbeUpdated, &s.ResolvedDebtCount
 		}
 	}
 	if out.Summary == "" && (out.Submitted == nil || !*out.Submitted || result.Status == manager.Failed) {

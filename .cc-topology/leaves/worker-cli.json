@@ -3,13 +3,12 @@
   "nodes": [
     {
       "id": "worker-cli-worker-command",
-      "name": "workerCLI 命令分发与编辑 Hook",
+      "name": "workerCLI 命令分发",
       "kind": "symbol",
       "code_anchors": [
         {
           "path": "cmd/cc-gateway/worker.go",
           "symbols": [
-            "workerHookError",
             "workerCLI"
           ]
         }
@@ -30,13 +29,13 @@
     },
     {
       "id": "worker-cli-worker-output",
-      "name": "诊断裁剪与 explain 提示",
+      "name": "交差诊断与裁剪",
       "kind": "symbol",
       "code_anchors": [
         {
           "path": "cmd/cc-gateway/worker.go",
           "symbols": [
-            "printWorkerExplain",
+            "printSubmitFindings",
             "diagnosticTail"
           ]
         }
@@ -63,7 +62,7 @@
       "to": "worker-cli-worker-command",
       "layer": "control",
       "direction": "roundtrip",
-      "label": "运行编辑 Hook、登记理由或提交"
+      "label": "提交工作树进行验收"
     },
     {
       "id": "worker-cli->worker-api@data#32",

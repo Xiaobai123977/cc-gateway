@@ -19,7 +19,7 @@ type taskTree struct {
 
 func (m *Manager) reviewTree(ctx context.Context, t *task) taskTree {
 	if w := t.workspace; w != nil {
-		return taskTree{root: w.Path, git: true, excluded: w.ExcludedPaths()}
+		return taskTree{root: w.Path, git: true, excluded: w.LinkedPaths}
 	}
 	if root, err := m.git.CheckoutRoot(ctx, t.Workdir); err == nil {
 		return taskTree{root: root, git: true}
@@ -47,6 +47,7 @@ type directoryState struct {
 }
 
 func scanDirectory(ctx context.Context, name string) (directoryState, error) {
+	const maxFiles, maxBytes = 50_000, 512 << 20
 	root, err := os.OpenRoot(name)
 	if err != nil {
 		return directoryState{}, err
@@ -55,6 +56,8 @@ func scanDirectory(ctx context.Context, name string) (directoryState, error) {
 	whole := sha256.New()
 	wholeEntries := json.NewEncoder(whole)
 	var state directoryState
+	var files int
+	var size int64
 	err = fs.WalkDir(root.FS(), ".", func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -63,22 +66,35 @@ func scanDirectory(ctx context.Context, name string) (directoryState, error) {
 			return err
 		}
 		if entry.IsDir() {
-			if entry.Name() == ".git" {
+			switch entry.Name() {
+			case ".git", "node_modules", "target", "dist", "build", ".venv", "__pycache__", ".cache":
 				return fs.SkipDir
 			}
 			return nil
 		}
+		files++
+		if files > maxFiles {
+			return fmt.Errorf("task directory exceeds scan limit of %d files", maxFiles)
+		}
 		digest := sha256.New()
 		switch {
 		case entry.Type().IsRegular():
+			info, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			if info.Size() > maxBytes-size {
+				return fmt.Errorf("task directory exceeds scan limit of %d bytes", maxBytes)
+			}
 			file, err := root.Open(path)
 			if err != nil {
 				return err
 			}
-			_, err = io.Copy(digest, file)
+			n, err := io.Copy(digest, io.LimitReader(file, maxBytes-size+1))
 			if err := errors.Join(err, file.Close()); err != nil {
 				return err
 			}
+			size += n
 			state.files = append(state.files, path)
 		case entry.Type()&os.ModeSymlink != 0:
 			target, err := root.Readlink(path)
@@ -86,8 +102,12 @@ func scanDirectory(ctx context.Context, name string) (directoryState, error) {
 				return err
 			}
 			_, _ = io.WriteString(digest, target)
+			size += int64(len(target))
 		default:
 			return nil
+		}
+		if size > maxBytes {
+			return fmt.Errorf("task directory exceeds scan limit of %d bytes", maxBytes)
 		}
 		fingerprint := []any{path, entry.Type(), fmt.Sprintf("%x", digest.Sum(nil))}
 		_ = wholeEntries.Encode(fingerprint)

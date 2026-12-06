@@ -22,8 +22,7 @@ import (
 )
 
 type Git struct {
-	locks     sync.Map
-	excludeMu sync.Mutex
+	locks sync.Map
 }
 
 func (g *Git) Lock(repo Repo) func() {
@@ -526,9 +525,30 @@ func checkCleanupStatus(ctx context.Context, w Workspace) (bool, error) {
 	if err := w.Check(ctx); err != nil {
 		return false, err
 	}
-	workerSettings, err := checkIgnoredWorkerFiles(ctx, w)
-	if err != nil {
+	// Git normally drops ignored build outputs during cleanup. Keep local
+	// Claude configuration unless the caller explicitly discards the checkout.
+	const configDir = ".claude"
+	config, err := os.Lstat(filepath.Join(w.Path, configDir))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return false, err
+	}
+	if err == nil && !w.hasSharedLink(configDir) {
+		if config.Mode()&os.ModeSymlink != 0 {
+			return false, errors.New("worktree .claude is a link; use force to discard it")
+		}
+		pathspec := configDir
+		if runtime.GOOS == "windows" {
+			pathspec = ":(icase,literal)" + pathspec
+		}
+		ignored, err := run(ctx, w.Path, "", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", pathspec)
+		if err != nil {
+			return false, err
+		}
+		for _, name := range fields(ignored) {
+			if !w.hasSharedLink(name) {
+				return false, fmt.Errorf("worktree has local configuration %q; use force to discard it", name)
+			}
+		}
 	}
 	status, err := run(ctx, w.Path, "", "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=none")
 	if err != nil {
@@ -537,7 +557,7 @@ func checkCleanupStatus(ctx context.Context, w Workspace) (bool, error) {
 	forceRemove := false
 	for _, entry := range fields(status) {
 		name, untracked := strings.CutPrefix(entry, "?? ")
-		if !untracked || !(workerSettings && samePath(name, WorkerSettingsPath) || w.hasSharedLink(name)) {
+		if !untracked || !w.hasSharedLink(name) {
 			return false, errors.New("worktree has local files or edits; use force to discard them")
 		}
 		// Git requires --force to remove these untracked gateway files.

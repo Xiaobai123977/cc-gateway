@@ -26,11 +26,6 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), shutdownSignals()...)
 	defer stop()
 	if err := run(ctx, os.Args[1:]); err != nil && !errors.Is(err, flag.ErrHelp) {
-		var hook workerHookError
-		if errors.As(err, &hook) {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(2)
-		}
 		log.Print(err)
 		os.Exit(1)
 	}
@@ -38,7 +33,7 @@ func main() {
 
 func run(ctx context.Context, args []string) error {
 	if len(args) > 0 && args[0] == "worker" {
-		return workerCLI(ctx, args[1:], os.Stdin, os.Stdout)
+		return workerCLI(ctx, args[1:], os.Stdout)
 	}
 	flags := flag.NewFlagSet("cc-gateway", flag.ContinueOnError)
 	addr := flags.String("addr", defaultAddr, "HTTP listen address")

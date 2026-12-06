@@ -108,9 +108,9 @@
             },
             {
               "id": "worker-cli",
-              "name": "子任务 CLI 与编辑 Hook",
+              "name": "子任务 CLI",
               "kind": "service",
-              "summary": "查询任务拓扑、检查 Claude Code 写入目标、登记理由并提交终审申请。",
+              "summary": "查询任务拓扑并提交当前工作树验收。",
               "constraints": [
                 "通过 CC_GATEWAY_BIN 调用子任务 CLI，提交失败时输出有界的内联诊断和可执行的说明命令。已处理的告警不重复打印，也不提示执行 explain。"
               ]
@@ -145,7 +145,7 @@
                   "id": "web-task-board",
                   "name": "任务看板",
                   "kind": "service",
-                  "summary": "通过 SSE 接收任务快照，显示告警、处置理由和验收日志，并把快照同步给拓扑页。"
+                  "summary": "通过 SSE 接收任务快照，显示债务、验收状态与日志，并把快照同步给拓扑页。"
                 },
                 {
                   "id": "web-topology-api",
@@ -228,7 +228,7 @@
               "id": "task-history",
               "name": "任务历史",
               "kind": "store",
-              "summary": "以 JSONL 保存任务、契约、子任务申请、验收回执和终审处置。"
+              "summary": "以 JSONL 保存任务、契约、交差结果和验收回执。"
             }
           ]
         },
@@ -242,7 +242,7 @@
               "id": "pr-manager",
               "name": "本地审查协调",
               "kind": "service",
-              "summary": "协调隔离与非隔离任务的验收，记录当前任务树的告警批准理由。",
+              "summary": "协调任务树验收、最终候选树验证和合入发布。",
               "constraints": [
                 "以任务基准提交中的拓扑作为范围和动态验收计划的来源。",
                 "告警批准只对当前任务树生效。",
@@ -256,7 +256,7 @@
               "id": "worker-review",
               "name": "子任务自检与提交",
               "kind": "service",
-              "summary": "校验当前轮次令牌和文件范围，记录子任务说明，执行自检并生成终审申请。",
+              "summary": "校验轮次令牌，执行静态门控、最新基准合并预检和声明测试。",
               "constraints": [
                 "隔离任务的编辑范围来自基准拓扑；非隔离任务不安装文件范围 Hook，仍需凭轮次令牌提交验收。",
                 "机械故障阻止提交，子任务说明由主 Agent 对当前工作树快照批准。"

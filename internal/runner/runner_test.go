@@ -122,25 +122,25 @@ func TestClaudeArguments(t *testing.T) {
 	got := arguments(Request{SessionID: "session", PermissionMode: "plan", MaxTurns: 7, SystemPrompt: "Scope only"})
 	want := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
 		"--include-partial-messages", "--permission-mode", "plan", "--max-turns", "7", "--resume", "session",
-		"--append-system-prompt", "Scope only"}
+		"--append-system-prompt", "Scope only", "--disallowedTools", "mcp__cc-gateway__*"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("arguments = %v", got)
 	}
 	got = arguments(Request{PermissionMode: "auto"})
-	if slices.Contains(got, "--max-turns") || !slices.Equal(got[len(got)-2:], []string{"--permission-mode", "auto"}) {
+	if slices.Contains(got, "--max-turns") || !slices.Equal(got[len(got)-4:], []string{"--permission-mode", "auto", "--disallowedTools", "mcp__cc-gateway__*"}) {
 		t.Fatalf("default arguments = %v", got)
 	}
 }
 
 func TestWorkerTopologyPermissions(t *testing.T) {
-	got := arguments(Request{PermissionMode: "auto", SettingsPath: "worker.json"})
+	got := arguments(Request{PermissionMode: "auto", WorkerToken: "token"})
 	start := slices.Index(got, "--allowedTools")
 	if start < 0 {
 		t.Fatalf("missing worker permissions: %v", got)
 	}
 	want := []string{
-		`Bash("$CC_GATEWAY_BIN" worker explain *)`, `Bash("$CC_GATEWAY_BIN" worker submit *)`, `Bash("$CC_GATEWAY_BIN" worker topology *)`,
-		`PowerShell(& $env:CC_GATEWAY_BIN worker explain *)`, `PowerShell(& $env:CC_GATEWAY_BIN worker submit *)`, `PowerShell(& $env:CC_GATEWAY_BIN worker topology *)`,
+		`Bash("$CC_GATEWAY_BIN" worker submit)`, `Bash("$CC_GATEWAY_BIN" worker topology *)`,
+		`PowerShell(& $env:CC_GATEWAY_BIN worker submit)`, `PowerShell(& $env:CC_GATEWAY_BIN worker topology *)`,
 	}
 	if !slices.Equal(got[start+1:], want) {
 		t.Fatalf("worker permissions: %v", got[start+1:])

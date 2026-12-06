@@ -19,7 +19,6 @@ type Request struct {
 	PermissionMode string
 	MaxTurns       int
 	SystemPrompt   string
-	SettingsPath   string
 	WorkerURL      string
 	WorkerID       string
 	WorkerBin      string
@@ -51,12 +50,11 @@ func arguments(req Request) []string {
 	if req.SystemPrompt != "" {
 		args = append(args, "--append-system-prompt", req.SystemPrompt)
 	}
-	if req.SettingsPath != "" {
-		args = append(args, "--settings", req.SettingsPath)
-		// Limit the CLI permission to operations supported during a worker round.
+	args = append(args, "--disallowedTools", "mcp__cc-gateway__*")
+	if req.WorkerToken != "" {
 		bash, ps := WorkerCommands()
-		args = append(args, "--allowedTools", "Bash("+bash+" explain *)", "Bash("+bash+" submit *)", "Bash("+bash+" topology *)",
-			"PowerShell("+ps+" explain *)", "PowerShell("+ps+" submit *)", "PowerShell("+ps+" topology *)")
+		args = append(args, "--allowedTools", "Bash("+bash+" submit)", "Bash("+bash+" topology *)",
+			"PowerShell("+ps+" submit)", "PowerShell("+ps+" topology *)")
 	}
 	return args
 }

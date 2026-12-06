@@ -17,141 +17,57 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"cc-gateway/internal/gate"
 	"cc-gateway/internal/runner"
 	"cc-gateway/internal/topology"
 	"cc-gateway/internal/workerapi"
 )
 
-type workerHookError struct{ error }
-
-func workerCLI(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) error {
+func workerCLI(ctx context.Context, args []string, stdout io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: cc-gateway worker <explain|submit|topology|check-hook>")
+		return errors.New("usage: cc-gateway worker <topology|submit>")
 	}
-	operation := args[0]
-	var in workerapi.WorkerInput
-	switch operation {
+	switch args[0] {
 	case "topology":
 		return workerTopology(ctx, args[1:], stdout)
-	case "check-hook":
+	case "submit":
 		if len(args) != 1 {
-			return workerHookError{errors.New("check-hook does not take arguments")}
-		}
-		var hook struct {
-			Cwd       string `json:"cwd"`
-			ToolInput struct {
-				File     string `json:"file_path"`
-				Notebook string `json:"notebook_path"`
-			} `json:"tool_input"`
-		}
-		if err := json.NewDecoder(io.LimitReader(stdin, 16<<20)).Decode(&hook); err != nil {
-			return workerHookError{fmt.Errorf("read Claude Code hook input: %w", err)}
-		}
-		in.File, in.Cwd = hook.ToolInput.File, hook.Cwd
-		if in.File == "" {
-			in.File = hook.ToolInput.Notebook
-		}
-		if in.File == "" {
-			return nil
-		}
-		operation = "check"
-	case "explain", "submit":
-		flags := flag.NewFlagSet("worker "+operation, flag.ContinueOnError)
-		if operation == "explain" {
-			flags.StringVar(&in.File, "file", "", "path relative to the worktree")
-			flags.StringVar(&in.Warning, "warning", "", "warning ID")
-			flags.StringVar(&in.Reason, "reason", "", "reason for the change")
-		} else {
-			in.Reasons = make(map[string]string)
-			flags.Func("reason", "warning ID and reason, separated by =", func(value string) error {
-				id, reason, ok := strings.Cut(value, "=")
-				if !ok || id == "" || strings.TrimSpace(reason) == "" || in.Reasons[id] != "" {
-					return errors.New("expected a unique warning ID with a reason")
-				}
-				in.Reasons[id] = reason
-				return nil
-			})
-		}
-		if err := flags.Parse(args[1:]); err != nil {
-			return err
-		}
-		if flags.NArg() != 0 {
-			return errors.New("unexpected worker arguments")
+			return errors.New("worker submit does not take arguments")
 		}
 	default:
-		return fmt.Errorf("unknown worker command %q", operation)
+		return fmt.Errorf("unknown worker command %q", args[0])
 	}
 	var out workerapi.WorkerResponse
-	err := callWorker(ctx, operation, in, &out)
-	if operation == "check" {
-		if err != nil {
-			return workerHookError{err}
-		}
-		if out.OutsideScope != "" {
-			return workerHookError{fmt.Errorf("File %q is outside this task's scope. Leave it unchanged or run worker explain --file %q --reason REASON before retrying", out.OutsideScope, out.OutsideScope)}
-		}
-		return nil
-	}
-	if err != nil {
+	if err := callWorker(ctx, "submit", struct{}{}, &out); err != nil {
 		return err
 	}
-	if operation == "explain" {
-		fmt.Fprintln(stdout, "Explanation recorded.")
+	printSubmitFindings(stdout, out)
+	if out.Submission == nil {
+		return errors.New("submission blocked; fix the findings and run worker submit again")
+	}
+	if !out.Submission.Submitted {
+		fmt.Fprintf(stdout, "Verification policy approval required for tree_hash %s. Report this to the main agent.\n", out.Submission.TreeHash)
 		return nil
 	}
-	fmt.Fprintf(stdout, "open_warning_count: %d\n", out.OpenWarningCount)
-	for _, finding := range out.HardErrors {
-		fmt.Fprintln(stdout, finding)
-	}
-	shown, truncated := 0, out.WarningsTruncated
-	for _, warning := range out.Warnings {
-		if warning.Status == "handled" || warning.WorkerReason != "" {
-			continue
-		}
-		if shown == gate.WarningPreviewLimit {
-			truncated = true
-			break
-		}
-		shown++
-		fmt.Fprintf(stdout, "%s %s %s: %s\n", warning.ID, warning.Code, runner.Clip(warning.Target, 512), runner.Clip(warning.Message, 500))
-		switch warning.Code {
-		case "verify_failed":
-			if len(warning.Evidence) > 1 {
-				fmt.Fprintln(stdout, "  "+runner.Clip(warning.Evidence[1], 500))
-			}
-			if len(warning.Evidence) > 0 && warning.Evidence[0] != "" {
-				fmt.Fprintln(stdout, diagnosticTail(warning.Evidence[0]))
-			}
-		case "verify_skipped":
-			fmt.Fprintln(stdout, "  Run worker submit to execute the declared verification plan.")
-		case "orphan_code", "unowned_file":
-			if len(warning.Evidence) > 1 {
-				fmt.Fprintln(stdout, "  Exported symbols:", runner.Clip(strings.Join(warning.Evidence[1:], ", "), 2400))
-			}
-			fmt.Fprintln(stdout, "  Add the file to the owning node's code_anchors and list relevant exports in symbols in the root topology.")
-		case "git_merge_conflict":
-			fmt.Fprintln(stdout, "  Resolve the conflicting changes in this worktree before submitting again.")
-			if detail := strings.TrimSpace(strings.Join(warning.Evidence, "\n")); detail != "" {
-				fmt.Fprintln(stdout, diagnosticTail(detail))
-			}
-		case "unreachable_file", "overlapping_owner", "missing_anchor_file", "missing_anchor_symbol", "missing_dep_manifest":
-			// The ledger message already gives the action to take.
-		default:
-			if warning.Code != "out_of_scope_edit" && len(warning.Evidence) > 0 {
-				fmt.Fprintln(stdout, diagnosticTail(strings.Join(warning.Evidence, "\n")))
-			}
-			printWorkerExplain(stdout, warning.ID, warning.Target, warning.Code == "out_of_scope_edit" && len(warning.Target) <= 512)
-		}
-	}
-	if truncated {
-		fmt.Fprintln(stdout, "Warning preview truncated. Use worker topology --mode coverage with --limit and --offset to page coverage gaps. The dashboard has the full warning report.")
-	}
-	if out.Submission == nil || !out.Submission.Submitted {
-		return errors.New("submission needs fixes or explanations; run worker submit again afterward")
-	}
-	fmt.Fprintf(stdout, "Submitted for final review. Verification: %s. Explanations: %d.\n", out.Submission.VerifyStatus, len(out.Submission.Reasons))
+	fmt.Fprintf(stdout, "Submitted for final review. Verification: %s.\n", out.Submission.VerifyStatus)
 	return nil
+}
+
+func printSubmitFindings(stdout io.Writer, out workerapi.WorkerResponse) {
+	for _, finding := range out.HardErrors {
+		fmt.Fprintln(stdout, runner.Clip(finding, 512))
+	}
+	for _, item := range out.BlockingDebt {
+		fmt.Fprintf(stdout, "%s %s: %s\n", item.Kind, runner.Clip(item.Path, 512), runner.Clip(item.Message, 500))
+	}
+	for _, warning := range out.Warnings {
+		fmt.Fprintf(stdout, "%s %s: %s\n", warning.Code, runner.Clip(warning.Target, 512), runner.Clip(warning.Message, 500))
+		if detail := diagnosticTail(strings.Join(warning.Evidence, "\n")); detail != "" {
+			fmt.Fprintln(stdout, detail)
+		}
+	}
+	if out.FindingCount > len(out.HardErrors)+len(out.BlockingDebt)+len(out.Warnings) {
+		fmt.Fprintln(stdout, "More findings are available in worker topology --mode coverage or in the dashboard.")
+	}
 }
 
 func workerTopology(ctx context.Context, args []string, stdout io.Writer) error {
@@ -200,17 +116,6 @@ func workerTopology(ctx context.Context, args []string, stdout io.Writer) error 
 		return err
 	}
 	return json.NewEncoder(stdout).Encode(result)
-}
-
-func printWorkerExplain(stdout io.Writer, id, target string, byFile bool) {
-	bash, ps := runner.WorkerCommands()
-	bashArg, psArg := "--warning "+id, "--warning "+id
-	if byFile {
-		bashArg = "--file '" + strings.ReplaceAll(target, "'", `'\''`) + "'"
-		psArg = "--file '" + strings.ReplaceAll(target, "'", "''") + "'"
-	}
-	fmt.Fprintf(stdout, "  Bash: %s explain %s --reason \"...\"\n", bash, bashArg)
-	fmt.Fprintf(stdout, "  PowerShell: %s explain %s --reason \"...\"\n", ps, psArg)
 }
 
 func diagnosticTail(detail string) string {

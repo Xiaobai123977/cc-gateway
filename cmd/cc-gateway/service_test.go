@@ -39,7 +39,7 @@ func TestServeSharesListenerAndClosesSSE(t *testing.T) {
 		t.Fatalf("invalid dashboard URL %q: %v", dashboard, err)
 	}
 	client := &http.Client{Timeout: 4 * time.Second}
-	worker, err := client.Post(dashboard+"api/worker/task/check", "application/json", strings.NewReader("{}"))
+	worker, err := client.Post(dashboard+"api/worker/task/submit", "application/json", strings.NewReader("{}"))
 	if err != nil {
 		t.Fatal(err)
 	}

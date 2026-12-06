@@ -87,6 +87,9 @@ func TestMergeCleanupResult(t *testing.T) {
 				t.Fatalf("wait for worker: %+v, %v", state, err)
 			}
 			if tc.blocked {
+				if err := os.Mkdir(filepath.Join(task.WorktreePath, ".claude"), 0700); err != nil {
+					t.Fatal(err)
+				}
 				if err := os.WriteFile(filepath.Join(task.WorktreePath, ".claude", "extra.txt"), []byte("local file"), 0600); err != nil {
 					t.Fatal(err)
 				}

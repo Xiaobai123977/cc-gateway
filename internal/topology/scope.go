@@ -3,117 +3,9 @@ package topology
 import (
 	"fmt"
 	"path"
-	"regexp"
 	"slices"
 	"strings"
 )
-
-type Scope struct {
-	bound         bool
-	paths         []*regexp.Regexp
-	tests         []*regexp.Regexp
-	directory     bool
-	topologyPaths []*regexp.Regexp
-	otherShards   map[string]bool
-}
-
-func AnchoredScope(anchors []Anchor) Scope {
-	s := Scope{bound: true}
-	for _, a := range anchors {
-		re, err := CompilePath(a.Path)
-		if err != nil {
-			continue
-		}
-		s.paths = append(s.paths, re)
-		if IsTestPath(a.Path) {
-			continue
-		}
-		pattern := a.Path
-		if !strings.HasSuffix(pattern, "/") && path.Base(pattern) != "**" {
-			pattern = path.Join(path.Dir(pattern), "__cc_test__")
-		}
-		if dir, err := CompilePath(pattern); err == nil {
-			s.tests = append(s.tests, dir)
-		}
-	}
-	return s
-}
-
-func (t *Topology) TaskScope(ids []string) (Scope, error) {
-	if len(ids) == 0 {
-		return Scope{}, nil
-	}
-	if t == nil {
-		return Scope{}, ErrMissing
-	}
-	var anchors []Anchor
-	for _, id := range ids {
-		n, err := t.Node(id)
-		if err != nil {
-			return Scope{}, err
-		}
-		anchors = append(anchors, Anchors(n)...)
-	}
-	s := AnchoredScope(anchors)
-	s.allow(t.AuxiliaryPaths)
-	paths, shards := t.taskTopologyPaths(ids)
-	s.allowTopology(paths, t.otherShards(paths, shards))
-	return s, nil
-}
-
-func (c Contract) Scope() Scope {
-	nodes := c.Nodes
-	if len(nodes) == 0 {
-		nodes = []Node{c.Node}
-	}
-	var anchors []Anchor
-	for _, n := range nodes {
-		anchors = append(anchors, Anchors(n)...)
-	}
-	s := AnchoredScope(anchors)
-	s.allow(c.AllowedPaths)
-	if c.TopologyLayout == "directory" {
-		s.allowTopology(c.TopologyPaths, c.OtherShards)
-	}
-	return s
-}
-
-func (s *Scope) allow(paths []string) {
-	for _, name := range paths {
-		if re, err := CompilePath(name); err == nil {
-			s.paths = append(s.paths, re)
-		}
-	}
-}
-
-func (s Scope) Contains(name string) bool {
-	if !s.bound || IsProbeFile(name) {
-		return true
-	}
-	if IsTopologyPath(strings.ToLower(name)) && !IsTopologyPath(name) {
-		return false
-	}
-	if s.directory && IsTopologyPath(name) {
-		return IsFile(name) && !s.otherShards[strings.ToLower(name)] &&
-			slices.ContainsFunc(s.topologyPaths, func(re *regexp.Regexp) bool { return re.MatchString(name) })
-	}
-	return s.matches(name)
-}
-
-func (s *Scope) allowTopology(paths, blocked []string) {
-	s.directory = true
-	s.otherShards = make(map[string]bool, len(blocked))
-	for _, file := range blocked {
-		s.otherShards[strings.ToLower(file)] = true
-	}
-	for _, name := range paths {
-		if name == DirJSONFile || IsDepsFile(name) || IsShardFile(strings.ReplaceAll(name, "*", "placeholder")) {
-			if re, err := CompilePath(name); err == nil {
-				s.topologyPaths = append(s.topologyPaths, re)
-			}
-		}
-	}
-}
 
 func (t *Topology) otherShards(paths, shards []string) []string {
 	var blocked []string
@@ -145,21 +37,6 @@ func (t *Topology) taskTopologyPaths(ids []string) (paths, shards []string) {
 	slices.Sort(shards)
 	shards = slices.Compact(shards)
 	return append(paths, shards...), shards
-}
-
-func (s Scope) matches(name string) bool {
-	if slices.ContainsFunc(s.paths, func(re *regexp.Regexp) bool { return re.MatchString(name) }) {
-		return true
-	}
-	return s.ContainsPackageTest(name)
-}
-
-func (s Scope) ContainsPackageTest(name string) bool {
-	if !IsTestPath(name) {
-		return false
-	}
-	file := path.Join(path.Dir(name), "__cc_test__")
-	return slices.ContainsFunc(s.tests, func(re *regexp.Regexp) bool { return re.MatchString(file) })
 }
 
 func IsTestPath(name string) bool {

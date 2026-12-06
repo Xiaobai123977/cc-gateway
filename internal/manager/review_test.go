@@ -3,6 +3,7 @@ package manager
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"cc-gateway/internal/gate"
 	"cc-gateway/internal/runner"
 	"cc-gateway/internal/topology"
+	"cc-gateway/internal/worktree"
 )
 
 func gitTest(t *testing.T, dir string, args ...string) string {
@@ -61,25 +63,6 @@ func repoFixture(t *testing.T, bound bool) string {
 	gitTest(t, dir, "add", "-A")
 	gitTest(t, dir, "commit", "-m", "base")
 	return dir
-}
-
-func dispositionsFor(warnings []gate.Warning) []DispositionRequest {
-	var requests []DispositionRequest
-	for _, w := range warnings {
-		if w.Status == "open" {
-			requests = append(requests, DispositionRequest{w.ID, "ignore", "Reviewed in the integration test"})
-		}
-	}
-	return requests
-}
-
-func mergeAcknowledged(t *testing.T, m *Manager, ctx context.Context, id string, cleanup bool) (ReviewMerge, error) {
-	t.Helper()
-	diff, err := m.Verify(ctx, id, VerifyOptions{})
-	if err != nil {
-		return ReviewMerge{}, err
-	}
-	return m.Merge(ctx, id, "", MergeOptions{Cleanup: cleanup, Dispositions: dispositionsFor(diff.Warnings)})
 }
 
 func isolated(t *testing.T, m *Manager, ctx context.Context, dir, id string) Snapshot {
@@ -137,7 +120,12 @@ func TestParallelTopologyBranchesMerge(t *testing.T) {
 	var errs [2]error
 	var wg sync.WaitGroup
 	for i, id := range []string{a.ID, b.ID} {
-		wg.Go(func() { results[i], errs[i] = mergeAcknowledged(t, m, ctx, id, true) })
+		wg.Go(func() {
+			results[i], errs[i] = m.Merge(ctx, id, "", MergeOptions{Cleanup: true})
+			if errors.Is(errs[i], worktree.ErrMergeChanged) {
+				results[i], errs[i] = m.Merge(ctx, id, "", MergeOptions{Cleanup: true})
+			}
+		})
 	}
 	wg.Wait()
 	for i, r := range results {
@@ -168,79 +156,88 @@ func TestConcurrentNodeStartNotBlocked(t *testing.T) {
 	doneRound(t, m, ctx, b, rb)
 }
 
-func TestEmptyReasonRejected(t *testing.T) {
+func TestMergeVerificationRunsConcurrentlyAndRejectsStaleCandidate(t *testing.T) {
 	t.Parallel()
 	m, executor, ctx := fixture(t, "")
-	task := isolated(t, m, ctx, repoFixture(t, true), "alpha")
-	doneRound(t, m, ctx, task, nextRun(t, ctx, executor))
-	put(t, task.WorktreePath, "b.go", "package example\nfunc Beta() int { return 2 }\n")
-	out, err := m.Verify(ctx, task.ID, VerifyOptions{})
-	if err != nil || len(out.Warnings) != 1 {
-		t.Fatalf("warnings: %+v, %v", out.Warnings, err)
-	}
-	requests := dispositionsFor(out.Warnings)
-	for _, reason := range []string{"", " \n\t "} {
-		requests[0].Reason = reason
-		if _, err := m.Verify(ctx, task.ID, VerifyOptions{Dispositions: requests}); err == nil || !strings.Contains(err.Error(), "nonempty reason") {
-			t.Fatalf("handle reason %q: %v", reason, err)
-		}
-		if _, err := m.Merge(ctx, task.ID, "", MergeOptions{Dispositions: requests}); err == nil ||
-			!strings.Contains(err.Error(), "nonempty reason") {
-			t.Fatalf("merge reason %q: %v", reason, err)
-		}
-	}
-	rechecked, err := m.Verify(ctx, task.ID, VerifyOptions{})
-	if err != nil || rechecked.OpenWarningCount != len(out.Warnings) {
-		t.Fatalf("invalid batch was partially applied: %+v, %v", rechecked.WarningSummary, err)
-	}
-}
-
-func TestHandledInvalidatedOnTreeChange(t *testing.T) {
-	t.Parallel()
-	history := filepath.Join(t.TempDir(), "tasks.jsonl")
-	m, executor, ctx := fixture(t, history)
-	task, err := m.Start(ctx, StartRequest{Workdir: repoFixture(t, true), Prompt: "Test warning replay", NodeID: "alpha"})
+	repo := repoFixture(t, true)
+	tree, err := topology.Load(repo)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cleanupManager := m
-	t.Cleanup(func() {
-		if err := cleanupManager.Cleanup(context.Background(), task.ID, true); err != nil {
-			t.Error(err)
-		}
-		if cleanupManager != m {
-			cleanupManager.Close()
-		}
-	})
-	doneRound(t, m, ctx, task, nextRun(t, ctx, executor))
-	put(t, task.WorktreePath, "b.go", "package example\n\nfunc Beta() int { return 2 }\n")
-	out, err := m.Verify(ctx, task.ID, VerifyOptions{})
-	if err != nil || out.OpenWarningCount == 0 {
-		t.Fatalf("initial warnings: %+v, %v", out.WarningSummary, err)
-	}
-	handled, err := m.Verify(ctx, task.ID, VerifyOptions{Dispositions: dispositionsFor(out.Warnings)})
-	if err != nil || handled.OpenWarningCount != 0 {
-		t.Fatalf("handled: %+v, %v", handled.WarningSummary, err)
-	}
-	m.Close()
-	reopened, err := New(executor, history, "")
+	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	cleanupManager = reopened
-	replay, err := reopened.Verify(ctx, task.ID, VerifyOptions{})
-	if err != nil || replay.OpenWarningCount != 0 || replay.Warnings[0].Disposition == nil {
-		t.Fatalf("replay: %+v, %v", replay.WarningSummary, err)
+	barriers := [2]string{filepath.Join(t.TempDir(), "alpha"), filepath.Join(t.TempDir(), "beta")}
+	for i, node := range tree.Nodes {
+		tree.Nodes[i].Verify = &topology.VerifySpec{Steps: []topology.VerifyStep{{
+			Name: node.ID, Argv: []string{exe, "-test.run=^TestGateCommand$", "--", "barrier", barriers[i]},
+		}}}
 	}
-	put(t, task.WorktreePath, "b.go", "package example\n\nfunc Beta() int { return 3 }\n")
-	verified, err := reopened.Verify(ctx, task.ID, VerifyOptions{})
-	if err != nil || verified.TreeHash == out.TreeHash || verified.OpenWarningCount != out.OpenWarningCount ||
-		verified.Warnings[0].ID != out.Warnings[0].ID || verified.Warnings[0].Status != "open" {
-		t.Fatalf("new tree: %+v, %v", verified, err)
+	writeStage3Topology(t, repo, tree)
+	gitTest(t, repo, "commit", "-am", "declare concurrent checks")
+	a := isolated(t, m, ctx, repo, "alpha")
+	ra := nextRun(t, ctx, executor)
+	b := isolated(t, m, ctx, repo, "beta")
+	rb := nextRun(t, ctx, executor)
+	put(t, a.WorktreePath, "a.go", "package example\nfunc Alpha() int { return 31 }\n")
+	put(t, b.WorktreePath, "b.go", "package example\nfunc Beta() int { return 32 }\n")
+	doneRound(t, m, ctx, a, ra)
+	doneRound(t, m, ctx, b, rb)
+	type result struct {
+		out ReviewMerge
+		err error
 	}
-	merge, err := reopened.Merge(ctx, task.ID, "", MergeOptions{})
-	if err != nil || merge.Status != "warnings_open" || len(merge.HandledWarnings) != 0 {
-		t.Fatalf("stale dispositions: %+v, %v", merge, err)
+	merge := func(id string) <-chan result {
+		done := make(chan result, 1)
+		go func() {
+			out, err := m.Merge(ctx, id, "", MergeOptions{})
+			done <- result{out, err}
+		}()
+		return done
+	}
+	waitForStart := func(path string) {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) {
+			if _, err := os.Stat(path + ".ready"); err == nil {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatalf("verification never reached %s", path)
+	}
+	receive := func(done <-chan result) result {
+		t.Helper()
+		select {
+		case r := <-done:
+			return r
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+			return result{}
+		}
+	}
+	aDone := merge(a.ID)
+	defer func() { _ = os.WriteFile(barriers[0]+".release", nil, 0600) }()
+	waitForStart(barriers[0])
+	bDone := merge(b.ID)
+	defer func() { _ = os.WriteFile(barriers[1]+".release", nil, 0600) }()
+	waitForStart(barriers[1])
+	put(t, filepath.Dir(barriers[1]), filepath.Base(barriers[1])+".release", "")
+	first := receive(bDone)
+	if first.err != nil || first.out.Status != "merged" {
+		t.Fatalf("B failed while A was testing: %+v", first)
+	}
+	put(t, filepath.Dir(barriers[0]), filepath.Base(barriers[0])+".release", "")
+	stale := receive(aDone)
+	if !errors.Is(stale.err, worktree.ErrMergeChanged) || gitTest(t, repo, "rev-parse", "HEAD") != first.out.Commit {
+		t.Fatalf("stale A changed base: %+v", stale)
+	}
+	retried, err := m.Merge(ctx, a.ID, "", MergeOptions{})
+	if err != nil || retried.Status != "merged" || retried.Gate.Cached ||
+		!strings.Contains(gitTest(t, repo, "show", "HEAD:a.go"), "return 31") ||
+		!strings.Contains(gitTest(t, repo, "show", "HEAD:b.go"), "return 32") {
+		t.Fatalf("retry: %+v %v", retried, err)
 	}
 }
 
@@ -258,7 +255,7 @@ func TestNativeGitConflictSurfacesCodeAndTopology(t *testing.T) {
 	syncTopology(t, b.WorktreePath, "Returns eight")
 	doneRound(t, m, ctx, a, ra)
 	doneRound(t, m, ctx, b, rb)
-	first, err := m.Merge(ctx, a.ID, "", MergeOptions{Cleanup: true, Confirmed: false})
+	first, err := m.Merge(ctx, a.ID, "", MergeOptions{Cleanup: true})
 	if err != nil || first.Status != "merged" {
 		t.Fatalf("first: %+v %v", first, err)
 	}
@@ -278,7 +275,7 @@ func TestNativeGitConflictSurfacesCodeAndTopology(t *testing.T) {
 			t.Fatalf("missing conflict warning: %s", name)
 		}
 	}
-	second, err := m.Merge(ctx, b.ID, "", MergeOptions{Cleanup: true, Dispositions: dispositionsFor(preview.Warnings)})
+	second, err := m.Merge(ctx, b.ID, "", MergeOptions{Cleanup: true})
 	if err != nil || second.Status != "conflict" || !slices.Equal(second.ConflictingFiles, view.Conflict.ConflictingFiles) ||
 		!strings.Contains(second.ConflictSummary, "return 8") {
 		t.Fatalf("conflict: %+v %v", second, err)
@@ -293,7 +290,7 @@ func TestNativeGitConflictSurfacesCodeAndTopology(t *testing.T) {
 		t.Fatalf("merge still in progress: %v", err)
 	}
 	if err := m.Cleanup(ctx, b.ID, false); err == nil {
-		t.Fatal("cleanup silently discarded unmerged commit")
+		t.Fatal("cleanup silently discarded unmerged changes")
 	}
 }
 
@@ -327,7 +324,7 @@ func TestAntiDriftWorkflow(t *testing.T) {
 			if staged := gitTest(t, task.WorktreePath, "diff", "--cached", "--name-only"); staged != "" {
 				t.Fatalf("preview staged %s", staged)
 			}
-			merge, err := m.Merge(ctx, task.ID, "", MergeOptions{Cleanup: true, Confirmed: tc != "signature"})
+			merge, err := m.Merge(ctx, task.ID, "", MergeOptions{Cleanup: true})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -337,12 +334,12 @@ func TestAntiDriftWorkflow(t *testing.T) {
 				}
 				return
 			}
-			if merge.Status != "warnings_open" || merge.Gate == nil {
+			if merge.Status != "gate_failed" || merge.Gate == nil {
 				t.Fatalf("not blocked: %+v", merge)
 			}
 			switch tc {
 			case "scope":
-				if len(merge.Gate.OutOfBounds) != 1 || merge.Gate.OutOfBounds[0] != "outside.txt" {
+				if len(merge.Gate.BlockingDebt) != 1 || merge.Gate.BlockingDebt[0].Path != "outside.txt" {
 					t.Fatalf("scope: %+v", merge.Gate)
 				}
 			case "schema":
@@ -380,9 +377,9 @@ func TestBroadAnchorAndExactSymbolCanOverlap(t *testing.T) {
 	put(t, task.WorktreePath, "b.go", "package example\n\nfunc Beta() int { return 9 }\n")
 	syncTopology(t, task.WorktreePath, "Returns the updated values")
 	doneRound(t, m, ctx, task, r)
-	merge, err := m.Merge(ctx, task.ID, "", MergeOptions{Cleanup: true, Confirmed: true})
+	merge, err := m.Merge(ctx, task.ID, "", MergeOptions{Cleanup: true})
 	if err != nil || merge.Status != "merged" || merge.Gate == nil ||
-		len(merge.Gate.OutOfBounds) != 0 || len(merge.Gate.AnchorErrors) != 0 {
+		len(merge.Gate.AnchorErrors) != 0 {
 		t.Fatalf("overlapping anchors: %+v %v", merge, err)
 	}
 }
@@ -406,10 +403,10 @@ func TestMergeRejectsInvalidCombinedTopology(t *testing.T) {
 	gitTest(t, dir, "commit", "-m", "declare consumer on base")
 	base := gitTest(t, dir, "rev-parse", "HEAD")
 
-	merged, err := mergeAcknowledged(t, m, ctx, task.ID, false)
-	if err != nil || merged.Status != "warnings_open" || merged.Stage != "static" ||
+	merged, err := m.Merge(ctx, task.ID, "", MergeOptions{})
+	if err != nil || merged.Status != "gate_failed" ||
 		!slices.ContainsFunc(merged.HardErrors, func(message string) bool {
-			return strings.Contains(message, "Merged topology") && strings.Contains(message, "alpha")
+			return strings.Contains(message, "alpha")
 		}) || gitTest(t, dir, "rev-parse", "HEAD") != base {
 		t.Fatalf("combined topology was accepted: %+v, %v", merged, err)
 	}

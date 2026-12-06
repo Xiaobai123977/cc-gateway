@@ -177,14 +177,14 @@ claude mcp add --transport http cc-gateway http://127.0.0.1:8765/mcp
 | `topology` | `workdir` 和 `task_id` 任选其一；可选 `mode`、`node_id`、`depth`、`path`、`line`、`symbol`、`query`、`limit`、`offset`。 | 默认返回深度为 1 的浅层骨架（最大 3）。用 `node` 下钻、`lookup` 查归属、`coverage` 分页查缺口。`limit` 默认 20，最大 50。 |
 | `worker` | 新建传 `workdir`、`prompt`，可选 `node_ids`、`isolate`、`base_branch`、`symlink_paths`、`title`、`permission_mode`、`max_turns`、`system_prompt`。 | 省略 `task_id` 或传 `new` 可异步启动。已有任务传 `task_id` 和 `prompt` 续跑，或传 `interrupt: true` 中断。可用 `redirect_prompt` 在中断后续跑。 |
 | `wait` | `task_id` 或最多 32 个 `task_ids`。即时巡检用 `peek: true`。 | 最长等待 600 秒，每 18 秒发送协议心跳。最早结束的轮次返回提交摘要，并按需附带最多 1 KiB 的 `diff_stat`。 |
-| `verify` | `task_id`，可选 `force_rerun`、`extra_commands`、`verify_steps`、`dispositions`、`approve_worker_reasons`。 | 检查当前工作树，返回待处理告警和步骤结果，也可在不合入的情况下记录批准理由。 |
-| `merge` | `task_id`，可选 `approve_worker_reasons`、`dispositions`、`commit_message`、`cleanup`、`skip_verify`、`abandon`、`force`。 | 终审后合入并默认清理工作树。`abandon: true` 可放弃非活跃任务，丢弃未合入改动还需 `force: true`。 |
+| `verify` | `task_id`，可选 `force_rerun`、`extra_commands`、`verify_steps`、`approve_verify_change`。 | 检查当前工作树，返回阻断债务与步骤结果。 |
+| `merge` | `task_id`，可选 `approve_verify_change`、`commit_message`、`cleanup`、`abandon`、`force`。 | 终审后合入并默认清理工作树。`abandon: true` 可放弃非活跃任务，丢弃未合入改动还需 `force: true`。 |
 
 同一实际工作目录下有活跃任务时，两边都会带上 `concurrent_workdir_warning`，任务照常执行。`wait` 等的是调用时绑定的轮次，纠偏会让旧的等待收到 `aborted`。任务事件和拓扑视图可在仪表盘查看。
 
-常规 `wait` 默认连续等待 220 秒后返回 `keepalive`，客户端直接用返回的 `task_ids` 再次调用 `wait`，让模型有机会刷新缓存。守护进程可用 `--cache-keepalive-sec` 调整阈值，设为 `0` 可关闭提前返回。收到就绪结果后用 `diff_stat` 定位需要复核的文件，未跟踪文件会单独列出。
+常规 `wait` 默认连续等待 150 秒后返回 `keepalive`，客户端直接用返回的 `task_ids` 再次调用 `wait`，让模型有机会刷新缓存。守护进程可用 `--cache-keepalive-sec` 调整阈值，设为 `0` 可关闭提前返回。收到就绪结果后用 `diff_stat` 定位需要复核的文件，未跟踪文件会单独列出。
 
-主 Agent 先用 `topology` 看浅层骨架，再用 `node` 或 `lookup` 定位派发范围，不必读取整份拓扑。收到 `submitted: true` 后，审阅子任务的理由，按需用 `git -C <worktree_path> diff` 和 `git status` 查看实际改动。接受全部理由时，调用 `merge` 并传 `approve_worker_reasons: true`。
+主 Agent 先用 `topology` 看浅层骨架，按需用 `node` 或 `lookup` 定位。收到 `submitted: true` 后，依据 `touched_modules` 和 `diff_stat` 审阅变更，然后调用 `merge`。`files_read` 统计本轮 Claude `Read` 工具访问的不同路径。
 
 主 Agent 可以直接加载 [cc-orchestrator Skill](skills/cc-orchestrator/SKILL.md)。单元测试用模拟 JSON 流和子进程，不需要 Claude 凭据。
 
@@ -206,13 +206,13 @@ claude mcp add --transport http cc-gateway http://127.0.0.1:8765/mcp
 
 画布一次展示一层并自动聚合跨子树连线。用「下钻」和面包屑切换层级，点击汇总边查看底层连线。节点血缘高亮沿开启的图层追踪。拖动节点后的坐标和批注分别按仓库保存在当前浏览器，可在批注篮中定位、删除和复制。把导出的语义坐标交给加载了 [cc-orchestrator Skill](skills/cc-orchestrator/SKILL.md) 的主 Agent，即可按拓扑契约定位代码。
 
-`node_ids` 可联合绑定多个节点，兼容原有的 `node_id`。同目录测试和声明的辅助路径计入任务范围。目录布局中的拓扑改动按骨架和所属分片检查写范围。超过 16 KiB 预算时，网关裁剪上下文并在派发结果中提示。
+`node_ids` 可联合绑定多个节点，兼容原有的 `node_id`。绑定节点和分片用于导航。超过 16 KiB 预算时，网关裁剪上下文并在派发结果中提示。
 
-隔离子任务通过 `CC_GATEWAY_BIN` 调用本地 CLI，跨界编辑时可用 `worker explain --file PATH --reason REASON` 登记原因后重试。两种任务都可用 `worker explain --warning ID --reason REASON` 解释告警，并在结束前运行 `worker submit`。非隔离任务也有轮次工作证，执行相同的拓扑和锚点检查，但不安装文件范围 Hook，也不在仓库中写入配置。首次建图可直接用 `verify` 复核并批准，无须合入。
+子任务通过 `CC_GATEWAY_BIN` 调用本地 CLI，可以在工作树内跨模块编辑。结束前运行 `worker submit`，根据诊断修复后重试。若与最新基准冲突或合并候选验收失败，在工作树内先合并或 rebase 基准，再次交差。共享工作区首次建图时可以用 `verify` 批准并运行候选计划。
 
-子任务用 `"$CC_GATEWAY_BIN" worker topology --mode lookup --path internal/topology/index.go --line 59` 反查归属，或用 `worker topology --mode coverage` 配合 `--limit`、`--offset` 分页查债务。`verify` 和 `merge` 返回债务增减与阻断项预览。新增债务和改动文件上的残留债务会阻断提交与合入。更改验收步骤或关闭继承时，需要在 `verify` 中批准当前 `tree_hash`。
+子任务用 `"$CC_GATEWAY_BIN" worker topology --mode lookup --path internal/topology/index.go --line 59` 反查归属，或用 `worker topology --mode coverage` 配合 `--limit`、`--offset` 分页查债务。`verify` 和 `merge` 返回债务增减与阻断项预览。新增债务和改动文件上的残留债务会阻断提交与合入。更改验收步骤或关闭继承时，需要通过 `approve_verify_change` 批准 `verify` 或 `merge` 返回的确切 `tree_hash`。
 
-合入要求目标分支工作区干净。Git 预检会高亮代码和拓扑里的冲突，实际合并遇到冲突时会回滚目标工作区。使用 `--history` 可在进程重启后恢复任务和处置记录。
+合入要求目标分支工作区干净。冲突在任务工作树或临时候选工作树中诊断。使用 `--history` 可在进程重启后恢复任务和验收回执。
 
 ## 自动化验收
 
@@ -230,13 +230,10 @@ claude mcp add --transport http cc-gateway http://127.0.0.1:8765/mcp
 
 验收会从目标节点一路往祖先和文档顶层收集步骤，同名的只留离目标最近的那一项。`inherit_root: false` 让继承停在这里。`workdir_rel` 指定工作区内的子目录，超时默认 60 秒、最长 300 秒。`required: false` 的步骤失败只显示警告。没声明任何步骤就跳过动态验收。
 
-隔离任务用基准提交里的计划，非隔离 Git 任务用已提交的 `HEAD`，不自动执行新建拓扑里的命令。多节点计划中，工作目录相同的重复命令只执行一次。`verify` 支持用 `verify_steps` 临时替换计划，或用 `extra_commands` 追加步骤。合入会重查静态告警，并按代码树和计划复用子任务提交时的验收回执。测试依赖 Git 忽略的文件或共享链接时，可给 `verify` 传 `force_rerun: true`。显式跳过已声明计划会产生 `verify_skipped` 告警。
+网关比较基准与候选的验收策略。策略变更时返回 `approval_required`。审阅策略后，将本次返回的确切 `tree_hash` 传入 `approve_verify_change`。基准前进时，`merge` 返回最终候选树的哈希。合入需要显式批准该哈希。
 
-追加验收失败也会保留在当前代码树的告警中。可重跑同一步骤消除失败，或附理由处置。
+`verify` 支持用 `verify_steps` 和 `extra_commands` 做临时检查。声明计划通过后，同树、同基准、同计划和同工具链环境可以复用回执。基准前进时，`merge` 在最终候选树上重查债务并执行声明测试。测试在仓库锁外运行，发布前比较基准与任务引用。完整验收日志位于 `verify-logs`。
 
-用 `verify` 查看 `hard_errors`、`warnings` 和 `open_warning_count`。主 Agent 可在 `verify` 或 `merge` 传 `dispositions`，用 `{warning_id, action: "ignore", reason}` 批准单条告警；也可用 `approve_worker_reasons: true` 接受子任务提交的理由。合入会将批准理由写入 Git 合并提交和任务历史。完整验收日志位于 `verify-logs`。
-
-每条拓扑问题都有独立告警 ID，主 Agent 的批准只对当前任务的已审查代码树有效。探测台账保存仪表盘展示的节点实测记录。合入复用同一任务树与声明计划的通过回执，缺少匹配回执时在任务树上执行一次声明计划。网关在推进基准分支前解析合并候选拓扑。
 
 ## Architecture Whitepaper & Citation
 

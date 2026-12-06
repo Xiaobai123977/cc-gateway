@@ -67,6 +67,23 @@ func TestParseClaudeStringMessages(t *testing.T) {
 	}
 }
 
+func TestParseReadTargets(t *testing.T) {
+	source := `
+{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"read","name":"Read","input":{}}}}
+{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"file_path\":\"src/a.go\"}"}}}
+{"type":"stream_event","event":{"type":"content_block_stop","index":0}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"read","name":"Read","input":{"file_path":"src/a.go"}},{"type":"tool_use","id":"edit","name":"Edit","input":{"file_path":"src/b.go"}}]}}
+`
+	var paths []string
+	if err := Parse(strings.NewReader(source), func(event Event) {
+		if event.ReadPath != "" {
+			paths = append(paths, event.ReadPath)
+		}
+	}); err != nil || len(paths) != 1 || paths[0] != "src/a.go" {
+		t.Fatalf("read targets: %v, %v", paths, err)
+	}
+}
+
 func TestParsePublishesPartialTextWhileStreamIsOpen(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		reader, writer := io.Pipe()

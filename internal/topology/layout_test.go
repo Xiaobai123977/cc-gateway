@@ -17,7 +17,7 @@ func layoutFile(t *testing.T, root, name, text string) {
 	writeIndexTestFile(t, root, name, text)
 }
 
-func TestDirectoryTopologyIndexAndScope(t *testing.T) {
+func TestDirectoryTopologyIndexAndContract(t *testing.T) {
 	root := t.TempDir()
 	var cache IndexCache
 	const a = LeavesDir + "/a.json"
@@ -48,24 +48,10 @@ func TestDirectoryTopologyIndexAndScope(t *testing.T) {
 	if err != nil || len(projection.Edges) != 1 || projection.Edges[0].From != "first" || projection.Edges[0].To != "second" {
 		t.Fatalf("projection across shards: %+v, %v", projection, err)
 	}
-	scope, err := tree.TaskScope([]string{"a"})
-	if err != nil {
-		t.Fatal(err)
-	}
 	contract, _, _, err := tree.BuildTaskContext([]string{"a"}, 64)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, test := range []struct {
-		name  string
-		allow bool
-	}{
-		{a, true}, {nested, true}, {DirJSONFile, true}, {DirProbeJSONFile, true}, {LeavesDir + "/a-new.json", true},
-		{b, false}, {LeavesDir + "/unknown.json", false}, {".cc-topology.json", false},
-	} {
-		if scope.Contains(test.name) != test.allow || contract.Scope().Contains(test.name) != test.allow {
-			t.Errorf("unexpected scope for %s", test.name)
-		}
+	if err != nil || !slices.Equal(contract.TopologyShards, []string{a, nested}) ||
+		!slices.Contains(contract.TopologyPaths, LeavesDir+"/a-*.json") || !slices.Equal(contract.OtherShards, []string{b}) {
+		t.Fatalf("contract shard guidance: %+v, %v", contract, err)
 	}
 	layoutFile(t, root, nested, `{"parent":"a","nodes":[{"id":"second","name":"Edited"}]}`)
 	if next := loadIndexForTest(t, &cache, root); next == idx || next.ByID["second"].Name != "Edited" {

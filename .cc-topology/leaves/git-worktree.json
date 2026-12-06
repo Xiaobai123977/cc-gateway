@@ -16,7 +16,7 @@
             "MergeResult",
             "MergedFile",
             "MergedTree",
-            "MergeChecks"
+            "MergeResult.Clone"
           ]
         }
       ]
@@ -76,7 +76,6 @@
             "exclusions",
             "stageSnapshot",
             "snapshotIndex",
-            "Workspace.ExcludedPaths",
             "Git.SnapshotFingerprint",
             "Git.SnapshotFiles",
             "Git.TopologyFiles",
@@ -88,7 +87,8 @@
             "previewMerge",
             "patch",
             "Git.ChangedFiles",
-            "linkStaysWithin"
+            "linkStaysWithin",
+            "validLinkTarget"
           ]
         }
       ]
@@ -105,29 +105,19 @@
             "Workspace.head",
             "Git.CommitSnapshot",
             "runWithIdentity",
-            "Git.Merge",
+            "Git.PrepareMerge",
+            "Git.PublishMerge",
+            "MergeCandidate",
+            "MergeCandidate.Close",
+            "ErrMergeChanged",
+            "publishRef",
+            "candidateCheckout",
             "mergeCandidate",
             "mergeFileLimit",
             "mergedFiles",
             "cleanCheckout",
-            "mergeCheckout"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "git-worktree-worktree-hook",
-      "name": "worktree/worker.go 子任务 Hook 安装",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/worktree/worker.go",
-          "symbols": [
-            "WorkerSettingsPath",
-            "Git.InstallWorkerHook",
-            "Git.excludeWorkerSettings",
-            "workerSettingsDir",
-            "checkIgnoredWorkerFiles"
+            "mergeCheckout",
+            "Git.CheckCandidatePaths"
           ]
         }
       ]

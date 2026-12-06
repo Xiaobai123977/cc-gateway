@@ -10,7 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"cc-gateway/internal/gate"
 	"cc-gateway/internal/runner"
+	"cc-gateway/internal/topology"
+	"cc-gateway/internal/worktree"
 )
 
 type mockRun struct {
@@ -21,6 +24,37 @@ type mockRun struct {
 }
 
 type mockRunner chan *mockRun
+
+func TestInspectReturnsDetachedSnapshots(t *testing.T) {
+	m, _, _ := fixture(t, "")
+	duration := int64(12)
+	m.tasks["fixture"] = &task{
+		Snapshot: Snapshot{ID: "fixture", NodeIDs: []string{"module"}},
+		contract: &topology.Contract{Node: topology.Node{Meta: map[string]any{
+			"tags": []any{map[string]any{"owner": "original"}},
+		}, Anchors: []topology.Anchor{{Path: "a.go", Symbols: []string{"Alpha"}}}}},
+		report:       &gate.Report{WarningSummary: gate.WarningSummary{HardErrors: []string{"original"}}},
+		verification: &gate.Report{VerifySteps: []gate.StepResult{{Name: "test", DurationMS: &duration}}},
+		conflict:     &worktree.MergeResult{ConflictingFiles: []string{"a.go"}},
+	}
+	first, err := m.Inspect("fixture", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.Task.NodeIDs[0] = "changed"
+	first.Contract.Node.Meta["tags"].([]any)[0].(map[string]any)["owner"] = "changed"
+	first.Contract.Node.Anchors[0].Symbols[0] = "changed"
+	first.Gate.HardErrors[0] = "changed"
+	*first.Verification.VerifySteps[0].DurationMS = 20
+	first.Conflict.ConflictingFiles[0] = "changed"
+	next, err := m.Inspect("fixture", 0)
+	if err != nil || next.Task.NodeIDs[0] != "module" ||
+		next.Contract.Node.Meta["tags"].([]any)[0].(map[string]any)["owner"] != "original" ||
+		next.Contract.Node.Anchors[0].Symbols[0] != "Alpha" || next.Gate.HardErrors[0] != "original" ||
+		*next.Verification.VerifySteps[0].DurationMS != 12 || next.Conflict.ConflictingFiles[0] != "a.go" {
+		t.Fatalf("inspection exposed live state: %+v, %v", next, err)
+	}
+}
 
 func (mock mockRunner) Run(ctx context.Context, req runner.Request, emit func(runner.Event)) error {
 	r := &mockRun{req: req, events: make(chan runner.Event), exit: make(chan error, 1), cancelled: make(chan struct{})}

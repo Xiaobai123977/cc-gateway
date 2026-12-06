@@ -3,48 +3,32 @@
   "nodes": [
     {
       "id": "worker-review-worker-protocol",
-      "name": "manager/worker.go 协议与路径脱敏",
+      "name": "manager/worker.go 子任务协议",
       "kind": "symbol",
       "code_anchors": [
         {
           "path": "internal/manager/worker.go",
           "symbols": [
-            "workerHookSettings",
-            "workerDenySettings",
             "workerProtocol",
-            "nonIsolatedWorkerProtocol",
-            "workerTopologyProtocol",
-            "Manager.ConfigureWorker",
-            "workerPathMask",
-            "maskWorkerPath",
-            "Manager.WorkerDiagnostic",
-            "nonIsolatedSettings",
-            "workerCLISyntax"
+            "Manager.ConfigureWorker"
           ]
         }
       ]
     },
     {
       "id": "worker-review-worker-submit",
-      "name": "manager/worker.go 子任务范围检查与提交",
+      "name": "manager/worker.go 轮次认证与交差",
       "kind": "symbol",
       "code_anchors": [
         {
           "path": "internal/manager/worker.go",
           "symbols": [
-            "WorkerReason",
             "Submission",
+            "Submission.clone",
             "Manager.workerTask",
             "ErrWorkerAccess",
             "task.invalidateSubmission",
-            "workerPath",
-            "Manager.CheckWorkerPath",
-            "Manager.ExplainWorker",
-            "validWarningID",
-            "Manager.storeExplanations",
-            "workerMechanical",
-            "Manager.SubmitWorker",
-            "task.workerReasons"
+            "Manager.SubmitWorker"
           ]
         }
       ]
@@ -56,7 +40,7 @@
       "from": "worker-review-worker-submit",
       "to": "task-history-history-persist",
       "layer": "data",
-      "label": "保存子任务说明、提交结果和验收回执"
+      "label": "保存交差结果和验收回执"
     },
     {
       "id": "worker-review-worker-submit->pr-manager-pr-verify@control",
@@ -65,6 +49,13 @@
       "layer": "control",
       "direction": "roundtrip",
       "label": "提交工作树或普通任务快照进行验收"
+    },
+    {
+      "from": "worker-review-worker-submit",
+      "to": "pr-manager-pr-merge",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "在最新基准上质检合并候选树"
     }
   ]
 }

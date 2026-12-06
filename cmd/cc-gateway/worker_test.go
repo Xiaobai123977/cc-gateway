@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -14,7 +13,6 @@ import (
 	"unicode/utf8"
 
 	"cc-gateway/internal/gate"
-	"cc-gateway/internal/manager"
 	"cc-gateway/internal/topology"
 	"cc-gateway/internal/workerapi"
 )
@@ -71,7 +69,7 @@ func TestMCPTopologyToolAndWorkerCLI(t *testing.T) {
 			t.Setenv("CC_GATEWAY_TASK_ID", id)
 			t.Setenv("CC_GATEWAY_WORKER_TOKEN", secret)
 			var out bytes.Buffer
-			if err := workerCLI(context.Background(), append([]string{"topology"}, test.args...), strings.NewReader(""), &out); err != nil || out.String() != test.json+"\n" {
+			if err := workerCLI(context.Background(), append([]string{"topology"}, test.args...), &out); err != nil || out.String() != test.json+"\n" {
 				t.Fatalf("topology output = %q, %v", out.String(), err)
 			}
 		})
@@ -81,7 +79,7 @@ func TestMCPTopologyToolAndWorkerCLI(t *testing.T) {
 func TestWorkerTopologySchemaWithoutTask(t *testing.T) {
 	t.Setenv("CC_GATEWAY_URL", "")
 	var out bytes.Buffer
-	err := workerCLI(context.Background(), []string{"topology", "--mode", "schema"}, strings.NewReader(""), &out)
+	err := workerCLI(context.Background(), []string{"topology", "--mode", "schema"}, &out)
 	if err != nil || !json.Valid(out.Bytes()) || !strings.Contains(out.String(), topology.DirJSONFile) {
 		t.Fatalf("standalone schema: %s, %v", out.String(), err)
 	}
@@ -102,7 +100,7 @@ func TestWorkerTopologyRejectsUnsafeArgumentsAndCredentials(t *testing.T) {
 	assertFailure := func(args ...string) {
 		t.Helper()
 		var out bytes.Buffer
-		err := workerCLI(context.Background(), append([]string{"topology"}, args...), strings.NewReader(""), &out)
+		err := workerCLI(context.Background(), append([]string{"topology"}, args...), &out)
 		if err == nil || out.Len() != 0 || strings.Contains(err.Error(), secret) || strings.ContainsRune(err.Error(), '\x1b') {
 			t.Fatal("worker topology accepted invalid input or echoed unsafe data")
 		}
@@ -127,75 +125,33 @@ func TestWorkerTopologyRejectsUnsafeArgumentsAndCredentials(t *testing.T) {
 
 func TestWorkerSubmitPrintsInlineDiagnostics(t *testing.T) {
 	const id = "1234567890abcdef"
-	const handledID = "fedcba9876543210"
-	const logPath = `D:\host\cc-gateway-data\verify-logs\private.log`
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/worker/"+id+"/submit" || r.Header.Get("Authorization") != "Bearer test-token" {
 			t.Errorf("unexpected worker request: %s", r.URL.Path)
 		}
-		_ = json.NewEncoder(w).Encode(struct {
-			workerapi.WorkerResponse
-			LegacyLogs map[string]string `json:"logs"`
-		}{workerapi.WorkerResponse{
-			Submission: &manager.Submission{VerifyStatus: "failed"},
+		_ = json.NewEncoder(w).Encode(workerapi.WorkerResponse{
+			VerifyStatus: "failed", FindingCount: 3,
+			BlockingDebt: []gate.DebtEntry{{Path: "new.go", Kind: "unowned_file", Message: "Add an anchor."}},
 			Warnings: []gate.Warning{
-				{Code: "verify_failed", Message: "Verification step tests failed.", Evidence: []string{strings.Repeat("fixture progress\n", 60) + "FAIL TestReview: missing code anchor", "Command: go test ./..."}},
-				{Code: "verify_skipped"},
-				{Code: "orphan_code", Target: "new.go", Evidence: []string{"new.go", "NewExport"}},
-				{Code: "git_merge_conflict", Evidence: []string{"<<<<<<< HEAD\nconflicting change"}},
-				{Code: "out_of_scope_edit", Target: "worker's file.go"},
-				{ID: id, Code: "topology_stale"},
-				{ID: handledID, Code: "topology_quality", Target: "anchor:fixture:legacy.go", Message: "Previously waived anchor warning", Status: "handled"},
+				{Code: "verify_failed", Message: "Verification step tests failed.", Evidence: []string{strings.Repeat("fixture progress\n", 60) + "FAIL TestReview: missing code anchor"}},
 			},
-		}, map[string]string{id: logPath}})
+		})
 	}))
 	t.Cleanup(server.Close)
 	t.Setenv("CC_GATEWAY_URL", server.URL)
 	t.Setenv("CC_GATEWAY_TASK_ID", id)
 	t.Setenv("CC_GATEWAY_WORKER_TOKEN", "test-token")
 	var out bytes.Buffer
-	if err := workerCLI(context.Background(), []string{"submit"}, strings.NewReader(""), &out); err == nil {
+	if err := workerCLI(context.Background(), []string{"submit"}, &out); err == nil {
 		t.Fatal("expected an unsuccessful submission")
 	}
-	for _, want := range []string{"Command: go test ./...", "Verification step tests failed", "FAIL TestReview: missing code anchor", "code_anchors", "NewExport", "conflicting change", "execute the declared verification plan",
-		`"$CC_GATEWAY_BIN" worker explain --file 'worker'\''s file.go' --reason "..."`,
-		`& $env:CC_GATEWAY_BIN worker explain --file 'worker''s file.go' --reason "..."`,
-		`"$CC_GATEWAY_BIN" worker explain --warning ` + id} {
+	for _, want := range []string{"Verification step tests failed", "FAIL TestReview: missing code anchor", "unowned_file new.go", "worker topology --mode coverage"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("missing %q in output:\n%s", want, out.String())
 		}
 	}
-	if strings.Contains(out.String(), "verify-logs") || strings.Contains(out.String(), "Log:") {
-		t.Fatalf("internal log location leaked: %s", out.String())
-	}
-	if strings.Contains(out.String(), handledID) || strings.Contains(out.String(), "Previously waived anchor warning") {
-		t.Fatalf("handled warning or explain command printed: %s", out.String())
-	}
-}
-
-func TestWorkerSubmitBoundsWarningPreview(t *testing.T) {
-	const count = 500
-	warnings := []gate.Warning{{Status: "handled", Target: "handled-warning"}, {WorkerReason: "explained", Target: "explained-warning"}}
-	for index := range count {
-		warnings = append(warnings, gate.Warning{ID: fmt.Sprintf("%016x", index), Code: "topology_quality", Status: "open",
-			Target: fmt.Sprintf("unowned_file:fixture-%03d.txt", index), Message: "Needs an owner."})
-	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(workerapi.WorkerResponse{Warnings: warnings, OpenWarningCount: count + 1})
-	}))
-	t.Cleanup(server.Close)
-	t.Setenv("CC_GATEWAY_URL", server.URL)
-	t.Setenv("CC_GATEWAY_TASK_ID", "1234567890abcdef")
-	t.Setenv("CC_GATEWAY_WORKER_TOKEN", "test-token")
-	var out bytes.Buffer
-	if err := workerCLI(context.Background(), []string{"submit"}, strings.NewReader(""), &out); err == nil {
-		t.Fatal("expected an unsuccessful submission")
-	}
-	text := out.String()
-	if strings.Count(text, "unowned_file:") != gate.WarningPreviewLimit || !strings.Contains(text, "open_warning_count: 501") ||
-		!strings.Contains(text, "Warning preview truncated") || !strings.Contains(text, "worker topology --mode coverage") ||
-		strings.Contains(text, "handled-warning") || strings.Contains(text, "explained-warning") {
-		t.Fatalf("unbounded or uninformative warning preview: %s", text)
+	if strings.Contains(out.String(), "worker explain") {
+		t.Fatalf("obsolete advice printed: %s", out.String())
 	}
 }
 

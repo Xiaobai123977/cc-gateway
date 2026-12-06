@@ -36,6 +36,7 @@ type Event struct {
 	Summary   string
 	ToolID    string
 	Tool      string
+	ReadPath  string
 	Stats     Stats
 	Failed    bool
 }
@@ -342,5 +343,9 @@ func emitTool(item block, seen map[string]string, emit func(Event)) {
 		kind = ToolUpdate
 	}
 	seen[item.ID] = label
-	emit(Event{Kind: kind, ToolID: item.ID, Tool: label, Summary: label})
+	event := Event{Kind: kind, ToolID: item.ID, Tool: label, Summary: label}
+	if item.Name == "Read" {
+		event.ReadPath = args.FilePath
+	}
+	emit(event)
 }

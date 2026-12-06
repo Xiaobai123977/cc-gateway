@@ -11,10 +11,14 @@
           "symbols": [
             "Report",
             "WarningSummary",
-            "WarningDisposition",
             "Warning",
             "Report.Warn",
-            "Report.ApplyDispositions",
+            "Report.UpdateStatus",
+            "Report.Clone",
+            "Receipt",
+            "Report.Receipt",
+            "cloneSteps",
+            "clonePointer",
             "warningID",
             "Check",
             "StepResult"
@@ -54,7 +58,6 @@
             "Report.SetStaticChecks",
             "Report.UpdateVerificationWarnings",
             "LogPath",
-            "Report.Matches",
             "stepDirectory"
           ]
         }

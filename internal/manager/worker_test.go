@@ -1,28 +1,36 @@
 package manager
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
+	"cc-gateway/internal/gate"
+	"cc-gateway/internal/runner"
 	"cc-gateway/internal/topology"
 )
 
-func TestDirectoryShardWorkerScope(t *testing.T) {
+func TestWorkerEditsAcrossShardsWithoutHooks(t *testing.T) {
 	t.Parallel()
 	m, executor, ctx := fixture(t, "")
 	m.ConfigureWorker("http://127.0.0.1:8000", "cc-gateway")
 	repo := repoFixture(t, false)
+	excludes := filepath.Join(repo, ".git", "info", "exclude")
+	before, err := os.ReadFile(excludes)
+	if err != nil {
+		t.Fatal(err)
+	}
 	own, other := topology.LeavesDir+"/alpha.json", topology.LeavesDir+"/alpha-other.json"
 	if err := os.MkdirAll(filepath.Join(repo, topology.LeavesDir), 0700); err != nil {
 		t.Fatal(err)
 	}
 	put(t, repo, topology.DirJSONFile, `{"nodes":[{"id":"alpha","name":"Alpha","summary":"Alpha module"},{"id":"beta","name":"Beta","summary":"Beta module"}],"edges":[{"from":"alpha-code","to":"beta-code","direction":"roundtrip"}]}`)
 	put(t, repo, own, `{"parent":"alpha","nodes":[{"id":"alpha-code","name":"Alpha code","summary":"Alpha implementation","code_anchors":[{"path":"a.go"}]}]}`)
-	const otherDoc = `{"parent":"beta","nodes":[{"id":"beta-code","name":"Beta code","summary":"Beta implementation","code_anchors":[{"path":"b.go"}]}]}`
+	const otherDoc = `{"parent":"beta","nodes":[{"id":"beta-code","name":"Beta code","summary":"Beta implementation","meta":{"entry":true},"code_anchors":[{"path":"b.go"}]}]}`
 	put(t, repo, other, otherDoc)
 	gitTest(t, repo, "add", "-A")
 	gitTest(t, repo, "commit", "-m", "sharded topology")
@@ -36,14 +44,16 @@ func TestDirectoryShardWorkerScope(t *testing.T) {
 		}
 	})
 	run := nextRun(t, ctx, executor)
-	for name, want := range map[string]string{own: "", other: other} {
-		if got, err := m.CheckWorkerPath(task.ID, run.req.WorkerToken, run.req.Workdir, name); err != nil || got != want {
-			t.Fatalf("scope %s: %q %v", name, got, err)
-		}
+	if _, err := os.Lstat(filepath.Join(task.WorktreePath, ".claude")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected worktree settings: %v", err)
+	}
+	if after, err := os.ReadFile(excludes); err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("Git excludes changed: %q, %v", after, err)
 	}
 	put(t, task.WorktreePath, other, otherDoc+"\n")
-	report, _, err := m.SubmitWorker(ctx, task.ID, run.req.WorkerToken, nil)
-	if err != nil || !report.TopologyChanged || !slices.Contains(report.OutOfBounds, other) {
+	put(t, task.WorktreePath, "b.go", "package example\n\nfunc Beta() int { return 45 }\n")
+	report, submission, err := m.SubmitWorker(ctx, task.ID, run.req.WorkerToken)
+	if err != nil || !report.TopologyChanged || submission == nil || !submission.Submitted {
 		t.Fatalf("shard review: %+v %v", report, err)
 	}
 	doneRound(t, m, ctx, task, run)
@@ -52,7 +62,153 @@ func TestDirectoryShardWorkerScope(t *testing.T) {
 	}
 }
 
-func TestWorkerHistoryRestoresScopeAndRejectsStaleSubmission(t *testing.T) {
+func TestWorkerSubmissionBlocksNewDebt(t *testing.T) {
+	t.Parallel()
+	m, executor, ctx := fixture(t, "")
+	m.ConfigureWorker("http://127.0.0.1:8000", "cc-gateway")
+	repo := repoFixture(t, true)
+	task := isolated(t, m, ctx, repo, "alpha")
+	run := nextRun(t, ctx, executor)
+	put(t, task.WorktreePath, "extra.txt", "unowned content")
+	put(t, task.WorktreePath, "a.go", "package example\nfunc Renamed() int { return 1 }\n")
+	put(t, task.WorktreePath, "dead/file.go", "package dead\nfunc Unused() {}\n")
+	report, submission, err := m.SubmitWorker(ctx, task.ID, run.req.WorkerToken)
+	if err != nil || submission != nil || report.Passed {
+		t.Fatalf("submission: %+v %v %v", report, submission, err)
+	}
+	for _, want := range []struct{ path, kind string }{
+		{"extra.txt", "unowned_file"}, {"a.go", "missing_anchor_symbol"}, {"dead/file.go", "unreachable_file"},
+	} {
+		found := false
+		for _, finding := range report.BlockingDebt {
+			found = found || finding.Path == want.path && finding.Kind == want.kind
+		}
+		if !found {
+			t.Errorf("missing %s for %s: %+v", want.kind, want.path, report.BlockingDebt)
+		}
+	}
+	for _, name := range []string{"extra.txt", "dead/file.go"} {
+		if err := os.Remove(filepath.Join(task.WorktreePath, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(t, task.WorktreePath, "a.go", "package example\nfunc Alpha() int { return 8 }\n")
+	report, submission, err = m.SubmitWorker(ctx, task.ID, run.req.WorkerToken)
+	if err != nil || submission == nil || !submission.Submitted {
+		t.Fatalf("fixed submission: %+v %v %v", report, submission, err)
+	}
+	doneRound(t, m, ctx, task, run)
+}
+
+func TestWorkerSubmissionValidatesAdvancedBase(t *testing.T) {
+	for _, mode := range []string{"conflict", "combined", "anchor"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			m, executor, ctx := fixture(t, "")
+			m.ConfigureWorker("http://127.0.0.1:8000", "cc-gateway")
+			repo := repoFixture(t, true)
+			if mode == "combined" {
+				setStage3Plan(t, repo, "combined", "-")
+			} else if mode == "anchor" {
+				put(t, repo, "b.go", "package example\nfunc Beta() int { return 1 }\nfunc Extra() {}\n")
+				gitTest(t, repo, "commit", "-am", "add unanchored declaration")
+			}
+			a := isolated(t, m, ctx, repo, "alpha")
+			ra := nextRun(t, ctx, executor)
+			b := isolated(t, m, ctx, repo, "beta")
+			rb := nextRun(t, ctx, executor)
+			switch mode {
+			case "conflict", "combined":
+				put(t, a.WorktreePath, "a.go", "package example\nfunc Alpha() int { return 21 }\n")
+				if mode == "conflict" {
+					put(t, b.WorktreePath, "a.go", "package example\nfunc Alpha() int { return 22 }\n")
+				} else {
+					put(t, b.WorktreePath, "b.go", "package example\nfunc Beta() int { return 22 }\n")
+				}
+			case "anchor":
+				tree, err := topology.Load(a.WorktreePath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				tree.Nodes[1].Anchors[0].Symbols = append(tree.Nodes[1].Anchors[0].Symbols, "Extra")
+				writeStage3Topology(t, a.WorktreePath, tree)
+				put(t, b.WorktreePath, "b.go", "package example\nfunc Beta() int { return 22 }\n")
+			}
+			if report, submission, err := m.SubmitWorker(ctx, b.ID, rb.req.WorkerToken); err != nil || submission == nil || !submission.Submitted {
+				t.Fatalf("pre-advance submit: %+v %v %v", report, submission, err)
+			}
+			doneRound(t, m, ctx, a, ra)
+			if out, err := m.Merge(ctx, a.ID, "", MergeOptions{}); err != nil || out.Status != "merged" {
+				t.Fatalf("advance base: %+v %v", out, err)
+			}
+			base := gitTest(t, repo, "rev-parse", "HEAD")
+			report, submission, err := m.SubmitWorker(ctx, b.ID, rb.req.WorkerToken)
+			if err != nil || submission != nil || report.Passed {
+				t.Fatalf("advanced submit: %+v %v %v", report, submission, err)
+			}
+			check := func(report gate.Report) bool {
+				if mode == "conflict" {
+					return len(report.HardErrors) > 0 && strings.Contains(strings.Join(report.HardErrors, " "), "Git merge conflict")
+				}
+				if mode == "anchor" {
+					return len(report.BlockingDebt) == 1 && report.BlockingDebt[0].Kind == "missing_anchor_symbol" &&
+						strings.Contains(report.BlockingDebt[0].Message, "Extra")
+				}
+				return report.VerifyStatus == "failed" && len(report.VerifySteps) == 1 &&
+					strings.Contains(report.VerifySteps[0].FailureDigest, "conflicting values in combined tree")
+			}
+			if !check(report) || !strings.Contains(strings.Join(report.HardErrors, " "), "Integrate the latest base") {
+				t.Fatalf("missing worker diagnostic: %+v", report)
+			}
+			doneRound(t, m, ctx, b, rb)
+			out, err := m.Merge(ctx, b.ID, "", MergeOptions{})
+			if err != nil || out.Gate == nil || !check(*out.Gate) || out.Commit != "" || gitTest(t, repo, "rev-parse", "HEAD") != base {
+				t.Fatalf("merge of rejected combined tree: %+v %v", out, err)
+			}
+			if mode == "combined" {
+				if _, err := m.Continue(b.ID, "Integrate the base and resolve the failing check", nil); err != nil {
+					t.Fatal(err)
+				}
+				resumed := nextRun(t, ctx, executor)
+				gitTest(t, b.WorktreePath, "rebase", "main")
+				put(t, b.WorktreePath, "b.go", "package example\nfunc Beta() int { return 23 }\n")
+				report, submission, err := m.SubmitWorker(ctx, b.ID, resumed.req.WorkerToken)
+				if err != nil || submission == nil || !submission.Submitted || report.VerifyStatus != "passed" {
+					t.Fatalf("submission after rebase: %+v %v %v", report, submission, err)
+				}
+				doneRound(t, m, ctx, b, resumed)
+			}
+		})
+	}
+}
+
+func writeStage3Topology(t *testing.T, dir string, tree *topology.Topology) {
+	t.Helper()
+	data, err := json.MarshalIndent(tree, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, dir, topology.DirJSONFile, string(data)+"\n")
+}
+
+func setStage3Plan(t *testing.T, repo, mode, path string) {
+	t.Helper()
+	tree, err := topology.Load(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree.Verify = &topology.VerifySpec{Steps: []topology.VerifyStep{
+		{Name: mode, Argv: []string{exe, "-test.run=^TestGateCommand$", "--", mode, path}},
+	}}
+	writeStage3Topology(t, repo, tree)
+	gitTest(t, repo, "commit", "-am", "declare verification")
+}
+
+func TestWorkerHistoryAndRoundCredentials(t *testing.T) {
 	t.Parallel()
 	history := filepath.Join(t.TempDir(), "history.jsonl")
 	m, executor, ctx := fixture(t, history)
@@ -75,40 +231,34 @@ func TestWorkerHistoryRestoresScopeAndRejectsStaleSubmission(t *testing.T) {
 	checkProtocol := func(prompt string) {
 		t.Helper()
 		if strings.Contains(prompt, bin) || !strings.Contains(prompt, `"$CC_GATEWAY_BIN" worker`) ||
-			!strings.Contains(prompt, `& $env:CC_GATEWAY_BIN worker`) || !strings.Contains(prompt, "installation, source, or data directories") ||
-			!strings.Contains(prompt, "worker topology --mode deps") || !strings.Contains(prompt, ".cc-topology/dependencies.json") {
+			!strings.Contains(prompt, `& $env:CC_GATEWAY_BIN worker`) || !strings.Contains(prompt, "worker submit") {
 			t.Fatalf("worker prompt: %s", prompt)
 		}
 	}
 	checkProtocol(first.req.SystemPrompt)
-	const reason = "The fixture tracks a cross-scope update."
-	if err := m.ExplainWorker(task.ID, first.req.WorkerToken, "b.go", "", reason); err != nil {
-		t.Fatal(err)
+	put(t, task.WorktreePath, "b.go", "package example\n\nfunc Beta() int { return 2 }\n")
+	if _, submitted, err := m.SubmitWorker(ctx, task.ID, first.req.WorkerToken); err != nil || submitted == nil || !submitted.Submitted {
+		t.Fatalf("first receipt: %+v, %v", submitted, err)
 	}
 	doneRound(t, m, ctx, task, first)
 	m.Close()
 
 	reopened, executor, ctx := fixture(t, history)
+	restored, err := reopened.Wait(ctx, []string{task.ID}, 0)
+	if err != nil || !restored.Submitted || restored.Submission == nil {
+		t.Fatalf("restored submission: %+v, %v", restored, err)
+	}
 	reopened.ConfigureWorker("http://127.0.0.1:8000", bin)
 	if _, err := reopened.Continue(task.ID, "continue after restart", nil); err != nil {
 		t.Fatal(err)
 	}
 	second := nextRun(t, ctx, executor)
 	checkProtocol(second.req.SystemPrompt)
-	check := func(token, file, want string) {
-		t.Helper()
-		if got, err := reopened.CheckWorkerPath(task.ID, token, second.req.Workdir, file); err != nil || got != want {
-			t.Fatalf("check %s: %q, %v", file, got, err)
-		}
-	}
 	token := second.req.WorkerToken
-	check(token, "b.go", "")
-	check(token, "a_test.go", "")
-	check(token, "unrelated.md", "unrelated.md")
-	if _, err := reopened.CheckWorkerPath(task.ID, first.req.WorkerToken, second.req.Workdir, "a.go"); !errors.Is(err, ErrWorkerAccess) {
+	if _, _, err := reopened.SubmitWorker(ctx, task.ID, first.req.WorkerToken); !errors.Is(err, ErrWorkerAccess) {
 		t.Fatalf("old token: %v", err)
 	}
-	if _, submission, err := reopened.SubmitWorker(ctx, task.ID, token, nil); err != nil || submission == nil || !submission.Submitted {
+	if _, submission, err := reopened.SubmitWorker(ctx, task.ID, token); err != nil || submission == nil || !submission.Submitted {
 		t.Fatalf("submission: %+v, %v", submission, err)
 	}
 	put(t, task.WorktreePath, "a_test.go", "package example\n")
@@ -122,6 +272,19 @@ func TestWorkerHistoryRestoresScopeAndRejectsStaleSubmission(t *testing.T) {
 	}
 }
 
+func TestLegacyReviewFieldsDoNotRestoreAnUnverifiedSubmission(t *testing.T) {
+	history := filepath.Join(t.TempDir(), "legacy.jsonl")
+	record := `{"task_id":"legacy","event":{"sequence":1},"task":{"task_id":"legacy","status":"idle","submitted":true,"pr_status":"submitted"},"workspace":{"worker_hook":true},"warning_dispositions":{"x":{"reason":"old"}},"worker_explanations":{"x":"old"},"worker_submission":{"submitted":true,"verify_status":"approval_required","worker_reasons":[]},"worker_receipt":{"verify_status":"skipped"}}`
+	if err := os.WriteFile(history, []byte(record+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	m, _, ctx := fixture(t, history)
+	view, err := m.Wait(ctx, []string{"legacy"}, 0)
+	if err != nil || view.Submitted || view.Submission != nil || view.PRStatus != "unmerged" {
+		t.Fatalf("legacy replay: %+v, %v", view, err)
+	}
+}
+
 func TestNonIsolatedSubmissionBecomesStaleAfterEdit(t *testing.T) {
 	t.Parallel()
 	m, executor, ctx := fixture(t, "")
@@ -131,7 +294,7 @@ func TestNonIsolatedSubmissionBecomesStaleAfterEdit(t *testing.T) {
 	run := nextRun(t, ctx, executor)
 	put(t, dir, "main.go", "package fixture\n")
 	put(t, dir, topology.DirJSONFile, `{"nodes":[{"id":"main","name":"Main","summary":"Fixture","meta":{"entry":true},"code_anchors":[{"path":"main.go"}]}]}`)
-	if _, submitted, err := m.SubmitWorker(ctx, snapshot.ID, run.req.WorkerToken, nil); err != nil || submitted == nil || !submitted.Submitted {
+	if _, submitted, err := m.SubmitWorker(ctx, snapshot.ID, run.req.WorkerToken); err != nil || submitted == nil || !submitted.Submitted {
 		t.Fatalf("expected plain directory submission: %+v, %v", submitted, err)
 	}
 	put(t, dir, "main.go", "package fixture\n\nfunc Changed() {}\n")
@@ -142,33 +305,39 @@ func TestNonIsolatedSubmissionBecomesStaleAfterEdit(t *testing.T) {
 	}
 }
 
-func TestNonIsolatedSettingsCleanupDoesNotFailRound(t *testing.T) {
-	t.Parallel()
-	for _, scenario := range []struct {
-		name  string
-		block bool
-	}{{name: "already removed"}, {name: "removal fails", block: true}} {
-		t.Run(scenario.name, func(t *testing.T) {
-			m, executor, ctx := fixture(t, "")
-			m.ConfigureWorker("http://127.0.0.1:8000", "cc-gateway")
-			snapshot := startTask(t, m, t.TempDir())
-			run := nextRun(t, ctx, executor)
-			settings := run.req.SettingsPath
-			if err := os.Remove(settings); err != nil {
-				t.Fatalf("remove temporary settings %q: %v", settings, err)
-			}
-			if scenario.block {
-				if err := os.Mkdir(settings, 0700); err != nil {
-					t.Fatal(err)
-				}
-				const blocker = "keep"
-				t.Cleanup(func() {
-					_ = os.Remove(filepath.Join(settings, blocker))
-					_ = os.Remove(settings)
-				})
-				put(t, settings, blocker, "prevent removing a nonempty directory")
-			}
-			doneRound(t, m, ctx, snapshot, run)
-		})
+func TestRoundFilesReadCountsUniqueReadTargets(t *testing.T) {
+	m, executor, ctx := fixture(t, "")
+	task := startTask(t, m, t.TempDir())
+	run := nextRun(t, ctx, executor)
+	emitEvents(t, ctx, run,
+		runner.Event{Kind: runner.ToolStart, ToolID: "1", ReadPath: "a.go"},
+		runner.Event{Kind: runner.ToolUpdate, ToolID: "1", ReadPath: "./a.go"},
+		runner.Event{Kind: runner.ToolStart, ToolID: "2", ReadPath: "b.go"},
+		runner.Event{Kind: runner.ToolStart, ToolID: "3", ReadPath: "a.go"})
+	doneRound(t, m, ctx, task, run)
+	view, err := m.Inspect(task.ID, 0)
+	if err != nil || view.Task.FilesRead != 2 {
+		t.Fatalf("first round: %+v, %v", view.Task, err)
+	}
+	continued, err := m.Continue(task.ID, "next round", nil)
+	if err != nil || continued.FilesRead != 0 {
+		t.Fatalf("next round: %+v, %v", continued, err)
+	}
+	doneRound(t, m, ctx, task, nextRun(t, ctx, executor))
+}
+
+func TestScanDirectoryIgnoresGeneratedDirectories(t *testing.T) {
+	dir := t.TempDir()
+	put(t, dir, "src/a.go", "package example\n")
+	before, err := scanDirectory(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, folder := range []string{".git", "node_modules", "target", "dist", "build", ".venv", "__pycache__", ".cache"} {
+		put(t, dir, "src/"+folder+"/generated.txt", "ignored")
+	}
+	after, err := scanDirectory(t.Context(), dir)
+	if err != nil || before.hash != after.hash || len(after.files) != 1 || after.files[0] != "src/a.go" {
+		t.Fatalf("generated directories changed the snapshot: %+v, %v", after, err)
 	}
 }

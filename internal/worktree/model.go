@@ -1,6 +1,6 @@
 package worktree
 
-import "context"
+import "slices"
 
 type Repo struct {
 	Root       string `json:"repo_root"`
@@ -15,7 +15,6 @@ type Workspace struct {
 	BaseCommit  string   `json:"base_commit"`
 	RunDir      string   `json:"run_dir"`
 	LinkedPaths []string `json:"symlink_paths,omitempty"`
-	WorkerHook  bool     `json:"worker_hook,omitempty"`
 }
 
 type Change struct {
@@ -26,16 +25,14 @@ type Change struct {
 }
 
 type Diff struct {
-	Files          []Change     `json:"files"`
-	Added          int          `json:"added"`
-	Deleted        int          `json:"deleted"`
-	Patch          string       `json:"patch,omitempty"`
-	PatchTruncated bool         `json:"patch_truncated,omitempty"`
-	Tracked        []string     `json:"-"`
-	TreeHash       string       `json:"-"`
-	BaseHead       string       `json:"-"`
-	PathErrors     []string     `json:"-"`
-	Conflict       *MergeResult `json:"-"`
+	Files      []Change     `json:"files"`
+	Added      int          `json:"added"`
+	Deleted    int          `json:"deleted"`
+	TreeHash   string       `json:"-"`
+	BaseHead   string       `json:"-"`
+	Ancestor   string       `json:"-"`
+	PathErrors []string     `json:"-"`
+	Conflict   *MergeResult `json:"-"`
 }
 
 type MergeResult struct {
@@ -45,6 +42,16 @@ type MergeResult struct {
 	ConflictSummary  string       `json:"conflict_summary,omitempty"`
 	Files            []MergedFile `json:"-"`
 	FilesTotal       int          `json:"-"`
+}
+
+func (r *MergeResult) Clone() *MergeResult {
+	if r == nil {
+		return nil
+	}
+	out := *r
+	out.ConflictingFiles = slices.Clone(r.ConflictingFiles)
+	out.Files = slices.Clone(r.Files)
+	return &out
 }
 
 type MergedFile struct {
@@ -57,10 +64,4 @@ type MergedFile struct {
 type MergedTree struct {
 	Dir, Hash string
 	Commit    string
-}
-
-type MergeChecks struct {
-	TreeHash        string
-	BaseHead        string
-	VerifyCandidate func(context.Context, MergedTree) error
 }
