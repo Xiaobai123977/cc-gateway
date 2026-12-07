@@ -4,7 +4,7 @@ English | [简体中文](./README.zh-CN.md)
 
 [![Software DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24718046.svg)](https://doi.org/10.5281/zenodo.24718046)
 [![Whitepaper DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24719357.svg)](https://doi.org/10.5281/zenodo.24719357)
-[v2.0.1 release](https://github.com/Xiaobai123977/cc-gateway/releases/tag/v2.0.1) · [v2.0.0 Zenodo archive](https://doi.org/10.5281/zenodo.24887629)
+[v2.0.3 release](https://github.com/Xiaobai123977/cc-gateway/releases/tag/v2.0.3) · [v2.0.0 Zenodo archive](https://doi.org/10.5281/zenodo.24887629)
 
 **cc-gateway** is a local Go orchestration gateway for running Claude Code CLI workers in parallel over one Git repository via MCP. A fresh worker starts with bounded architecture navigation rather than another agent's chat transcript, edits freely inside an isolated Git worktree, self-verifies before handoff, and merges into the base branch only after passing a deterministic anti-rot topology debt and final-tree verification gate.
 
@@ -248,7 +248,7 @@ The gateway embeds a zero-dependency 3-panel web UI at `http://127.0.0.1:8765/` 
 
 Cite the software release you used. The Concept DOI (`10.5281/zenodo.24718046`) always resolves to the latest Zenodo-archived software release; cite a version-specific DOI when referencing an exact snapshot, and cite the whitepaper for the original architecture.
 
-[Latest software archive (Concept DOI)](https://doi.org/10.5281/zenodo.24718046) · [v2.0.1 release](https://github.com/Xiaobai123977/cc-gateway/releases/tag/v2.0.1) · [v2.0.0 archive](https://doi.org/10.5281/zenodo.24887629) · [Architecture whitepaper](https://doi.org/10.5281/zenodo.24719357)
+[Latest software archive (Concept DOI)](https://doi.org/10.5281/zenodo.24718046) · [v2.0.3 release](https://github.com/Xiaobai123977/cc-gateway/releases/tag/v2.0.3) · [v2.0.0 archive](https://doi.org/10.5281/zenodo.24887629) · [Architecture whitepaper](https://doi.org/10.5281/zenodo.24719357)
 
 ```bibtex
 @software{ccgateway_software,
@@ -256,7 +256,7 @@ Cite the software release you used. The Concept DOI (`10.5281/zenodo.24718046`) 
   title     = {{cc-gateway}: Topology-Driven Dispatch and Gated Local Merges for Stateless Coding Agents},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {v2.0.1},
+  version   = {v2.0.3},
   doi       = {10.5281/zenodo.24718046},
   url       = {https://doi.org/10.5281/zenodo.24718046}
 }
