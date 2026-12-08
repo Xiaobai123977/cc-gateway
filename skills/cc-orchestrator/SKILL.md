@@ -9,7 +9,7 @@ description: 通过 cc-gateway 的 MCP 派发 Claude Code 隔离任务，维护 
 
 主控保持薄上下文，优先依据 `topology`、`wait`、`verify`、`merge` 的返回做决策：源码排查、分片维护、构建与探路尽量交给子代理，避免直接扫业务源码或 `.cc-topology/leaves/*.json`。
 
-1. 主控用 `topology(workdir, mode="shallow")` 看一级和二级模块，查归属和债务用 `lookup`、`coverage`、`node`。无拓扑冷启动时可先派子代理梳理目录并起草骨架。
+1. 主控用 `topology(workdir, mode="shallow")` 看一级和二级模块，查归属和债务用 `lookup`、`coverage`、`node`。无拓扑冷启动（Stage 0）时，先调用 `topology(mode="schema")`（无需 `workdir` 或 `task_id`），再派子代理梳理目录并起草骨架。**每个草稿任务的 `prompt` 都必须原样附上返回的完整 `schema` 对象（含 `example`）。** 并行派发时逐份附上。已经发出的草稿任务若漏贴，先用完整 Schema 续跑原任务，再审阅草稿。
 2. 按受影响的一级模块并行派发。只要多个模块能独立修改或绘制，就尽早给每个模块派一个隔离子代理异步工作。共享文件指定单一负责人，有前置依赖的任务按顺序交接。传 `workdir`、`title`、`prompt` 和对应的 `node_ids`。节点绑定自动隔离。通常省略 `permission_mode` 和 `max_turns`，使用网关的非交互默认配置。
 3. 对同批任务用 `wait` 等待最多 32 个 `task_ids`，每次最长 600 秒，默认在 150 秒返回缓存保活。收到 `status="keepalive"` 时立即用返回的 `task_ids` 再调 `wait`。使用 `peek: true` 可即时查看状态。先处理就绪的任务，再等剩余任务。
 4. 子代理可以在分配的工作树内自由编辑和测试。用本地 `worker topology` 定位源码及拓扑，用 `worker submit` 交差。按诊断处理阻断债务、测试失败和基准冲突。合并候选有问题时，在当前工作树合并或 rebase 最新基准、修复后再次交差。看到 `Submission accepted` 后立即结束本轮，简明汇报结果及值得关注的非阻塞告警。遇到全局设计阻塞时直接说明。
