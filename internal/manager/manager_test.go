@@ -129,7 +129,7 @@ func startTask(t *testing.T, m *Manager, dir string) Snapshot {
 func TestRejectInteractivePermissionMode(t *testing.T) {
 	m, _, ctx := fixture(t, "")
 	task, err := m.Start(ctx, StartRequest{Workdir: t.TempDir(), Prompt: "Do work", PermissionMode: "default"})
-	const want = `headless workers cannot use interactive permission_mode "default"; omit permission_mode to use "auto"`
+	const want = `headless workers cannot use interactive permission_mode "default"; omit permission_mode to use "bypassPermissions"`
 	if err == nil || err.Error() != want || task.ID != "" || len(m.List()) != 0 {
 		t.Fatalf("start with interactive mode: %+v, %v", task, err)
 	}
@@ -161,7 +161,7 @@ func TestLifecycleAndWorkdirWarning(t *testing.T) {
 	dir := t.TempDir()
 	first := startTask(t, m, dir)
 	a := nextRun(t, ctx, executor)
-	if first.Concurrent || a.req.Workdir != first.Workdir || a.req.MaxTurns != 0 || a.req.PermissionMode != "auto" {
+	if first.Concurrent || a.req.Workdir != first.Workdir || a.req.MaxTurns != 0 || a.req.PermissionMode != "bypassPermissions" {
 		t.Fatalf("bad state: %+v, request %+v", first, a.req)
 	}
 	second := startTask(t, m, dir+string(os.PathSeparator)+".")
@@ -207,7 +207,7 @@ func TestLifecycleAndWorkdirWarning(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := nextRun(t, ctx, executor)
-	if d.req.SessionID != "saved" || d.req.MaxTurns != 0 || d.req.PermissionMode != "auto" {
+	if d.req.SessionID != "saved" || d.req.MaxTurns != 0 || d.req.PermissionMode != "bypassPermissions" {
 		t.Fatalf("unlimited follow-up: %+v", d.req)
 	}
 }

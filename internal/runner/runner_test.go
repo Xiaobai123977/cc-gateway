@@ -126,8 +126,8 @@ func TestClaudeArguments(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Fatalf("arguments = %v", got)
 	}
-	got = arguments(Request{PermissionMode: "auto"})
-	if slices.Contains(got, "--max-turns") || !slices.Equal(got[len(got)-4:], []string{"--permission-mode", "auto", "--disallowedTools", "mcp__cc-gateway__*"}) {
+	got = arguments(Request{PermissionMode: "bypassPermissions"})
+	if slices.Contains(got, "--max-turns") || !slices.Equal(got[len(got)-4:], []string{"--permission-mode", "bypassPermissions", "--disallowedTools", "mcp__cc-gateway__*"}) {
 		t.Fatalf("default arguments = %v", got)
 	}
 }

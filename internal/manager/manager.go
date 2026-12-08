@@ -253,10 +253,13 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (Snapshot, error)
 	}
 	mode := req.PermissionMode
 	if mode == "default" {
-		return Snapshot{}, errors.New(`headless workers cannot use interactive permission_mode "default"; omit permission_mode to use "auto"`)
+		return Snapshot{}, errors.New(`headless workers cannot use interactive permission_mode "default"; omit permission_mode to use "bypassPermissions"`)
 	}
 	if strings.TrimSpace(mode) != mode || len(mode) > 64 || strings.HasPrefix(mode, "-") || strings.ContainsRune(mode, 0) {
 		return Snapshot{}, errors.New("invalid permission_mode")
+	}
+	if mode == "" {
+		mode = "bypassPermissions"
 	}
 	if len(req.SystemPrompt) > 16<<10 || strings.ContainsRune(req.SystemPrompt, 0) {
 		return Snapshot{}, errors.New("system_prompt must fit in 16 KiB and contain no NUL characters")
@@ -352,7 +355,7 @@ func (m *Manager) Continue(id, prompt string, maxTurns *int) (Snapshot, error) {
 }
 
 func (m *Manager) begin(t *task, prompt string, status Status) {
-	// Older tasks may have persisted the interactive permission mode.
+	// Older tasks may have an empty or interactive permission mode.
 	if t.permissionMode == "" || t.permissionMode == "default" {
 		t.permissionMode = "auto"
 	}

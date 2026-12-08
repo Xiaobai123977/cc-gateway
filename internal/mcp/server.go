@@ -14,7 +14,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-var Version = "2.0.3"
+var Version = "2.0.3+hotfix.1"
 
 const DefaultCacheKeepalive = 150 * time.Second
 const maxWaitSeconds = 600
@@ -25,7 +25,7 @@ type WorkerArgs struct {
 	Workdir        string   `json:"workdir,omitempty"`
 	Prompt         string   `json:"prompt,omitempty"`
 	Title          string   `json:"title,omitempty"`
-	PermissionMode string   `json:"permission_mode,omitempty" jsonschema:"Omit to use auto. Interactive default is unsupported in headless workers."`
+	PermissionMode string   `json:"permission_mode,omitempty" jsonschema:"New tasks default to bypassPermissions (skips Claude Code permission prompts). Set auto for automatic permission checks. Interactive default is unsupported."`
 	MaxTurns       *int     `json:"max_turns,omitempty"`
 	SystemPrompt   string   `json:"system_prompt,omitempty"`
 	Isolate        bool     `json:"isolate,omitempty"`
