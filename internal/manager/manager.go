@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -41,6 +42,9 @@ type Snapshot struct {
 	Phase               string    `json:"phase"`
 	CurrentTool         string    `json:"current_tool"`
 	SessionID           string    `json:"session_id,omitempty"`
+	Model               string    `json:"model,omitempty"`
+	ThoughtLevel        string    `json:"thought_level,omitempty"`
+	Mode                string    `json:"mode,omitempty"`
 	Concurrent          bool      `json:"concurrent_workdir_warning"`
 	ConcurrentNode      bool      `json:"concurrent_node_warning,omitempty"`
 	ConcurrentNodeTasks []string  `json:"concurrent_node_task_ids,omitempty"`
@@ -107,7 +111,11 @@ type StartRequest struct {
 	Workdir        string
 	Prompt         string
 	Title          string
+	Model          string
+	ThoughtLevel   string
+	Mode           string
 	PermissionMode string
+	ConfigOptions  map[string]string
 	MaxTurns       *int
 	SystemPrompt   string
 	Isolate        bool
@@ -117,8 +125,21 @@ type StartRequest struct {
 	NodeIDs        []string
 }
 
+type ContinueRequest struct {
+	Prompt        string
+	Model         string
+	ThoughtLevel  string
+	Mode          string
+	ConfigOptions map[string]string
+	MaxTurns      *int
+}
+
 type Executor interface {
 	Run(context.Context, runner.Request, func(runner.Event)) error
+}
+
+type Prober interface {
+	Probe(context.Context, string) (runner.Capabilities, error)
 }
 
 const EventLimit = 200
@@ -164,6 +185,10 @@ type round struct {
 type task struct {
 	Snapshot
 	permissionMode string
+	model          string
+	thoughtLevel   string
+	mode           string
+	configOptions  map[string]string
 	systemPrompt   string
 	maxTurns       int
 	key            string
@@ -243,6 +268,50 @@ func validatePrompt(prompt string) error {
 	return nil
 }
 
+func validateOptionField(name, value string, limit int) (string, error) {
+	trimmed := strings.TrimSpace(value)
+	if trimmed != value || len(value) > limit || strings.ContainsRune(value, 0) {
+		return "", fmt.Errorf("invalid %s", name)
+	}
+	return trimmed, nil
+}
+
+func validateConfigOptions(options map[string]string) (map[string]string, error) {
+	if len(options) == 0 {
+		return nil, nil
+	}
+	if len(options) > 16 {
+		return nil, errors.New("config_options accepts at most 16 entries")
+	}
+	out := make(map[string]string, len(options))
+	for k, v := range options {
+		if strings.TrimSpace(k) == "" || strings.TrimSpace(k) != k || len(k) > 128 || strings.ContainsRune(k, 0) {
+			return nil, fmt.Errorf("invalid config_options key %q", k)
+		}
+		if len(v) > 256 || strings.ContainsRune(v, 0) {
+			return nil, fmt.Errorf("invalid config_options value for %q", k)
+		}
+		out[k] = v
+	}
+	return out, nil
+}
+
+func (m *Manager) Capabilities(ctx context.Context, workdir string) (runner.Capabilities, error) {
+	prober, ok := m.executor.(Prober)
+	if !ok {
+		return runner.Capabilities{}, errors.New("configured executor does not support capability probing")
+	}
+	var dir string
+	if strings.TrimSpace(workdir) != "" {
+		resolved, err := resolveWorkdir(workdir)
+		if err != nil {
+			return runner.Capabilities{}, err
+		}
+		dir = resolved
+	}
+	return prober.Probe(ctx, dir)
+}
+
 func (m *Manager) Start(ctx context.Context, req StartRequest) (Snapshot, error) {
 	if err := validatePrompt(req.Prompt); err != nil {
 		return Snapshot{}, err
@@ -260,6 +329,22 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (Snapshot, error)
 	}
 	if mode == "" {
 		mode = "bypassPermissions"
+	}
+	model, err := validateOptionField("model", req.Model, 256)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	thoughtLevel, err := validateOptionField("thought_level", req.ThoughtLevel, 64)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	sessionMode, err := validateOptionField("mode", req.Mode, 64)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	configOptions, err := validateConfigOptions(req.ConfigOptions)
+	if err != nil {
+		return Snapshot{}, err
 	}
 	if len(req.SystemPrompt) > 16<<10 || strings.ContainsRune(req.SystemPrompt, 0) {
 		return Snapshot{}, errors.New("system_prompt must fit in 16 KiB and contain no NUL characters")
@@ -282,8 +367,12 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (Snapshot, error)
 	}
 
 	t := &task{
-		Snapshot: Snapshot{ID: hex.EncodeToString(token[:]), Title: textutil.Clip(title, 120), Workdir: path, CreatedAt: time.Now(), NodeIDs: ids},
-		key:      workdirKey(path), permissionMode: mode, maxTurns: maxTurns, systemPrompt: req.SystemPrompt,
+		Snapshot: Snapshot{
+			ID: hex.EncodeToString(token[:]), Title: textutil.Clip(title, 120), Workdir: path,
+			CreatedAt: time.Now(), NodeIDs: ids, Model: model, ThoughtLevel: thoughtLevel, Mode: sessionMode,
+		},
+		key: workdirKey(path), permissionMode: mode, model: model, thoughtLevel: thoughtLevel, mode: sessionMode,
+		configOptions: configOptions, maxTurns: maxTurns, systemPrompt: req.SystemPrompt,
 	}
 	if len(ids) != 0 {
 		t.NodeID = ids[0]
@@ -321,7 +410,27 @@ func (m *Manager) find(id string) (*task, error) {
 }
 
 func (m *Manager) Continue(id, prompt string, maxTurns *int) (Snapshot, error) {
-	if err := validatePrompt(prompt); err != nil {
+	return m.ContinueWithOptions(id, ContinueRequest{Prompt: prompt, MaxTurns: maxTurns})
+}
+
+func (m *Manager) ContinueWithOptions(id string, req ContinueRequest) (Snapshot, error) {
+	if err := validatePrompt(req.Prompt); err != nil {
+		return Snapshot{}, err
+	}
+	model, err := validateOptionField("model", req.Model, 256)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	thoughtLevel, err := validateOptionField("thought_level", req.ThoughtLevel, 64)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	sessionMode, err := validateOptionField("mode", req.Mode, 64)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	configOptions, err := validateConfigOptions(req.ConfigOptions)
+	if err != nil {
 		return Snapshot{}, err
 	}
 	m.mu.Lock()
@@ -342,15 +451,30 @@ func (m *Manager) Continue(id, prompt string, maxTurns *int) (Snapshot, error) {
 	if t.busy || t.Cleaned || t.PRStatus == "merged" {
 		return Snapshot{}, errors.New("task worktree is busy, cleaned up, or already merged")
 	}
-	limit, err := turns(maxTurns)
+	limit, err := turns(req.MaxTurns)
 	if err != nil {
 		return Snapshot{}, err
 	}
 	if t.Isolated {
 		t.PRStatus, t.report, t.conflict = "unmerged", nil, nil
 	}
+	if model != "" {
+		t.model, t.Model = model, model
+	}
+	if thoughtLevel != "" {
+		t.thoughtLevel, t.ThoughtLevel = thoughtLevel, thoughtLevel
+	}
+	if sessionMode != "" {
+		t.mode, t.Mode = sessionMode, sessionMode
+	}
+	if len(configOptions) > 0 {
+		if t.configOptions == nil {
+			t.configOptions = make(map[string]string, len(configOptions))
+		}
+		maps.Copy(t.configOptions, configOptions)
+	}
 	t.maxTurns = limit
-	m.begin(t, prompt, Running)
+	m.begin(t, req.Prompt, Running)
 	return t.snapshot(), nil
 }
 
@@ -407,8 +531,11 @@ func (m *Manager) begin(t *task, prompt string, status Status) {
 	if t.workspace != nil {
 		dir = t.workspace.RunDir
 	}
-	req := runner.Request{Workdir: dir, Prompt: prompt, SessionID: t.SessionID,
-		PermissionMode: t.permissionMode, MaxTurns: t.maxTurns, SystemPrompt: t.systemPrompt}
+	req := runner.Request{
+		Workdir: dir, Prompt: prompt, SessionID: t.SessionID,
+		PermissionMode: t.permissionMode, Model: t.model, ThoughtLevel: t.thoughtLevel, Mode: t.mode,
+		ConfigOptions: maps.Clone(t.configOptions), MaxTurns: t.maxTurns, SystemPrompt: t.systemPrompt,
+	}
 	if m.workerURL != "" {
 		protocol := workerProtocol()
 		req.SystemPrompt = strings.TrimSpace(textutil.Clip(req.SystemPrompt, (16<<10)-len(protocol)-2) + "\n\n" + protocol)
@@ -462,12 +589,12 @@ func (m *Manager) execute(ctx context.Context, t *task, r *round, req runner.Req
 	case r.resultFailed:
 		t.Status, t.Error = Failed, textutil.Clip(t.FinalResult, 512)
 		if t.Error == "" {
-			t.Error = "Claude returned an error result"
+			t.Error = "Agent returned an error result"
 		}
 	case err != nil:
 		t.Status, t.Error = Failed, textutil.Clip(err.Error(), 512)
 	case !r.resultSeen:
-		t.Status, t.Error = Failed, "Claude exited without a result"
+		t.Status, t.Error = Failed, "Agent exited without a result"
 	}
 	peers := m.workdirs[t.key]
 	delete(peers, t)
@@ -512,6 +639,15 @@ func (m *Manager) onEvent(t *task, r *round, e runner.Event) {
 	switch e.Kind {
 	case runner.Session:
 		t.SessionID = e.SessionID
+		if e.Model != "" {
+			t.Model = e.Model
+		}
+		if e.ThoughtLevel != "" {
+			t.ThoughtLevel = e.ThoughtLevel
+		}
+		if e.Mode != "" {
+			t.Mode = e.Mode
+		}
 	case runner.Turn:
 		t.Turns = e.Stats.Turns
 	case runner.ToolStart:
@@ -540,7 +676,7 @@ func (m *Manager) onEvent(t *task, r *round, e runner.Event) {
 		r.resultSeen, r.resultFailed = true, e.Failed
 		t.Stats = e.Stats
 		if r.interrupted {
-			e.Summary = "Claude Code stopped"
+			e.Summary = "Agent stopped"
 		} else {
 			t.FinalResult = textutil.Clip(e.Summary, runner.ResultLimit)
 		}

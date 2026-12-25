@@ -38,7 +38,7 @@
         "subprocess"
       ],
       "probeability": "local",
-      "note": "仅 Windows 构建标签文件直接导入；claude-runner 与 git-worktree 通过 subprocess.HideWindow 间接使用。"
+      "note": "仅 Windows 构建标签文件直接导入；acp-runner 与 git-worktree 通过 subprocess.HideWindow 间接使用。"
     },
     {
       "id": "native-user32",
@@ -97,15 +97,15 @@
       "note": "worktree 包以受控的 git -c 参数执行检出、差异、提交与合并；pr-manager 通过它推进基准分支。"
     },
     {
-      "id": "cli-claude",
+      "id": "cli-acp-agent",
       "kind": "cli",
-      "name": "claude",
+      "name": "mcode acp",
       "phase": "runtime",
       "consumers": [
-        "claude-runner"
+        "acp-runner"
       ],
       "probeability": "external_required",
-      "note": "默认从 PATH 解析 claude，Windows 需落到原生 claude.exe，可用 --claude 指定。模型服务由该 CLI 自行访问。"
+      "note": "默认启动本机 MiniMax Code ACP 服务（mcode acp），Windows 自动解析 npm .cmd 包装到 node 入口，也可用 --agent 指定任意标准 ACP 兼容 CLI。"
     },
     {
       "id": "cli-cmd-exe",

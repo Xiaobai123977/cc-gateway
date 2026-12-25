@@ -26,16 +26,30 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-type mockClaude struct{}
+type mockAgent struct{}
 
-func (mockClaude) Run(_ context.Context, _ runner.Request, emit func(runner.Event)) error {
-	emit(runner.Event{Kind: runner.Session, SessionID: "mock-session"})
+func (mockAgent) Run(_ context.Context, req runner.Request, emit func(runner.Event)) error {
+	emit(runner.Event{Kind: runner.Session, SessionID: "mock-session", Model: req.Model, ThoughtLevel: req.ThoughtLevel, Mode: req.Mode})
 	emit(runner.Event{Kind: runner.Result, Summary: "verified", Stats: runner.Stats{Turns: 2}})
 	return nil
 }
 
+func (mockAgent) Probe(_ context.Context, _ string) (runner.Capabilities, error) {
+	return runner.Capabilities{
+		AgentName:      "minimax-code",
+		AgentVersion:   "0.9.2",
+		LoadSession:    true,
+		CurrentModel:   "minimax/MiniMax-M4",
+		CurrentThought: "high",
+		Models: []runner.ModelChoice{
+			{ID: "minimax/MiniMax-M4", Name: "M4", EffortOptions: []string{"low", "medium", "high", "max"}},
+		},
+		ThoughtLevels: []runner.OptionChoice{{Value: "low"}, {Value: "high"}, {Value: "max"}},
+	}, nil
+}
+
 func TestStreamableHTTP(t *testing.T) {
-	tasks, err := manager.New(mockClaude{}, "", "")
+	tasks, err := manager.New(mockAgent{}, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,8 +108,22 @@ func TestStreamableHTTP(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	var capsRes workerResult
+	decode(call("worker", map[string]any{"list_capabilities": true}), &capsRes)
+	if capsRes.Capabilities == nil || capsRes.Capabilities.AgentName != "minimax-code" || len(capsRes.Capabilities.Models) != 1 {
+		t.Fatalf("capabilities: %+v", capsRes)
+	}
+	if errRes := call("worker", map[string]any{"list_capabilities": true, "prompt": "conflict"}); !errRes.IsError {
+		t.Fatalf("expected conflict error for list_capabilities with prompt: %+v", errRes)
+	}
 	var start workerResult
-	decode(call("worker", map[string]any{"workdir": t.TempDir(), "prompt": "mock"}), &start)
+	decode(call("worker", map[string]any{
+		"workdir": t.TempDir(), "prompt": "mock",
+		"model": "minimax/MiniMax-M4", "thought_level": "high", "mode": "default",
+	}), &start)
+	if start.Model != "minimax/MiniMax-M4" || start.ThoughtLevel != "high" || start.Mode != "default" {
+		t.Fatalf("worker start options: %+v", start)
+	}
 	for _, key := range []string{"timeout_sec", "unknown"} {
 		if result := call("wait", map[string]any{"task_id": start.ID, key: 30}); !result.IsError {
 			t.Fatalf("wait accepted unknown parameter %q: %+v", key, result)
@@ -554,7 +582,7 @@ func TestWaitReturnsSummaryForUnsubmittedWorktree(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("create base commit: %v\n%s", err, out)
 	}
-	tasks, err := manager.New(mockClaude{}, "", "")
+	tasks, err := manager.New(mockAgent{}, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

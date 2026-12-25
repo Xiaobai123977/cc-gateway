@@ -526,27 +526,28 @@ func checkCleanupStatus(ctx context.Context, w Workspace) (bool, error) {
 		return false, err
 	}
 	// Git normally drops ignored build outputs during cleanup. Keep local
-	// Claude configuration unless the caller explicitly discards the checkout.
-	const configDir = ".claude"
-	config, err := os.Lstat(filepath.Join(w.Path, configDir))
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return false, err
-	}
-	if err == nil && !w.hasSharedLink(configDir) {
-		if config.Mode()&os.ModeSymlink != 0 {
-			return false, errors.New("worktree .claude is a link; use force to discard it")
-		}
-		pathspec := configDir
-		if runtime.GOOS == "windows" {
-			pathspec = ":(icase,literal)" + pathspec
-		}
-		ignored, err := run(ctx, w.Path, "", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", pathspec)
-		if err != nil {
+	// agent configuration unless the caller explicitly discards the checkout.
+	for _, configDir := range []string{".claude", ".minimax", ".codex", ".gemini"} {
+		config, err := os.Lstat(filepath.Join(w.Path, configDir))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return false, err
 		}
-		for _, name := range fields(ignored) {
-			if !w.hasSharedLink(name) {
-				return false, fmt.Errorf("worktree has local configuration %q; use force to discard it", name)
+		if err == nil && !w.hasSharedLink(configDir) {
+			if config.Mode()&os.ModeSymlink != 0 {
+				return false, fmt.Errorf("worktree %s is a link; use force to discard it", configDir)
+			}
+			pathspec := configDir
+			if runtime.GOOS == "windows" {
+				pathspec = ":(icase,literal)" + pathspec
+			}
+			ignored, err := run(ctx, w.Path, "", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", pathspec)
+			if err != nil {
+				return false, err
+			}
+			for _, name := range fields(ignored) {
+				if !w.hasSharedLink(name) {
+					return false, fmt.Errorf("worktree has local configuration %q; use force to discard it", name)
+				}
 			}
 		}
 	}

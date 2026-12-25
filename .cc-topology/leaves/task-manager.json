@@ -72,12 +72,12 @@
   ],
   "edges": [
     {
-      "id": "task-manager->claude-runner@data#29",
+      "id": "task-manager->acp-runner@data#29",
       "from": "task-manager-manager-lifecycle",
-      "to": "claude-runner-runner-cli",
+      "to": "acp-runner-client",
       "layer": "data",
       "direction": "roundtrip",
-      "label": "启动 Claude Code 轮次并传递回环凭据"
+      "label": "启动 ACP 代理轮次并传递回环凭据与模型配置"
     },
     {
       "id": "task-manager->task-history@data#38",

@@ -3,7 +3,7 @@
   "nodes": [
     {
       "id": "stream-parser-stream-events",
-      "name": "Parse / Event",
+      "name": "StreamTracker / Event",
       "kind": "symbol",
       "code_anchors": [
         {
@@ -12,14 +12,16 @@
             "Kind",
             "Stats",
             "Event",
-            "Parse"
+            "Capabilities",
+            "StreamTracker",
+            "NewStreamTracker"
           ]
         }
       ]
     },
     {
       "id": "stream-parser-stream-fragments",
-      "name": "fragmentBatch / emitFragment",
+      "name": "fragmentBatch",
       "kind": "symbol",
       "code_anchors": [
         {
@@ -38,7 +40,7 @@
       "to": "stream-parser-stream-fragments",
       "layer": "control",
       "direction": "roundtrip",
-      "label": "批处理流式文本和工具参数片段"
+      "label": "批处理流式文本和思考片段"
     },
     {
       "from": "stream-parser-stream-events",

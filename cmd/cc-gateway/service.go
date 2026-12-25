@@ -18,9 +18,9 @@ import (
 )
 
 type serviceOptions struct {
-	addr, claude, history, dataDir string
-	cacheKeepalive                 time.Duration
-	desktop, openDashboard         bool
+	addr, agent, model, thoughtLevel, mode, history, dataDir string
+	cacheKeepalive                                           time.Duration
+	desktop, openDashboard                                   bool
 }
 
 var openBrowser = tray.OpenURL
@@ -40,7 +40,13 @@ func serve(ctx context.Context, options serviceOptions) error {
 	if err != nil {
 		return err
 	}
-	tasks, err := manager.New(runner.CLI{Path: options.claude}, options.history, options.dataDir)
+	tasks, err := manager.New(runner.ACP{
+		Command:             options.agent,
+		DefaultModel:        options.model,
+		DefaultThoughtLevel: options.thoughtLevel,
+		DefaultMode:         options.mode,
+		ClientVersion:       mcp.Version,
+	}, options.history, options.dataDir)
 	if err != nil {
 		return err
 	}

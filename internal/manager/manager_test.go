@@ -350,3 +350,62 @@ func TestHistoryAndRing(t *testing.T) {
 		t.Fatalf("restored: %+v, events %d, %v", view.Task, len(view.Events), err)
 	}
 }
+
+func TestModelThoughtLevelAndContinueOverride(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history.jsonl")
+	m, executor, ctx := fixture(t, path)
+	task, err := m.Start(ctx, StartRequest{
+		Workdir:       t.TempDir(),
+		Prompt:        "initial",
+		Model:         "minimax/MiniMax-M4",
+		ThoughtLevel:  "low",
+		Mode:          "default",
+		ConfigOptions: map[string]string{"contextWindow": "400000"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := nextRun(t, ctx, executor)
+	if r.req.Model != "minimax/MiniMax-M4" || r.req.ThoughtLevel != "low" || r.req.Mode != "default" || r.req.ConfigOptions["contextWindow"] != "400000" {
+		t.Fatalf("start request: %+v", r.req)
+	}
+	emitEvents(t, ctx, r,
+		runner.Event{Kind: runner.Session, SessionID: "acp-sess", Model: "minimax/MiniMax-M4", ThoughtLevel: "low", Mode: "default"},
+		runner.Event{Kind: runner.Result, Summary: "ok"},
+	)
+	r.exit <- nil
+	wait, err := m.Wait(ctx, []string{task.ID}, time.Second)
+	if err != nil || wait.Model != "minimax/MiniMax-M4" || wait.ThoughtLevel != "low" || wait.Mode != "default" {
+		t.Fatalf("wait result: %+v, %v", wait, err)
+	}
+	if _, err := m.ContinueWithOptions(task.ID, ContinueRequest{
+		Prompt:       "deep fix",
+		ThoughtLevel: "max",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r2 := nextRun(t, ctx, executor)
+	if r2.req.Model != "minimax/MiniMax-M4" || r2.req.ThoughtLevel != "max" || r2.req.ConfigOptions["contextWindow"] != "400000" {
+		t.Fatalf("continued request: %+v", r2.req)
+	}
+	emitEvents(t, ctx, r2,
+		runner.Event{Kind: runner.Session, SessionID: "acp-sess", Model: "minimax/MiniMax-M4", ThoughtLevel: "max", Mode: "default"},
+		runner.Event{Kind: runner.Result, Summary: "done"},
+	)
+	r2.exit <- nil
+	if _, err := m.Wait(ctx, []string{task.ID}, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	m.Close()
+
+	reopened, executor2, ctx2 := fixture(t, path)
+	if _, err := reopened.Continue(task.ID, "after restart", nil); err != nil {
+		t.Fatal(err)
+	}
+	r3 := nextRun(t, ctx2, executor2)
+	if r3.req.Model != "minimax/MiniMax-M4" || r3.req.ThoughtLevel != "max" || r3.req.ConfigOptions["contextWindow"] != "400000" {
+		t.Fatalf("reopened request: %+v", r3.req)
+	}
+	emitEvents(t, ctx2, r3, runner.Event{Kind: runner.Result, Summary: "done"})
+	r3.exit <- nil
+}

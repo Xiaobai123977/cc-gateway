@@ -6,7 +6,7 @@ English | [简体中文](./README.zh-CN.md)
 [![Whitepaper DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24719357.svg)](https://doi.org/10.5281/zenodo.24719357)
 [v2.0.3 release](https://github.com/Xiaobai123977/cc-gateway/releases/tag/v2.0.3) · [v2.0.0 Zenodo archive](https://doi.org/10.5281/zenodo.24887629)
 
-**cc-gateway** is a local Go orchestration gateway for running Claude Code CLI workers in parallel over one Git repository via MCP. A fresh worker starts with bounded architecture navigation rather than another agent's chat transcript, edits freely inside an isolated Git worktree, self-verifies before handoff, and merges into the base branch only after passing a deterministic anti-rot topology debt and final-tree verification gate.
+**cc-gateway** is a local Go orchestration gateway for running standard ACP (Agent Client Protocol) coding agents in parallel over one Git repository via MCP (defaulting to MiniMax Code `mcode acp`, and configurable to any ACP-compatible CLI). A fresh worker starts with bounded architecture navigation rather than another agent's chat transcript, edits freely inside an isolated Git worktree, self-verifies before handoff, and merges into the base branch only after passing a deterministic anti-rot topology debt and final-tree verification gate.
 
 ## Contents
 
@@ -26,7 +26,7 @@ English | [简体中文](./README.zh-CN.md)
 cc-gateway v2.0 separates **navigation**, **isolated execution**, and **merge governance** into three clean layers:
 
 1. **Bounded Navigation Context (No Chat Inheritance)** — Bind a task to one or more modules with `worker(node_ids=[...])`. The gateway injects the selected subtrees, incident edges, immediate neighbors, code anchors, shard paths, and inherited external dependencies from the task's base revision. If the payload exceeds the **16 KiB** prompt budget, the gateway progressively trims detail and returns `context_warning`.
-2. **Free Worktree Execution (No Edit Hooks)** — Every topology-bound or `isolate: true` task runs in its own branch (`cc-task/<task_id>`) and temporary Git worktree. v2.0 removes pre-edit file-scope hooks and disposition waivers: workers can refactor across modules freely inside their worktree while gateway MCP tools are disabled for child processes (`--disallowedTools mcp__cc-gateway__*`) to prevent recursive dispatch.
+2. **Free Worktree Execution (No Edit Hooks)** — Every topology-bound or `isolate: true` task runs in its own branch (`cc-task/<task_id>`) and temporary Git worktree. v2.0 removes pre-edit file-scope hooks and disposition waivers: workers can refactor across modules freely inside their worktree while ACP permission callbacks and worker instructions prevent recursive dispatch to `cc-gateway` MCP.
 3. **Worker Self-Verification Firewall (`worker submit`)** — Before ending a round, the worker runs `worker submit` via the local loopback CLI (`CC_GATEWAY_BIN`). The gateway checks topology validity, debt delta, merge compatibility against the latest base branch, and declared verification steps. Low-level defects are returned inline to the worker to fix before the main agent is notified.
 4. **Monotonic Anti-Rot Debt Gate & Lock-Free CAS Merge** — Every merge enforces two objective invariants on the final merged candidate tree (`T_final`):
    - **No new blocking debt:** the final tree can keep or resolve existing blocking findings.
@@ -48,7 +48,7 @@ Sizes are UTF-8 bytes in the generated topology prompt (excluding the user promp
 
 ## Quick Start
 
-Install and sign in to the local Claude Code CLI before dispatching tasks. By default, `cc-gateway` listens on `127.0.0.1:8765` and runs Claude Code with your local user permissions; keep the unauthenticated MCP endpoint bound to trusted local clients.
+Install and configure a local ACP-compatible coding agent before dispatching tasks (defaults to MiniMax Code `mcode acp`, override with `--agent`). By default, `cc-gateway` listens on `127.0.0.1:8765` and runs the ACP agent with your local user permissions; keep the unauthenticated MCP endpoint bound to trusted local clients.
 
 ### Linux
 
@@ -131,7 +131,7 @@ Restart your client and confirm all five tools are exposed in order: `topology`,
 | Tool | Parameters | Behavior |
 | --- | --- | --- |
 | `topology` | `workdir` or `task_id` (omit both for `mode="schema"`); optional `mode` (`shallow`, `node`, `lookup`, `coverage`, `deps`, `schema`), `node_id`, `node_ids` (up to 16), `depth` (default 2 at root, max 3), `path`, `line`, `symbol`, `query`, `quadrant`, `kind`, `limit` (default 20, max 50), `offset`. | Queries the repository or a task's candidate worktree: two-level architecture skeleton, batch node details with live source line spans, code/symbol ownership lookup, four-quadrant debt pagination, direct dependency filtering, or authoring schema. |
-| `worker` | Start (`task_id` omitted or `"new"`): `workdir`, `prompt`, optional `node_ids` (`node_id` alias), `isolate`, `base_branch`, `symlink_paths`, `title`, `permission_mode` (defaults to `bypassPermissions`, which skips Claude Code permission prompts), `max_turns`, `system_prompt`. Existing task: `task_id` with `prompt` (resume), or `interrupt: true` (stop, optionally with `redirect_prompt`). | Starts, resumes, interrupts, or redirects Claude Code rounds asynchronously. Binding `node_ids` automatically enables Git worktree isolation. Concurrent active tasks on the same directory emit `concurrent_workdir_warning` (and `concurrent_node_warning` for shared nodes) without blocking. |
+| `worker` | Capabilities: `list_capabilities: true` (optional `workdir`). Start (`task_id` omitted or `"new"`): `workdir`, `prompt`, optional `node_ids` (`node_id` alias), `model`, `thought_level`, `mode`, `config_options`, `isolate`, `base_branch`, `symlink_paths`, `title`, `permission_mode` (defaults to `bypassPermissions`), `max_turns`, `system_prompt`. Existing task: `task_id` with `prompt` (resume, optionally overriding `model`/`thought_level`/`mode`/`config_options`), or `interrupt: true` (stop, optionally with `redirect_prompt`). | Queries active ACP agent capabilities (available models, thought levels, modes, config options) or starts, resumes, interrupts, or redirects ACP agent rounds asynchronously. Binding `node_ids` automatically enables Git worktree isolation. Concurrent active tasks on the same directory emit `concurrent_workdir_warning` (and `concurrent_node_warning` for shared nodes) without blocking. |
 | `wait` | Exactly one of `task_id` or `task_ids` (up to 32); optional `peek: true`. | Blocks up to 600s for the earliest finished round (18s transport heartbeats). Returns `keepalive` after 150s by default (`--cache-keepalive-sec`) so the caller can immediately re-call `wait` and refresh model prompt cache. Finished rounds return `submitted`, `touched_modules`, bounded `diff_stat` (≤ 1 KiB, including untracked files), `verify_status`, `tree_hash`, `resolved_debt_count`, `probe_updated`, and `files_read`. |
 | `verify` | `task_id`; optional `force_rerun`, `extra_commands`, `verify_steps`, `approve_verify_change`. | Runs static debt checks and verification steps on the task tree; returns `debt_delta`, bounded `blocking_debt` / `warnings` preview, `touched_modules`, `tree_hash`, and step logs. |
 | `merge` | `task_id`; optional `commit_message`, `approve_verify_change`, `cleanup` (default `true`), `abandon`, `force`. | Verifies the final candidate tree (`T_final`) and advances the base branch atomically, returning `merge_commit`, up to 50 first-parent `files_changed`, and `reused_verify`. Use `abandon: true` to clean up an idle task (`force: true` to discard unmerged changes). |
@@ -143,7 +143,10 @@ Restart your client and confirm all five tools are exposed in order: `topology`,
 | Flag | Default | Description |
 | --- | --- | --- |
 | `--addr` | `127.0.0.1:8765` | HTTP listen address for MCP (`/mcp`), dashboard (`/`), and worker loopback callbacks. |
-| `--claude` | auto-detect | Path to the native Claude Code executable (useful with `mise`, `asdf`, or wrapper scripts). |
+| `--agent` | `mcode acp` | ACP agent command to launch (defaults to local MiniMax Code `mcode acp`; supports any ACP-compatible CLI). |
+| `--model` | *(agent default)* | Optional default ACP model ID (can be overridden per `worker` call). |
+| `--thought-level` | *(agent default)* | Optional default ACP reasoning/thinking effort (e.g. `low`, `medium`, `high`, `xhigh`, `max`). |
+| `--mode` | *(agent default)* | Optional default ACP session mode (e.g. `default`, `plan`). |
 | `--history` | *(in-memory)* | Path to a local JSONL file persisting tasks, events (last 200 per task), submissions, and receipts across restarts. Parent directory must exist; one file per daemon. |
 | `--data-dir` | platform default | Directory for `verify-logs` and Windows tray logs (`$XDG_CONFIG_HOME/cc-gateway` on Linux, `cc-gateway-data` next to `.exe` in Windows tray mode). |
 | `--cache-keepalive-sec` | `150` | Seconds before an active `wait` returns a lightweight `keepalive` response (`0` disables). |

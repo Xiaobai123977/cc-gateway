@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"time"
 
@@ -20,6 +21,10 @@ type historyRecord struct {
 	Event          Event                 `json:"event"`
 	Task           *Snapshot             `json:"task,omitempty"`
 	PermissionMode string                `json:"permission_mode,omitempty"`
+	Model          string                `json:"model,omitempty"`
+	ThoughtLevel   string                `json:"thought_level,omitempty"`
+	Mode           string                `json:"mode,omitempty"`
+	ConfigOptions  map[string]string     `json:"config_options,omitempty"`
 	MaxTurns       int                   `json:"max_turns,omitempty"`
 	SystemPrompt   string                `json:"system_prompt,omitempty"`
 	Workspace      *worktree.Workspace   `json:"workspace,omitempty"`
@@ -94,6 +99,7 @@ func (m *Manager) replayHistory(f *os.File) error {
 				t.invalidateSubmission()
 			}
 			t.permissionMode, t.maxTurns, t.systemPrompt = record.PermissionMode, record.MaxTurns, record.SystemPrompt
+			t.model, t.thoughtLevel, t.mode, t.configOptions = record.Model, record.ThoughtLevel, record.Mode, maps.Clone(record.ConfigOptions)
 			t.key = workdirKey(t.Workdir)
 			t.workspace, t.contract, t.report, t.conflict = record.Workspace, record.Contract, record.Report, record.Conflict
 			if t.workspace != nil {
@@ -114,6 +120,7 @@ func (m *Manager) persist(t *task, event Event, saveSnapshot bool) {
 		s := t.snapshot()
 		record.Task = &s
 		record.PermissionMode, record.MaxTurns, record.SystemPrompt = t.permissionMode, t.maxTurns, t.systemPrompt
+		record.Model, record.ThoughtLevel, record.Mode, record.ConfigOptions = t.model, t.thoughtLevel, t.mode, maps.Clone(t.configOptions)
 		record.Workspace, record.Contract, record.Report, record.Conflict = t.workspace, t.contract, t.report, t.conflict
 		record.Submission, record.Receipt, record.SubmittedTree = t.submission, t.receipt, t.submittedTree
 	}

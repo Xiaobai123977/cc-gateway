@@ -1,8 +1,8 @@
 {
-  "parent": "claude-runner",
+  "parent": "acp-runner",
   "nodes": [
     {
-      "id": "claude-runner-runner-cli",
+      "id": "acp-runner-client",
       "name": "runner.go",
       "kind": "symbol",
       "code_anchors": [
@@ -10,22 +10,25 @@
           "path": "internal/runner/runner.go",
           "symbols": [
             "Request",
-            "CLI",
+            "ACP",
             "WorkerCommands",
-            "CLI.Run"
+            "ParseCommand",
+            "BuildPrompt",
+            "ACP.Run",
+            "ACP.Probe"
           ]
         }
       ]
     },
     {
-      "id": "claude-runner-runner-process",
+      "id": "acp-runner-process",
       "name": "process_*.go",
       "kind": "symbol",
       "code_anchors": [
         {
           "path": "internal/runner/process_unix.go",
           "symbols": [
-            "resolve",
+            "resolveCommand",
             "configureProcess",
             "softStop",
             "hardStop"
@@ -34,7 +37,7 @@
         {
           "path": "internal/runner/process_windows.go",
           "symbols": [
-            "resolve",
+            "resolveCommand",
             "configureProcess",
             "softStop",
             "hardStop"
@@ -45,31 +48,31 @@
   ],
   "edges": [
     {
-      "id": "claude-runner->claude-cli@data#30",
-      "from": "claude-runner-runner-cli",
-      "to": "claude-cli",
+      "id": "acp-runner->acp-agent@data#30",
+      "from": "acp-runner-client",
+      "to": "acp-agent",
       "layer": "data",
       "direction": "roundtrip",
-      "label": "启动会话与发送请求"
+      "label": "通过标准 ACP JSON-RPC 启动会话、配置模型与发送请求"
     },
     {
-      "id": "claude-runner->stream-parser@data#37",
-      "from": "claude-runner-runner-cli",
+      "id": "acp-runner->stream-parser@data#37",
+      "from": "acp-runner-client",
       "to": "stream-parser-stream-events",
       "layer": "data",
       "direction": "roundtrip",
-      "label": "解析流式 JSON"
+      "label": "转换 ACP session/update 通知为网关事件"
     },
     {
-      "id": "claude-runner-runner-cli->claude-runner-runner-process@control",
-      "from": "claude-runner-runner-cli",
-      "to": "claude-runner-runner-process",
+      "id": "acp-runner-client->acp-runner-process@control",
+      "from": "acp-runner-client",
+      "to": "acp-runner-process",
       "layer": "control",
       "direction": "roundtrip",
-      "label": "解析 CLI 路径并管理进程退出"
+      "label": "解析代理命令并管理进程退出"
     },
     {
-      "from": "claude-runner-runner-process",
+      "from": "acp-runner-process",
       "to": "subprocess-process-tree",
       "layer": "control",
       "direction": "roundtrip",

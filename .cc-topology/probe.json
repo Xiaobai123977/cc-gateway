@@ -32,9 +32,9 @@
       "status": "probed",
       "note": "HTTP 测试验证两层全景、归属文件计数、实测和依赖展示、符号定位以及四象限分页。"
     },
-    "claude-runner": {
+    "acp-runner": {
       "status": "probed",
-      "note": "Windows 实测 Claude Code 2.1.335 三轮真实请求。运行中拒绝普通续跑，中断后旧轮返回 aborted，新轮沿用原会话和 Worktree 并成功提交。"
+      "note": "Windows 实测 MiniMax Code (mcode 0.9.2) 标准 ACP 协议握手、能力探测、动态切换模型/思考强度、流式工具与思考输出以及 session/load 会话续跑。"
     },
     "task-history": {
       "status": "probed",

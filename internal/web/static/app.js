@@ -258,7 +258,7 @@ function renderTasks() {
     const badge = element("span", states[status] || status, "state");
     badge.dataset.status = status;
     button.setAttribute("aria-pressed", selectedTask === task.task_id);
-    const activity = [(task.files_read || 0) + " 个读取文件", (task.touched_modules || []).join("、")];
+    const activity = [task.model, task.thought_level, (task.files_read || 0) + " 个读取文件", (task.touched_modules || []).join("、")];
     button.append(element("strong", task.title || task.task_id), badge, element("small", activity.filter(Boolean).join(" · ")));
     button.addEventListener("click", () => { selectedTask = task.task_id; taskRevision = -1; renderTasks(); });
     buttons.push(button);
@@ -278,7 +278,7 @@ function renderTaskDetail(data) {
   const current = verification || report;
   const logs = new Map([...taskDetail.querySelectorAll("details[data-log]")].map((item) => [item.dataset.log, item]));
   taskDetail.replaceChildren(element("h3", task.title || task.task_id),
-    element("p", [states[task.status] || task.status, task.files_read + " 个读取文件", task.current_tool].filter(Boolean).join(" · "), "detail-line"),
+    element("p", [states[task.status] || task.status, task.model, task.thought_level, task.mode, task.files_read + " 个读取文件", task.current_tool].filter(Boolean).join(" · "), "detail-line"),
     element("p", task.worktree_path || task.workdir, "detail-line muted"));
   sectionList(taskDetail, "改动模块", current?.touched_modules || task.touched_modules || []);
   if (task.error_message || task.final_result) taskDetail.append(element("p", task.error_message || task.final_result, "detail-line"));

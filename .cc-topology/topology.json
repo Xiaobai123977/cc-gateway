@@ -143,7 +143,7 @@
       "id": "execution",
       "name": "任务执行",
       "kind": "service",
-      "summary": "启动和管理 Claude Code 任务轮次，持续发布可恢复的任务状态。",
+      "summary": "通过标准 ACP 协议启动和管理子代理任务轮次，持续发布可恢复的任务状态。",
       "children": [
         {
           "id": "task-manager",
@@ -156,22 +156,22 @@
           ]
         },
         {
-          "id": "claude-runner",
-          "name": "Claude Code 执行器",
+          "id": "acp-runner",
+          "name": "ACP 代理执行器",
           "kind": "service",
-          "summary": "通过标准管道启动 Claude Code 子进程，处理流式输出和平台相关中断。",
+          "summary": "通过标准管道启动 ACP 子进程，协商会话配置、模型与思考强度，处理流式通知与中断。",
           "constraints": [
-            "使用指定的工作目录、权限模式、轮次上限和会话 ID。",
-            "使用 Claude Code 的 stream-json 协议，子任务命令引用 CC_GATEWAY_BIN。"
+            "使用指定的工作目录、模型、思考强度、模式、权限策略、轮次上限和会话 ID。",
+            "使用标准 ACP JSON-RPC 2.0 协议，默认指向 mcode acp，子任务命令引用 CC_GATEWAY_BIN。"
           ],
           "children": [
             {
               "id": "stream-parser",
-              "name": "Claude Code 输出解析",
+              "name": "ACP 流事件追踪",
               "kind": "service",
-              "summary": "解析 Claude Code 的逐行 JSON，提取会话、工具活动与最终结果。",
+              "summary": "解析 ACP session/update 通知，提取轮次、思考、文本、工具活动与读取目标。",
               "constraints": [
-                "限制事件摘要长度，兼容未知的消息类型。"
+                "限制事件摘要长度，兼容未知的通知类型。"
               ]
             }
           ]
@@ -296,10 +296,10 @@
       "summary": "查看任务进度和审阅仓库拓扑。"
     },
     {
-      "id": "claude-cli",
-      "name": "Claude Code CLI",
+      "id": "acp-agent",
+      "name": "ACP 子代理 CLI",
       "kind": "external",
-      "summary": "在指定工作目录启动和执行 Claude Code 会话。"
+      "summary": "在指定工作目录通过标准 ACP（默认 mcode acp）启动和执行子代理会话。"
     },
     {
       "id": "windows-shell",

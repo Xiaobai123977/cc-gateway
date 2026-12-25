@@ -7,33 +7,63 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"cc-gateway/internal/subprocess"
 )
 
-// Windows cannot send os.Interrupt to another process. Claude's SDK control
-// message provides interruption even when the daemon has no console.
-const sdkInterrupt = true
+var npmShimPattern = regexp.MustCompile(`"%_prog%"\s+"%dp0%\\([^"]+)"\s+%\*`)
 
-func resolve(path string) (string, error) {
-	if path == "" {
-		path = "claude"
-	}
-	found, err := exec.LookPath(path)
+func resolveCommand(argv []string) (string, []string, error) {
+	found, err := exec.LookPath(argv[0])
 	if err != nil {
-		return "", err
+		return "", nil, fmt.Errorf("locate ACP agent %q: %w", argv[0], err)
 	}
-	if strings.EqualFold(filepath.Ext(found), ".exe") {
-		return found, nil
+	ext := strings.ToLower(filepath.Ext(found))
+	if ext == ".cmd" || ext == ".bat" {
+		if nodeExe, script, ok := resolveNPMShim(found); ok {
+			return nodeExe, append([]string{script}, argv[1:]...), nil
+		}
+		comspec := os.Getenv("ComSpec")
+		if comspec == "" {
+			comspec = "cmd.exe"
+		}
+		args := append([]string{"/D", "/S", "/C", found}, argv[1:]...)
+		return comspec, args, nil
 	}
-	native := filepath.Join(filepath.Dir(found), "node_modules", "@anthropic-ai", "claude-code", "bin", "claude.exe")
-	if info, err := os.Stat(native); err == nil && !info.IsDir() {
-		return native, nil
+	return found, argv[1:], nil
+}
+
+func resolveNPMShim(cmdPath string) (string, string, bool) {
+	data, err := os.ReadFile(cmdPath)
+	if err != nil {
+		return "", "", false
 	}
-	return "", fmt.Errorf("could not locate native Claude executable for %s; set --claude to claude.exe", found)
+	match := npmShimPattern.FindStringSubmatch(string(data))
+	if len(match) < 2 {
+		return "", "", false
+	}
+	dir := filepath.Dir(cmdPath)
+	script := filepath.Join(dir, filepath.FromSlash(strings.ReplaceAll(match[1], `\`, "/")))
+	if info, err := os.Stat(script); err != nil || info.IsDir() {
+		return "", "", false
+	}
+	nodeExe := filepath.Join(dir, "node.exe")
+	if info, err := os.Stat(nodeExe); err != nil || info.IsDir() {
+		foundNode, err := exec.LookPath("node")
+		if err != nil {
+			return "", "", false
+		}
+		nodeExe = foundNode
+	}
+	return nodeExe, script, true
 }
 
 func configureProcess(cmd *exec.Cmd) { subprocess.HideWindow(cmd) }
 func softStop(*exec.Cmd)             {}
-func hardStop(cmd *exec.Cmd)         { _ = cmd.Process.Kill() }
+func hardStop(cmd *exec.Cmd) {
+	if cmd != nil && cmd.Process != nil {
+		_ = cmd.Process.Kill()
+	}
+}

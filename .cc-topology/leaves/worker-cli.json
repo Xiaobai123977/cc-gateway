@@ -70,8 +70,8 @@
   ],
   "edges": [
     {
-      "id": "claude-cli->worker-cli@control#31",
-      "from": "claude-cli",
+      "id": "acp-agent->worker-cli@control#31",
+      "from": "acp-agent",
       "to": "worker-cli-worker-command",
       "layer": "control",
       "direction": "roundtrip",

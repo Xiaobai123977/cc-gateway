@@ -32,6 +32,17 @@ func Register(mux *http.ServeMux, tasks *manager.Manager) {
 		}
 		_ = json.NewEncoder(w).Encode(data)
 	})
+	mux.HandleFunc("GET /api/capabilities", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		caps, err := tasks.Capabilities(r.Context(), r.URL.Query().Get("workdir"))
+		if err != nil {
+			w.WriteHeader(http.StatusBadGateway)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(caps)
+	})
 	mux.HandleFunc("GET /api/events", func(w http.ResponseWriter, r *http.Request) {
 		stream(w, r, tasks)
 	})

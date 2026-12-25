@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"cc-gateway/internal/mcp"
+	"cc-gateway/internal/runner"
 	"cc-gateway/internal/tray"
 )
 
@@ -37,7 +38,10 @@ func run(ctx context.Context, args []string) error {
 	}
 	flags := flag.NewFlagSet("cc-gateway", flag.ContinueOnError)
 	addr := flags.String("addr", defaultAddr, "HTTP listen address")
-	claude := flags.String("claude", "", "path to the Claude Code executable")
+	agent := flags.String("agent", runner.DefaultCommand, "ACP agent command to launch")
+	model := flags.String("model", "", "optional default ACP model ID")
+	thoughtLevel := flags.String("thought-level", "", "optional default ACP thought/reasoning effort")
+	mode := flags.String("mode", "", "optional default ACP session mode")
 	history := flags.String("history", "", "optional local JSONL history file")
 	dataDir := flags.String("data-dir", "", "override the daemon data directory")
 	cacheKeepalive := flags.Int64("cache-keepalive-sec", int64(mcp.DefaultCacheKeepalive/time.Second), "return from wait after this many seconds to refresh the model cache (0 disables)")
@@ -74,7 +78,8 @@ func run(ctx context.Context, args []string) error {
 		return fmt.Errorf("resolve data directory (override with --data-dir): %w", err)
 	}
 	options := serviceOptions{
-		addr: *addr, claude: *claude, history: *history, dataDir: dir,
+		addr: *addr, agent: *agent, model: *model, thoughtLevel: *thoughtLevel, mode: *mode,
+		history: *history, dataDir: dir,
 		cacheKeepalive: time.Duration(*cacheKeepalive) * time.Second,
 		desktop:        desktop, openDashboard: *open,
 	}

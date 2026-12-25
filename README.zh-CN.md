@@ -6,7 +6,7 @@
 [![Whitepaper DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24719357.svg)](https://doi.org/10.5281/zenodo.24719357)
 [v2.0.3 发布版](https://github.com/Xiaobai123977/cc-gateway/releases/tag/v2.0.3) · [v2.0.0 Zenodo 归档](https://doi.org/10.5281/zenodo.24887629)
 
-**cc-gateway** 是用 Go 编写的本地 Claude Code 编排网关，通过 MCP 让主 Agent 在同一个 Git 仓库上并行派发多个无状态 Claude Code CLI 子任务。新启动的子代理不继承其他会话的聊天记录，而是从仓库分片拓扑获取有界导航上下文，在独立的 Git Worktree 内自由编辑与自检，最终通过确定性的防腐债务门禁与最终候选树验收后再合入基准分支。
+**cc-gateway** 是用 Go 编写的本地 ACP（Agent Client Protocol）子代理编排网关，通过 MCP 让主 Agent 在同一个 Git 仓库上并行派发多个无状态 ACP 兼容子代理（默认对接本机 MiniMax Code `mcode acp`，也可指向任意标准 ACP CLI）。新启动的子代理不继承其他会话的聊天记录，而是从仓库分片拓扑获取有界导航上下文，在独立的 Git Worktree 内自由编辑与自检，最终通过确定性的防腐债务门禁与最终候选树验收后再合入基准分支。
 
 ## 目录
 
@@ -27,7 +27,7 @@
 cc-gateway v2.0 将**导航**、**隔离执行**与**合入治理**彻底解耦为四个明确机制：
 
 1. **有界拓扑导航（不继承聊天历史）**：通过 `worker(node_ids=[...])` 绑定一个或多个模块节点。网关从任务基准版本提取对应子树、关联边、相邻节点、代码锚点、分片路径与继承的外部依赖作为导航提示。上下文超出 **16 KiB** 预算时逐步软裁剪，并在派发响应中返回 `context_warning`。
-2. **工作树内自由编辑（取消编辑 Hook 围栏）**：所有绑定节点或传 `isolate: true` 的任务都在独立分支（`cc-task/<task_id>`）和临时 Git Worktree 中运行。v2.0 移除了事前文件范围 Hook、`worker explain`、`dispositions` 与 `skip_verify`：子代理可在自己的工作树内自由跨模块重构，同时子进程通过 `--disallowedTools mcp__cc-gateway__*` 禁用递归调用网关 MCP。
+2. **工作树内自由编辑（取消编辑 Hook 围栏）**：所有绑定节点或传 `isolate: true` 的任务都在独立分支（`cc-task/<task_id>`）和临时 Git Worktree 中运行。v2.0 移除了事前文件范围 Hook、`worker explain`、`dispositions` 与 `skip_verify`：子代理可在自己的工作树内自由跨模块重构，同时网关在 ACP 权限回调与协议提示中阻止递归调用 `cc-gateway` MCP。
 3. **子任务自检防火墙（`worker submit`）**：子代理在结束本轮前通过回环 CLI（`CC_GATEWAY_BIN`）运行 `worker submit`。网关自动执行拓扑校验、债务差值扫描、最新基准合并预检与声明测试；底层问题直接内联退回子代理原地修复，通过后才交差通知主 Agent。
 4. **单调防腐债务门禁与无锁 CAS 终审合入**：合入前在最终合并候选树（`T_final`）上强制校验两条客观不变量：
    - **不新增阻断债务**：最终候选树中的阻断项只能持平或减少。
@@ -49,7 +49,7 @@ cc-gateway v2.0 将**导航**、**隔离执行**与**合入治理**彻底解耦�
 
 ## 快速开始
 
-实际派发任务前，请确保本机已安装并登录 Claude Code CLI。网关默认监听 `127.0.0.1:8765`，并以当前用户权限调用本地 Claude Code；无认证的本地 MCP 端点仅面向可信本机客户端。
+实际派发任务前，请确保本机已安装并配置好 ACP 兼容子代理（默认使用 MiniMax Code `mcode acp`，也可通过 `--agent` 切换为任意标准 ACP 代理）。网关默认监听 `127.0.0.1:8765`，并以当前用户权限调用本地 ACP 代理；无认证的本地 MCP 端点仅面向可信本机客户端。
 
 ### Linux
 
@@ -128,7 +128,7 @@ Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/Xiaobai123
 | 工具 | 参数 | 行为 |
 | --- | --- | --- |
 | `topology` | `workdir` 与 `task_id` 二选一（`mode="schema"` 两者皆可省略）；可选 `mode`（`shallow`、`node`、`lookup`、`coverage`、`deps`、`schema`）、`node_id`、`node_ids`（最多 16 个）、`depth`（根浅层默认 2，最大 3）、`path`、`line`、`symbol`、`query`、`quadrant`、`kind`、`limit`（默认 20，最大 50）、`offset`。 | 查询仓库或任务候选工作树：返回两级架构骨架、批量节点详情与实时源码行区间、文件/行号/符号归属反查、四象限债务分页、外部依赖过滤，或无仓库建图契约模板。 |
-| `worker` | 新建（省略 `task_id` 或传 `"new"`）：`workdir`、`prompt`，可选 `node_ids`（兼容 `node_id`）、`isolate`、`base_branch`、`symlink_paths`、`title`、`permission_mode`（默认 `bypassPermissions`，跳过 Claude Code 权限审批）、`max_turns`、`system_prompt`。已有任务：传 `task_id` 与 `prompt` 续跑，或传 `interrupt: true` 中断（可附带 `redirect_prompt` 立即纠偏续跑）。 | 异步启动、续跑、中断或纠偏 Claude Code 轮次。绑定 `node_ids` 自动启用 Git Worktree 隔离。同目录并发活跃任务返回 `concurrent_workdir_warning`（同节点返回 `concurrent_node_warning`），不阻断运行。 |
+| `worker` | 能力查询：传 `list_capabilities: true`（可选 `workdir`）。新建（省略 `task_id` 或传 `"new"`）：`workdir`、`prompt`，可选 `node_ids`（兼容 `node_id`）、`model`、`thought_level`、`mode`、`config_options`、`isolate`、`base_branch`、`symlink_paths`、`title`、`permission_mode`（默认 `bypassPermissions`）、`max_turns`、`system_prompt`。已有任务：传 `task_id` 与 `prompt` 续跑（支持覆盖 `model`/`thought_level`/`mode`/`config_options`），或传 `interrupt: true` 中断（可附带 `redirect_prompt` 立即纠偏续跑）。 | 查询当前 ACP 代理可用模型/思考强度/模式，或异步启动、续跑、中断、纠偏 ACP 子代理轮次。绑定 `node_ids` 自动启用 Git Worktree 隔离。同目录并发活跃任务返回 `concurrent_workdir_warning`（同节点返回 `concurrent_node_warning`），不阻断运行。 |
 | `wait` | `task_id` 或最多 32 个 `task_ids` 二选一；可选 `peek: true` 即时巡检。 | 最长阻塞 600 秒等待最早完成的轮次（每 18 秒发协议心跳）。默认 150 秒（`--cache-keepalive-sec`）返回精简 `keepalive`，客户端直接用返回的 `task_ids` 再次 `wait` 以刷新模型缓存。就绪轮次返回 `submitted`、`touched_modules`、有界 `diff_stat`（≤ 1 KiB，单列未跟踪文件）、`verify_status`、`tree_hash`、`resolved_debt_count`、`probe_updated` 与本轮 `Read` 工具去重数 `files_read`。 |
 | `verify` | `task_id`；可选 `force_rerun`、`extra_commands`、`verify_steps`、`approve_verify_change`。 | 校验任务树静态债务并执行验收步骤，返回 `debt_delta`、有界 `blocking_debt` 与 `warnings` 预览、`touched_modules`、`tree_hash` 及步骤日志路径。 |
 | `merge` | `task_id`；可选 `commit_message`、`approve_verify_change`、`cleanup`（默认 `true`）、`abandon`、`force`。 | 校验最终候选树（`T_final`）并原子推进基准分支，返回 `merge_commit`、最多 50 项首父 `files_changed` 和 `reused_verify`。传 `abandon: true` 清理非活跃任务（丢弃未合入改动需加 `force: true`）。 |
@@ -140,7 +140,10 @@ Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/Xiaobai123
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
 | `--addr` | `127.0.0.1:8765` | HTTP 监听地址，共用 MCP（`/mcp`）、仪表盘（`/`）与 Worker 回环接口。 |
-| `--claude` | 自动探测 | 指定原生 Claude Code 可执行文件路径（使用 `mise`、`asdf` 或包装脚本时推荐显式指定）。 |
+| `--agent` | `mcode acp` | 要启动的 ACP 代理命令（默认本机 MiniMax Code `mcode acp`，可替换为任意标准 ACP CLI 命令）。 |
+| `--model` | *(代理默认)* | 可选的默认 ACP 模型 ID（可在单次 `worker` 调用中覆盖）。 |
+| `--thought-level` | *(代理默认)* | 可选的默认 ACP 思考强度（如 `low`/`medium`/`high`/`xhigh`/`max`，可在单次 `worker` 调用中覆盖）。 |
+| `--mode` | *(代理默认)* | 可选的默认 ACP 会话模式（如 `default`/`plan`）。 |
 | `--history` | *(仅内存)* | 本地 JSONL 历史文件路径，用于重启后恢复任务、最近 200 条事件、交差摘要与验收回执（父目录需预先存在，单实例独占）。 |
 | `--data-dir` | 按平台默认 | 存放 `verify-logs` 与托盘日志的数据目录（Linux 默认 `$XDG_CONFIG_HOME/cc-gateway`，Windows 托盘默认 EXE 同级 `cc-gateway-data`）。 |
 | `--cache-keepalive-sec` | `150` | 常规 `wait` 提前返回精简 `keepalive` 的秒数阈值，`0` 表示关闭。 |

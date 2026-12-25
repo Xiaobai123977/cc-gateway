@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -16,63 +15,294 @@ import (
 	"time"
 )
 
-func TestClaudeProcess(t *testing.T) {
-	mode := os.Getenv("CCG_TEST_PROCESS")
+func TestACPProcess(t *testing.T) {
+	mode := os.Getenv("CCG_TEST_ACP_MODE")
 	if mode == "" {
 		return
 	}
-	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, os.Interrupt)
-	defer signal.Stop(signals)
 	scan := bufio.NewScanner(os.Stdin)
-	if !scan.Scan() {
-		os.Exit(2)
+	scan.Buffer(make([]byte, 64<<10), 4<<20)
+	write := func(v any) {
+		data, _ := json.Marshal(v)
+		fmt.Println(string(data))
 	}
-	var input struct {
-		Type    string
-		Message struct{ Content string }
-	}
-	if json.Unmarshal(scan.Bytes(), &input) != nil || input.Type != "user" || input.Message.Content != "hello\nworld" {
-		os.Exit(3)
-	}
-	dir, err := os.Getwd()
-	if err != nil || filepath.Base(dir) != "project" || os.Getenv("CLAUDECODE") != "" {
-		os.Exit(4)
-	}
-	fmt.Println(`{"type":"system","subtype":"init","session_id":"session-123"}`)
-	if mode == "normal" {
-		fmt.Println(`{"type":"result","subtype":"success","result":"ok","num_turns":2}`)
-		if scan.Scan() {
-			os.Exit(5)
+
+	currentModel := "model-a"
+	currentEffort := "medium"
+	currentPerm := "bypassPermissions"
+	currentMode := "default"
+
+	buildConfig := func() []map[string]any {
+		efforts := []map[string]any{
+			{"value": "low", "name": "Low"},
+			{"value": "medium", "name": "Medium"},
+			{"value": "high", "name": "High"},
 		}
-		os.Exit(0)
-	}
-	incoming := make(chan string, 1)
-	go func() {
-		if scan.Scan() {
-			incoming <- scan.Text()
-		}
-	}()
-	for {
-		select {
-		case <-signals:
-		case line := <-incoming:
-			var control struct {
-				Type    string
-				Request struct{ Subtype string }
+		if currentModel == "model-b" {
+			efforts = []map[string]any{
+				{"value": "low", "name": "Low"},
+				{"value": "max", "name": "Max"},
 			}
-			if json.Unmarshal([]byte(line), &control) != nil || control.Type != "control_request" || control.Request.Subtype != "interrupt" {
-				os.Exit(6)
+			if currentEffort == "medium" || currentEffort == "high" {
+				currentEffort = "low"
 			}
 		}
-		if mode != "ignore" {
-			fmt.Println(`{"type":"assistant","message":{"content":[{"type":"text","text":"interrupted cleanly"}]}}`)
-			os.Exit(0)
+		return []map[string]any{
+			{
+				"type": "select", "id": "permissionMode", "name": "Permission mode", "category": "_permission",
+				"currentValue": currentPerm,
+				"options": []map[string]any{
+					{"value": "default", "name": "Ask"},
+					{"value": "auto", "name": "Auto"},
+					{"value": "bypassPermissions", "name": "Full access"},
+				},
+			},
+			{
+				"type": "select", "id": "model", "name": "Model", "category": "model",
+				"currentValue": currentModel,
+				"options": []map[string]any{
+					{
+						"value": "model-a", "name": "Model A", "description": "Standard model",
+						"_meta": map[string]any{"minimax-code/model": map[string]any{"thinking": map[string]any{"defaultEffort": "medium", "effortOptions": []string{"low", "medium", "high"}}}},
+					},
+					{
+						"value": "model-b", "name": "Model B", "description": "Fast model",
+						"_meta": map[string]any{"minimax-code/model": map[string]any{"thinking": map[string]any{"defaultEffort": "low", "effortOptions": []string{"low", "max"}}}},
+					},
+				},
+			},
+			{
+				"type": "select", "id": "thinkingEffort", "name": "Thinking effort", "category": "thought_level",
+				"currentValue": currentEffort, "options": efforts,
+			},
 		}
 	}
+
+	pendingPromptID := json.RawMessage(nil)
+	var permReply chan string
+
+	for scan.Scan() {
+		line := strings.TrimSpace(scan.Text())
+		if line == "" {
+			continue
+		}
+		var req rpcEnvelope
+		if err := json.Unmarshal([]byte(line), &req); err != nil {
+			os.Exit(2)
+		}
+		if req.Method == "" && len(req.ID) > 0 && permReply != nil {
+			var res struct {
+				Outcome struct {
+					Outcome  string `json:"outcome"`
+					OptionID string `json:"optionId"`
+				} `json:"outcome"`
+			}
+			_ = json.Unmarshal(req.Result, &res)
+			permReply <- res.Outcome.OptionID
+			continue
+		}
+		switch req.Method {
+		case "initialize":
+			write(map[string]any{
+				"jsonrpc": "2.0", "id": req.ID,
+				"result": map[string]any{
+					"protocolVersion": 1,
+					"agentCapabilities": map[string]any{
+						"loadSession":         mode != "no-load",
+						"sessionCapabilities": map[string]any{"close": map[string]any{}},
+					},
+					"agentInfo": map[string]any{"name": "mock-acp", "title": "Mock ACP", "version": "1.0.0"},
+				},
+			})
+		case "session/new":
+			dir, err := os.Getwd()
+			if err != nil || filepath.Base(dir) != "project" {
+				os.Exit(4)
+			}
+			write(map[string]any{
+				"jsonrpc": "2.0", "id": req.ID,
+				"result": map[string]any{
+					"sessionId": "sess-123",
+					"modes": map[string]any{
+						"currentModeId": currentMode,
+						"availableModes": []map[string]any{
+							{"id": "default", "name": "Default"},
+							{"id": "plan", "name": "Plan"},
+						},
+					},
+					"configOptions": buildConfig(),
+				},
+			})
+		case "session/load":
+			// Replay historical updates before returning session/load response;
+			// the client must suppress these from the active round.
+			write(map[string]any{
+				"jsonrpc": "2.0", "method": "session/update",
+				"params": map[string]any{
+					"sessionId": "sess-123",
+					"update": map[string]any{
+						"sessionUpdate": "tool_call",
+						"toolCallId":    "old-read",
+						"title":         "read",
+						"name":          "read",
+						"kind":          "read",
+						"status":        "completed",
+						"locations":     []map[string]any{{"path": "historical.go"}},
+					},
+				},
+			})
+			write(map[string]any{
+				"jsonrpc": "2.0", "id": req.ID,
+				"result": map[string]any{
+					"modes": map[string]any{
+						"currentModeId": currentMode,
+						"availableModes": []map[string]any{
+							{"id": "default", "name": "Default"},
+							{"id": "plan", "name": "Plan"},
+						},
+					},
+					"configOptions": buildConfig(),
+				},
+			})
+		case "session/set_mode":
+			var params struct {
+				ModeID string `json:"modeId"`
+			}
+			_ = json.Unmarshal(req.Params, &params)
+			currentMode = params.ModeID
+			write(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{}})
+		case "session/set_config_option":
+			var params struct {
+				ConfigID string `json:"configId"`
+				Value    string `json:"value"`
+			}
+			_ = json.Unmarshal(req.Params, &params)
+			switch params.ConfigID {
+			case "model":
+				currentModel = params.Value
+			case "thinkingEffort":
+				currentEffort = params.Value
+			case "permissionMode":
+				currentPerm = params.Value
+			}
+			write(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"configOptions": buildConfig()}})
+		case "session/close":
+			write(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{}})
+		case "session/prompt":
+			var params struct {
+				Prompt []struct {
+					Text string `json:"text"`
+				} `json:"prompt"`
+			}
+			_ = json.Unmarshal(req.Params, &params)
+			if len(params.Prompt) == 0 {
+				os.Exit(5)
+			}
+			promptText := params.Prompt[0].Text
+			if mode == "normal" {
+				if !strings.Contains(promptText, "[Gateway Instructions]") || !strings.Contains(promptText, "Scope rules") || !strings.Contains(promptText, "hello\nworld") {
+					os.Exit(6)
+				}
+				if os.Getenv("CC_GATEWAY_WORKER_TOKEN") != "tok-1" {
+					os.Exit(7)
+				}
+				// Verify permission callbacks: allow normal tool, reject recursive cc-gateway MCP.
+				permReply = make(chan string, 1)
+				go func(promptID json.RawMessage) {
+					write(map[string]any{
+						"jsonrpc": "2.0", "id": "perm-1", "method": "session/request_permission",
+						"params": map[string]any{
+							"sessionId": "sess-123",
+							"toolCall":  map[string]any{"toolCallId": "tc1", "name": "bash", "title": "bash"},
+							"options": []map[string]any{
+								{"optionId": "opt-allow", "name": "Allow", "kind": "allow_once"},
+								{"optionId": "opt-deny", "name": "Deny", "kind": "reject_once"},
+							},
+						},
+					})
+					if got := <-permReply; got != "opt-allow" {
+						os.Exit(8)
+					}
+					write(map[string]any{
+						"jsonrpc": "2.0", "id": "perm-2", "method": "session/request_permission",
+						"params": map[string]any{
+							"sessionId": "sess-123",
+							"toolCall":  map[string]any{"toolCallId": "tc2", "name": "mcp__cc-gateway__worker", "title": "mcp__cc-gateway__worker"},
+							"options": []map[string]any{
+								{"optionId": "opt-allow", "name": "Allow", "kind": "allow_once"},
+								{"optionId": "opt-deny", "name": "Deny", "kind": "reject_once"},
+							},
+						},
+					})
+					if got := <-permReply; got != "opt-deny" {
+						os.Exit(9)
+					}
+					write(map[string]any{
+						"jsonrpc": "2.0", "method": "session/update",
+						"params": map[string]any{
+							"sessionId": "sess-123",
+							"update": map[string]any{
+								"sessionUpdate": "tool_call", "toolCallId": "r1", "title": "read", "name": "read",
+								"kind": "read", "status": "completed", "locations": []map[string]any{{"path": "main.go"}},
+							},
+						},
+					})
+					write(map[string]any{
+						"jsonrpc": "2.0", "method": "session/update",
+						"params": map[string]any{
+							"sessionId": "sess-123",
+							"update": map[string]any{
+								"sessionUpdate": "agent_message_chunk", "messageId": "msg-1",
+								"content": map[string]any{"type": "text", "text": "ok:" + currentModel + ":" + currentEffort + ":" + currentMode},
+							},
+						},
+					})
+					write(map[string]any{
+						"jsonrpc": "2.0", "id": promptID,
+						"result": map[string]any{"stopReason": "end_turn"},
+					})
+				}(req.ID)
+				continue
+			}
+			if mode == "resume" {
+				if strings.Contains(promptText, "[Gateway Instructions]") {
+					os.Exit(10)
+				}
+				write(map[string]any{
+					"jsonrpc": "2.0", "method": "session/update",
+					"params": map[string]any{
+						"sessionId": "sess-123",
+						"update": map[string]any{
+							"sessionUpdate": "agent_message_chunk", "messageId": "msg-2",
+							"content": map[string]any{"type": "text", "text": "resumed:" + currentModel + ":" + currentEffort},
+						},
+					},
+				})
+				write(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"stopReason": "end_turn"}})
+				continue
+			}
+			pendingPromptID = req.ID
+		case "session/cancel":
+			if mode == "interrupt" && len(pendingPromptID) > 0 {
+				write(map[string]any{
+					"jsonrpc": "2.0", "method": "session/update",
+					"params": map[string]any{
+						"sessionId": "sess-123",
+						"update": map[string]any{
+							"sessionUpdate": "agent_message_chunk", "messageId": "msg-cancel",
+							"content": map[string]any{"type": "text", "text": "interrupted cleanly"},
+						},
+					},
+				})
+				write(map[string]any{"jsonrpc": "2.0", "id": pendingPromptID, "result": map[string]any{"stopReason": "cancelled"}})
+				os.Exit(0)
+			}
+		}
+	}
+	os.Exit(0)
 }
 
-func TestRunRealPipesAndInterrupt(t *testing.T) {
+func TestACPRunAndResumeAndInterrupt(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "project")
 	if err := os.Mkdir(dir, 0700); err != nil {
 		t.Fatal(err)
@@ -81,72 +311,160 @@ func TestRunRealPipesAndInterrupt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, mode := range []string{"normal", "interrupt", "ignore"} {
+
+	t.Run("normal", func(t *testing.T) {
+		t.Setenv("CCG_TEST_ACP_MODE", "normal")
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		var events []Event
+		acp := ACP{Grace: 400 * time.Millisecond}
+		err := acp.run(ctx, exec.Command(exe, "-test.run=^TestACPProcess$"), Request{
+			Workdir:        dir,
+			Prompt:         "hello\nworld",
+			SystemPrompt:   "Scope rules",
+			PermissionMode: "bypassPermissions",
+			Model:          "Model B",
+			ThoughtLevel:   "max",
+			Mode:           "plan",
+			WorkerToken:    "tok-1",
+			WorkerURL:      "http://127.0.0.1:8765",
+			WorkerID:       "task-1",
+			WorkerBin:      exe,
+		}, func(event Event) { events = append(events, event) })
+		if err != nil {
+			t.Fatalf("normal run failed: %v", err)
+		}
+		if len(events) < 3 || events[0].Kind != Session || events[0].SessionID != "sess-123" ||
+			events[0].Model != "model-b" || events[0].ThoughtLevel != "max" || events[0].Mode != "plan" {
+			t.Fatalf("unexpected session event: %+v", events)
+		}
+		last := events[len(events)-1]
+		if last.Kind != Result || last.Failed || last.Summary != "ok:model-b:max:plan" {
+			t.Fatalf("unexpected result: %+v", last)
+		}
+		var reads []string
+		for _, e := range events {
+			if e.ReadPath != "" {
+				reads = append(reads, e.ReadPath)
+			}
+		}
+		if !slices.Equal(reads, []string{"main.go"}) {
+			t.Fatalf("reads = %v", reads)
+		}
+	})
+
+	t.Run("resume-suppresses-replay", func(t *testing.T) {
+		t.Setenv("CCG_TEST_ACP_MODE", "resume")
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		var events []Event
+		acp := ACP{Grace: 400 * time.Millisecond}
+		err := acp.run(ctx, exec.Command(exe, "-test.run=^TestACPProcess$"), Request{
+			Workdir:      dir,
+			Prompt:       "follow up",
+			SessionID:    "sess-123",
+			SystemPrompt: "Scope rules",
+			Model:        "model-b",
+			ThoughtLevel: "max",
+		}, func(event Event) { events = append(events, event) })
+		if err != nil {
+			t.Fatalf("resume failed: %v", err)
+		}
+		for _, e := range events {
+			if e.ReadPath == "historical.go" {
+				t.Fatalf("historical replay leaked into active round: %+v", events)
+			}
+		}
+		last := events[len(events)-1]
+		if last.Kind != Result || last.Summary != "resumed:model-b:max" {
+			t.Fatalf("unexpected resumed result: %+v", last)
+		}
+	})
+
+	t.Run("invalid-thought-after-model-switch", func(t *testing.T) {
+		t.Setenv("CCG_TEST_ACP_MODE", "normal")
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		acp := ACP{Grace: 400 * time.Millisecond}
+		err := acp.run(ctx, exec.Command(exe, "-test.run=^TestACPProcess$"), Request{
+			Workdir:      dir,
+			Prompt:       "hello",
+			Model:        "model-b",
+			ThoughtLevel: "high", // model-b only supports low, max
+		}, func(Event) {})
+		if err == nil || !strings.Contains(err.Error(), "unsupported thought_level") || !strings.Contains(err.Error(), "low, max") {
+			t.Fatalf("expected effort validation error, got %v", err)
+		}
+	})
+
+	t.Run("invalid-model", func(t *testing.T) {
+		t.Setenv("CCG_TEST_ACP_MODE", "normal")
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		acp := ACP{Grace: 400 * time.Millisecond}
+		err := acp.run(ctx, exec.Command(exe, "-test.run=^TestACPProcess$"), Request{
+			Workdir: dir,
+			Prompt:  "hello",
+			Model:   "unknown-model",
+		}, func(Event) {})
+		if err == nil || !strings.Contains(err.Error(), "unsupported model") || !strings.Contains(err.Error(), "model-a") {
+			t.Fatalf("expected model validation error, got %v", err)
+		}
+	})
+
+	for _, mode := range []string{"interrupt", "ignore"} {
 		t.Run(mode, func(t *testing.T) {
-			t.Setenv("CCG_TEST_PROCESS", mode)
-			t.Setenv("CLAUDECODE", "1")
-			t.Setenv("GORACE", "atexit_sleep_ms=0")
+			t.Setenv("CCG_TEST_ACP_MODE", mode)
 			deadline, stop := context.WithTimeout(context.Background(), 5*time.Second)
 			defer stop()
 			ctx, cancel := context.WithCancel(deadline)
 			defer cancel()
 			var events []Event
-			cli := CLI{Grace: 400 * time.Millisecond}
-			err := cli.run(ctx, exec.Command(exe, "-test.run=^TestClaudeProcess$"), Request{
-				Workdir: dir, Prompt: "hello\nworld",
+			acp := ACP{Grace: 400 * time.Millisecond}
+			err := acp.run(ctx, exec.Command(exe, "-test.run=^TestACPProcess$"), Request{
+				Workdir: dir, Prompt: "hello",
 			}, func(event Event) {
 				events = append(events, event)
-				if event.Kind == Session && mode != "normal" {
+				if event.Kind == Session {
 					cancel()
 				}
 			})
-			switch mode {
-			case "normal":
-				if err != nil || len(events) != 2 || events[1].Summary != "ok" {
-					t.Fatalf("%v %+v", err, events)
-				}
-			case "interrupt":
-				if err != context.Canceled || len(events) != 2 || events[1].Summary != "interrupted cleanly" {
-					t.Fatalf("graceful interrupt: %v %+v", err, events)
-				}
-			case "ignore":
-				if err != context.Canceled || len(events) != 1 || deadline.Err() != nil {
-					t.Fatalf("forced stop: %v %+v", err, events)
-				}
+			if err != context.Canceled {
+				t.Fatalf("%s: got err=%v, want context.Canceled (events=%+v)", mode, err, events)
+			}
+			if deadline.Err() != nil {
+				t.Fatalf("%s timed out waiting for stop", mode)
 			}
 		})
 	}
+
+	t.Run("probe", func(t *testing.T) {
+		t.Setenv("CCG_TEST_ACP_MODE", "normal")
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		acp := ACP{Grace: 400 * time.Millisecond}
+		caps, err := acp.probe(ctx, exec.Command(exe, "-test.run=^TestACPProcess$"), dir)
+		if err != nil {
+			t.Fatalf("probe failed: %v", err)
+		}
+		if caps.AgentName != "mock-acp" || !caps.LoadSession || caps.CurrentModel != "model-a" ||
+			caps.CurrentThought != "medium" || len(caps.Models) != 2 || len(caps.Models[0].EffortOptions) != 3 {
+			t.Fatalf("unexpected capabilities: %+v", caps)
+		}
+	})
 }
 
-func TestClaudeArguments(t *testing.T) {
-	got := arguments(Request{SessionID: "session", PermissionMode: "plan", MaxTurns: 7, SystemPrompt: "Scope only"})
-	want := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-		"--include-partial-messages", "--permission-mode", "plan", "--max-turns", "7", "--resume", "session",
-		"--append-system-prompt", "Scope only", "--disallowedTools", "mcp__cc-gateway__*"}
-	if !slices.Equal(got, want) {
-		t.Fatalf("arguments = %v", got)
+func TestParseCommand(t *testing.T) {
+	got, err := ParseCommand("")
+	if err != nil || !slices.Equal(got, []string{"mcode", "acp"}) {
+		t.Fatalf("default = %v, %v", got, err)
 	}
-	got = arguments(Request{PermissionMode: "bypassPermissions"})
-	if slices.Contains(got, "--max-turns") || !slices.Equal(got[len(got)-4:], []string{"--permission-mode", "bypassPermissions", "--disallowedTools", "mcp__cc-gateway__*"}) {
-		t.Fatalf("default arguments = %v", got)
+	got, err = ParseCommand(`"C:\Program Files\Agent\mcode.exe" acp --profile 'dev'`)
+	if err != nil || !slices.Equal(got, []string{`C:\Program Files\Agent\mcode.exe`, "acp", "--profile", "dev"}) {
+		t.Fatalf("quoted = %v, %v", got, err)
 	}
-}
-
-func TestWorkerTopologyPermissions(t *testing.T) {
-	got := arguments(Request{PermissionMode: "auto", WorkerToken: "token"})
-	start := slices.Index(got, "--allowedTools")
-	if start < 0 {
-		t.Fatalf("missing worker permissions: %v", got)
-	}
-	want := []string{
-		`Bash("$CC_GATEWAY_BIN" worker submit)`, `Bash("$CC_GATEWAY_BIN" worker topology *)`,
-		`PowerShell(& $env:CC_GATEWAY_BIN worker submit)`, `PowerShell(& $env:CC_GATEWAY_BIN worker topology *)`,
-	}
-	if !slices.Equal(got[start+1:], want) {
-		t.Fatalf("worker permissions: %v", got[start+1:])
-	}
-	if slices.Contains(arguments(Request{PermissionMode: "auto"}), "--allowedTools") {
-		t.Fatal("worker-only permissions set outside a worker round")
+	if _, err := ParseCommand(`"unterminated`); err == nil {
+		t.Fatal("accepted unterminated quote")
 	}
 }
 

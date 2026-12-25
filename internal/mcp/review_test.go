@@ -47,7 +47,7 @@ func TestMergeCleanupResult(t *testing.T) {
 	}
 	git("add", ".gitignore")
 	git("-c", "user.name=Gateway Test", "-c", "user.email=test@example.invalid", "commit", "-m", "base")
-	tasks, err := manager.New(mockClaude{}, "", "")
+	tasks, err := manager.New(mockAgent{}, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
