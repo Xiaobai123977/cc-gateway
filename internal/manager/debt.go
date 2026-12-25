@@ -52,7 +52,7 @@ func (m *Manager) commitDebt(ctx context.Context, repo worktree.Repo, oid string
 			return entry.debt, nil
 		}
 	}
-	const capacity = 8
+	const capacity = 64
 	if len(cache.entries) < capacity {
 		cache.entries = append(cache.entries, commitDebtEntry{})
 	}

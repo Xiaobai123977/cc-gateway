@@ -39,9 +39,6 @@ type indexedNode struct {
 
 // An Index and its backing topology are read-only after construction.
 type Index struct {
-	ByID     map[string]*Node
-	ParentOf map[string]string
-	DepthOf  map[string]int
 	ByPath   map[string][]PathBinding
 	BySymbol map[string][]SymbolBinding
 	ByDepID  map[string]*Dependency
@@ -51,6 +48,8 @@ type Index struct {
 	tree            *Topology
 	positions       map[string]int
 	nodes           []indexedNode
+	unigrams        map[rune][]int32
+	bigrams         map[uint64][]int32
 	globalDeps      []int
 	levels          [][]int
 	globs           map[string][]*indexGlob
@@ -67,10 +66,10 @@ func NewIndex(tree *Topology) *Index {
 		tree = &Topology{}
 	}
 	idx := &Index{
-		ByID: make(map[string]*Node), ParentOf: make(map[string]string), DepthOf: make(map[string]int),
 		ByPath: make(map[string][]PathBinding), BySymbol: make(map[string][]SymbolBinding),
 		ByDepID: make(map[string]*Dependency), DepsByNode: make(map[string][]int),
 		tree: tree, positions: make(map[string]int), globs: make(map[string][]*indexGlob),
+		unigrams: make(map[rune][]int32), bigrams: make(map[uint64][]int32),
 	}
 	patterns := make(map[string]*indexGlob)
 	var walk func([]Node, int, int, int) (int, int)
@@ -88,12 +87,9 @@ func NewIndex(tree *Topology) *Index {
 				idx.levels = append(idx.levels, nil)
 			}
 			idx.levels[depth-1] = append(idx.levels[depth-1], ordinal)
-			if !blank(node.ID) && idx.ByID[node.ID] == nil {
-				idx.ByID[node.ID], idx.DepthOf[node.ID], idx.positions[node.ID] = node, depth, ordinal
-				if parent >= 0 {
-					idx.ParentOf[node.ID] = idx.nodes[parent].node.ID
-				}
-				idx.indexAnchors(&idx.nodes[ordinal], patterns)
+			if _, exists := idx.positions[node.ID]; !blank(node.ID) && !exists {
+				idx.positions[node.ID] = ordinal
+				idx.indexAnchors(ordinal, patterns)
 			}
 			leaves, anchors := walk(node.Children, ordinal, depth+1, root)
 			if len(node.Children) == 0 {
@@ -129,6 +125,43 @@ func NewIndex(tree *Topology) *Index {
 func (idx *Index) Tree() *Topology { return idx.tree }
 
 func (idx *Index) Stats() IndexStats { return idx.stats }
+
+func (idx *Index) Node(id string) *Node {
+	if pos, ok := idx.positions[id]; ok {
+		return idx.nodes[pos].node
+	}
+	return nil
+}
+
+func (idx *Index) Parent(id string) string {
+	if pos, ok := idx.positions[id]; ok && idx.nodes[pos].parent >= 0 {
+		return idx.nodes[idx.nodes[pos].parent].node.ID
+	}
+	return ""
+}
+
+func (idx *Index) Depth(id string) int {
+	if pos, ok := idx.positions[id]; ok {
+		return idx.nodes[pos].depth
+	}
+	return 0
+}
+
+func (idx *Index) resolveVerifyPlan(ordinal int) ([]VerifyStep, error) {
+	if ordinal < 0 || ordinal >= len(idx.nodes) || idx.tree == nil {
+		return nil, nil
+	}
+	var path []*VerifySpec
+	for cur := ordinal; cur >= 0; cur = idx.nodes[cur].parent {
+		path = append(path, idx.nodes[cur].node.Verify)
+	}
+	path = append(path, idx.tree.Verify)
+	steps, err := resolveVerifySpecs(path)
+	if err != nil {
+		return nil, err
+	}
+	return CombineVerifyPlans(steps)
+}
 
 func (idx *Index) indexDependencies() {
 	for index := range idx.tree.Dependencies {
@@ -207,15 +240,16 @@ func (idx *Index) position(id string) int {
 	return -1
 }
 
-func (idx *Index) indexAnchors(entry *indexedNode, patterns map[string]*indexGlob) {
+func (idx *Index) indexAnchors(ordinal int, patterns map[string]*indexGlob) {
+	entry := &idx.nodes[ordinal]
 	node := entry.node
 	entry.fields = []indexField{
 		{text: strings.ToLower(node.ID), weight: 100},
 		{text: strings.ToLower(node.Name), weight: 60},
 		{text: strings.ToLower(node.Summary), weight: 10},
 	}
-	for ordinal := range node.Anchors {
-		anchor := &node.Anchors[ordinal]
+	for anchorIdx := range node.Anchors {
+		anchor := &node.Anchors[anchorIdx]
 		binding := PathBinding{NodeID: node.ID, Anchor: anchor}
 		if strings.ContainsAny(anchor.Path, "*?") || strings.HasSuffix(anchor.Path, "/") {
 			glob := patterns[anchor.Path]
@@ -255,6 +289,10 @@ func (idx *Index) indexAnchors(entry *indexedNode, patterns map[string]*indexGlo
 				entry.fields = append(entry.fields, indexField{text: short, weight: 85, anchor: anchor, symbol: symbol})
 			}
 		}
+	}
+	ord32 := int32(ordinal)
+	for _, field := range entry.fields {
+		idx.indexFieldText(ord32, field.text)
 	}
 }
 

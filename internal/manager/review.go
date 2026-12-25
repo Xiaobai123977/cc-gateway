@@ -24,9 +24,16 @@ type commitTopologyEntry struct {
 	err  error
 }
 
+type commitTopologyCall struct {
+	done chan struct{}
+	tree *topology.Topology
+	err  error
+}
+
 type commitTopologyCache struct {
-	mu      sync.Mutex
-	entries []commitTopologyEntry
+	mu       sync.Mutex
+	entries  []commitTopologyEntry
+	inflight map[commitTopologyKey]*commitTopologyCall
 }
 
 func (m *Manager) trackedTopology(ctx context.Context, repo worktree.Repo, ref string) (*topology.Topology, error) {
@@ -39,31 +46,74 @@ func (m *Manager) trackedTopology(ctx context.Context, repo worktree.Repo, ref s
 	}
 	key := commitTopologyKey{root: workdirKey(filepath.Clean(repo.Root)), oid: ref}
 	cache := &m.committedTrees
-	cache.mu.Lock()
-	defer cache.mu.Unlock()
-	if err := ctx.Err(); err != nil {
+	var call *commitTopologyCall
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		cache.mu.Lock()
+		for i, entry := range cache.entries {
+			if entry.key == key {
+				copy(cache.entries[1:i+1], cache.entries[:i])
+				cache.entries[0] = entry
+				cache.mu.Unlock()
+				return entry.tree, entry.err
+			}
+		}
+		if existing := cache.inflight[key]; existing != nil {
+			cache.mu.Unlock()
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-existing.done:
+			}
+			if existing.err != nil && !errors.Is(existing.err, topology.ErrMissing) &&
+				(errors.Is(existing.err, context.Canceled) || errors.Is(existing.err, context.DeadlineExceeded)) {
+				continue
+			}
+			return existing.tree, existing.err
+		}
+		if cache.inflight == nil {
+			cache.inflight = make(map[commitTopologyKey]*commitTopologyCall)
+		}
+		call = &commitTopologyCall{done: make(chan struct{})}
+		cache.inflight[key] = call
+		cache.mu.Unlock()
+		break
+	}
+
+	var tree *topology.Topology
+	var err error
+	defer func() {
+		call.tree, call.err = tree, err
+		cache.mu.Lock()
+		delete(cache.inflight, key)
+		if err == nil || errors.Is(err, topology.ErrMissing) {
+			const capacity = 64
+			pos := len(cache.entries)
+			for i, entry := range cache.entries {
+				if entry.key == key {
+					pos = i
+					break
+				}
+			}
+			if pos == len(cache.entries) && len(cache.entries) < capacity {
+				cache.entries = append(cache.entries, commitTopologyEntry{})
+			}
+			pos = min(pos, len(cache.entries)-1)
+			copy(cache.entries[1:pos+1], cache.entries[:pos])
+			cache.entries[0] = commitTopologyEntry{key: key, tree: tree, err: err}
+		}
+		cache.mu.Unlock()
+		close(call.done)
+	}()
+
+	source, readErr := m.git.ReadTopology(ctx, repo, ref)
+	if readErr != nil {
+		err = readErr
 		return nil, err
 	}
-	for i, entry := range cache.entries {
-		if entry.key == key {
-			copy(cache.entries[1:i+1], cache.entries[:i])
-			cache.entries[0] = entry
-			return entry.tree, entry.err
-		}
-	}
-	source, err := m.git.ReadTopology(ctx, repo, ref)
-	if err != nil {
-		return nil, err
-	}
-	tree, err := topology.ReadSource(source)
-	if err == nil || errors.Is(err, topology.ErrMissing) {
-		const capacity = 8
-		if len(cache.entries) < capacity {
-			cache.entries = append(cache.entries, commitTopologyEntry{})
-		}
-		copy(cache.entries[1:], cache.entries)
-		cache.entries[0] = commitTopologyEntry{key: key, tree: tree, err: err}
-	}
+	tree, err = topology.ReadSource(source)
 	return tree, err
 }
 
@@ -173,6 +223,8 @@ func (m *Manager) claimReview(id string, merge, verify bool) (*task, error) {
 	if err != nil {
 		return nil, err
 	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	if m.closing || (!verify && t.workspace == nil) || t.Cleaned || t.busy || t.Status.Active() {
 		return nil, errors.New("task must have an available, inactive worktree")
 	}
@@ -188,13 +240,13 @@ func (m *Manager) claimReview(id string, merge, verify bool) (*task, error) {
 }
 
 func (m *Manager) finishReview(t *task) {
-	m.mu.Lock()
+	t.mu.Lock()
 	if t.reviewCancel != nil {
 		t.reviewCancel()
 		t.reviewCancel = nil
 	}
 	t.busy = false
-	m.mu.Unlock()
+	t.mu.Unlock()
 	m.workers.Done()
 }
 
@@ -234,8 +286,8 @@ func (m *Manager) review(ctx context.Context, t *task) (worktree.Diff, gate.Repo
 }
 
 func (m *Manager) saveReview(t *task, status string, report *gate.Report, conflict *worktree.MergeResult, receipt *gate.Receipt) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	if receipt != nil {
 		t.receipt = receipt
 	} else if t.receipt != nil && report != nil && t.receipt.TreeHash == report.TreeHash &&
@@ -250,7 +302,7 @@ func (m *Manager) saveReview(t *task, status string, report *gate.Report, confli
 		status = "submitted"
 	}
 	t.PRStatus, t.report, t.conflict, t.verification = status, report, conflict, nil
-	m.transition(t, "local PR: "+status)
+	m.transitionLocked(t, "local PR: "+status)
 }
 
 func reviewStatus(report gate.Report) string {
@@ -376,16 +428,14 @@ func (m *Manager) Merge(ctx context.Context, id, message string, options MergeOp
 			}
 		}
 	}
-	m.mu.Lock()
+	t.mu.Lock()
 	t.MergeCommit = merged.Commit
 	t.PRStatus, t.report, t.conflict, t.verification = "merged", &report, nil, nil
 	t.receipt = report.Receipt(diff.BaseHead)
-	m.transition(t, "local PR: merged")
-	m.mu.Unlock()
+	m.transitionLocked(t, "local PR: merged")
+	t.mu.Unlock()
 	if options.Cleanup {
-		unlock := m.git.Lock(w.Repo)
 		err := m.git.Cleanup(context.WithoutCancel(ctx), w, true)
-		unlock()
 		if err != nil {
 			out.CleanupError = err.Error()
 		} else {
@@ -402,17 +452,22 @@ func mergeReview(result worktree.MergeResult, report *gate.Report) ReviewMerge {
 }
 
 func (m *Manager) markCleaned(t *task) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	t.Cleaned = true
-	m.transition(t, "local PR: worktree cleaned up")
+	m.transitionLocked(t, "local PR: worktree cleaned up")
 }
 
 func (m *Manager) Cleanup(ctx context.Context, id string, force bool) error {
 	m.mu.Lock()
 	t, err := m.find(id)
-	already := err == nil && t.Cleaned
 	m.mu.Unlock()
+	already := false
+	if err == nil {
+		t.mu.Lock()
+		already = t.Cleaned
+		t.mu.Unlock()
+	}
 	if already {
 		return nil
 	}
@@ -422,8 +477,6 @@ func (m *Manager) Cleanup(ctx context.Context, id string, force bool) error {
 	}
 	defer m.finishReview(t)
 	w := *t.workspace
-	unlock := m.git.Lock(w.Repo)
-	defer unlock()
 	if err := m.git.Cleanup(ctx, w, force); err != nil {
 		return err
 	}

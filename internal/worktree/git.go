@@ -22,7 +22,26 @@ import (
 )
 
 type Git struct {
-	locks sync.Map
+	WorktreeDir string
+	locks       sync.Map
+}
+
+func (g *Git) worktreeBaseDir() (string, error) {
+	dir := strings.TrimSpace(g.WorktreeDir)
+	if dir == "" {
+		dir = strings.TrimSpace(os.Getenv("CC_GATEWAY_WORKTREE_DIR"))
+	}
+	if dir == "" {
+		return "", nil
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(abs, 0700); err != nil {
+		return "", err
+	}
+	return abs, nil
 }
 
 func (g *Git) Lock(repo Repo) func() {
@@ -265,7 +284,11 @@ func (g *Git) Create(ctx context.Context, repo Repo, id string, links []string) 
 	if err != nil {
 		return Workspace{}, err
 	}
-	parent, err := os.MkdirTemp("", "cc-gateway-"+id+"-")
+	baseDir, err := g.worktreeBaseDir()
+	if err != nil {
+		return Workspace{}, err
+	}
+	parent, err := os.MkdirTemp(baseDir, "cc-gateway-"+id+"-")
 	if err != nil {
 		return Workspace{}, err
 	}
@@ -404,44 +427,71 @@ func (g *Git) Cleanup(ctx context.Context, w Workspace, force bool) error {
 	if err != nil {
 		return err
 	}
+	registered := false
 	for _, field := range fields(list) {
 		name, ok := strings.CutPrefix(field, "worktree ")
-		if !ok || !samePath(name, w.Path) {
-			continue
+		if ok && samePath(name, w.Path) {
+			registered = true
+			break
 		}
-		forceRemove := force
-		if !force && checkoutExists {
-			forceRemove, err = checkCleanupStatus(ctx, w)
-			if err != nil {
-				return err
-			}
-		}
-		args := []string{"worktree", "remove"}
-		if forceRemove {
-			args = append(args, "--force")
-		}
-		if _, err := run(ctx, w.Root, "", append(args, "--", w.Path)...); err != nil {
-			return err
-		}
-		// Git for Windows can unregister a checkout while leaving residue behind.
-		if checkoutExists {
-			if err := os.RemoveAll(w.Path); err != nil {
-				return fmt.Errorf("remove managed worktree checkout residue: %w", err)
-			}
-		}
-		checkoutExists = false
-		break
 	}
-	if checkoutExists {
+	if !registered && checkoutExists {
 		return errors.New("managed worktree checkout exists without a matching Git registration")
 	}
-	_, err = run(ctx, w.Root, "", "show-ref", "--verify", "--", "refs/heads/"+w.Branch)
-	if err == nil {
-		_, err = run(ctx, w.Root, "", "branch", "-D", "--", w.Branch)
-	} else {
-		var exit *exec.ExitError
-		if errors.As(err, &exit) && (exit.ExitCode() == 1 || exit.ExitCode() == 128) {
-			err = nil
+	forceRemove := force
+	if registered && !force && checkoutExists {
+		forceRemove, err = checkCleanupStatus(ctx, w)
+		if err != nil {
+			return err
+		}
+	}
+	// Move the checkout aside before acquiring the repo lock so removing a
+	// large directory tree never blocks concurrent merges on the same repo.
+	var trashPath string
+	if registered && checkoutExists {
+		candidate := filepath.Join(parent, "removing")
+		if err := os.Rename(w.Path, candidate); err == nil {
+			trashPath = candidate
+		}
+	}
+	unregistered := false
+	err = func() error {
+		unlock := g.Lock(w.Repo)
+		defer unlock()
+		if registered {
+			args := []string{"worktree", "remove"}
+			if forceRemove || trashPath != "" {
+				args = append(args, "--force")
+			}
+			if _, err := run(ctx, w.Root, "", append(args, "--", w.Path)...); err != nil {
+				if trashPath != "" {
+					_ = os.Rename(trashPath, w.Path)
+				}
+				return err
+			}
+			unregistered = true
+		}
+		_, refErr := run(ctx, w.Root, "", "show-ref", "--verify", "--", "refs/heads/"+w.Branch)
+		if refErr == nil {
+			_, refErr = run(ctx, w.Root, "", "branch", "-D", "--", w.Branch)
+		} else {
+			var exit *exec.ExitError
+			if errors.As(refErr, &exit) && (exit.ExitCode() == 1 || exit.ExitCode() == 128) {
+				refErr = nil
+			}
+		}
+		return refErr
+	}()
+	if unregistered {
+		if trashPath != "" {
+			if rmErr := os.RemoveAll(trashPath); rmErr != nil {
+				err = errors.Join(err, fmt.Errorf("remove managed worktree checkout: %w", rmErr))
+			}
+		} else if checkoutExists {
+			// Git for Windows can unregister a checkout while leaving residue behind.
+			if rmErr := os.RemoveAll(w.Path); rmErr != nil {
+				err = errors.Join(err, fmt.Errorf("remove managed worktree checkout residue: %w", rmErr))
+			}
 		}
 	}
 	if err != nil {

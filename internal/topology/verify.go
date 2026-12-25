@@ -197,6 +197,10 @@ func (t *Topology) ResolveVerifyPlan(nodeID string) ([]VerifyStep, error) {
 		}
 	}
 	path = append(path, t.Verify)
+	return resolveVerifySpecs(path)
+}
+
+func resolveVerifySpecs(path []*VerifySpec) ([]VerifyStep, error) {
 	seen := make(map[string]bool)
 	var out []VerifyStep
 	for _, spec := range path {

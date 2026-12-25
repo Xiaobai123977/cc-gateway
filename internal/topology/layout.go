@@ -11,8 +11,8 @@ import (
 )
 
 const (
-	TotalSizeLimit = 32 << 20
-	MaxShards      = 2048
+	TotalSizeLimit = 320 << 20
+	MaxShards      = 20480
 )
 
 func IsShardFile(name string) bool {

@@ -383,3 +383,86 @@ func makeCleanupDirectoryLink(t *testing.T, name, target string) {
 		t.Fatalf("create junction: %v\n%s", err, out)
 	}
 }
+
+func TestCustomWorktreeDirAndEnv(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	cleanupGit(t, root, "init", "-b", "main")
+	writeCleanupFile(t, root, "base.txt", "base\n")
+	cleanupGit(t, root, "add", "-A")
+	cleanupGit(t, root, "commit", "-m", "base")
+
+	t.Run("field", func(t *testing.T) {
+		customDir := filepath.Join(t.TempDir(), "nested", "worktrees")
+		g := &Git{WorktreeDir: customDir}
+		repo, err := g.Detect(ctx, root, "main")
+		if err != nil {
+			t.Fatal(err)
+		}
+		w, err := g.Create(ctx, repo, "fedcba9876543210", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resolvedBase, err := filepath.EvalSymlinks(customDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !within(resolvedBase, w.Path) {
+			t.Fatalf("worktree %q not created under custom dir %q", w.Path, resolvedBase)
+		}
+		if err := g.Cleanup(ctx, w, true); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Lstat(filepath.Dir(w.Path)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("custom worktree parent not cleaned: %v", err)
+		}
+	})
+
+	t.Run("env", func(t *testing.T) {
+		envDir := filepath.Join(t.TempDir(), "env-worktrees")
+		t.Setenv("CC_GATEWAY_WORKTREE_DIR", envDir)
+		g := &Git{}
+		repo, err := g.Detect(ctx, root, "main")
+		if err != nil {
+			t.Fatal(err)
+		}
+		w, err := g.Create(ctx, repo, "abcdef0123456789", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if err := g.Cleanup(context.Background(), w, true); err != nil {
+				t.Error(err)
+			}
+		}()
+		resolvedBase, err := filepath.EvalSymlinks(envDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !within(resolvedBase, w.Path) {
+			t.Fatalf("worktree %q not created under env dir %q", w.Path, resolvedBase)
+		}
+		// Advance base so PrepareMerge creates a detached candidate checkout under envDir.
+		writeCleanupFile(t, root, "other.txt", "advance\n")
+		cleanupGit(t, root, "add", "-A")
+		cleanupGit(t, root, "commit", "-m", "advance")
+		base := cleanupGit(t, root, "rev-parse", "HEAD")
+
+		writeCleanupFile(t, w.Path, "task.txt", "task\n")
+		if err := g.CommitSnapshot(ctx, w, "task"); err != nil {
+			t.Fatal(err)
+		}
+		candidate, conflict, err := g.PrepareMerge(ctx, w, base, cleanupGit(t, w.Path, "rev-parse", "HEAD^{tree}"), "merge", true)
+		if err != nil || conflict != nil {
+			t.Fatalf("prepare merge: %+v, %v", conflict, err)
+		}
+		defer func() { _ = candidate.Close() }()
+		resolvedCandidate, err := filepath.EvalSymlinks(candidate.Dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !within(resolvedBase, resolvedCandidate) {
+			t.Fatalf("candidate checkout %q not created under env dir %q", resolvedCandidate, resolvedBase)
+		}
+	})
+}

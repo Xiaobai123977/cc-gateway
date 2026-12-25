@@ -67,10 +67,14 @@ func (m *Manager) QueryTopology(ctx context.Context, options topology.QueryOptio
 	if options.TaskID != "" {
 		m.mu.Lock()
 		task, err := m.find(options.TaskID)
-		if err == nil && task.Cleaned {
-			err = errors.New("task worktree has been cleaned up")
-		}
 		m.mu.Unlock()
+		if err == nil {
+			task.mu.Lock()
+			if task.Cleaned {
+				err = errors.New("task worktree has been cleaned up")
+			}
+			task.mu.Unlock()
+		}
 		if err != nil {
 			return TopologyQueryResult{}, err
 		}
@@ -81,9 +85,9 @@ func (m *Manager) QueryTopology(ctx context.Context, options topology.QueryOptio
 		return TopologyQueryResult{}, err
 	}
 	if root, err := m.git.CheckoutRoot(ctx, dir); err == nil {
-		return m.queryTopology(ctx, taskTree{root: root, git: true}, options)
+		return m.queryTopology(ctx, taskTree{root: root, repoRoot: m.gitRepoRoot(ctx, root), git: true}, options)
 	}
-	return m.queryTopology(ctx, taskTree{root: dir}, options)
+	return m.queryTopology(ctx, taskTree{root: dir, repoRoot: dir}, options)
 }
 
 func resolveWorkdir(workdir string) (string, error) {
@@ -105,17 +109,24 @@ func resolveWorkdir(workdir string) (string, error) {
 
 func (m *Manager) QueryWorkerTopology(ctx context.Context, id, token string, options topology.QueryOptions) (TopologyQueryResult, error) {
 	m.mu.Lock()
-	task, err := m.workerTask(id, token)
-	if err != nil {
+	task := m.tasks[id]
+	if task == nil || m.closing {
 		m.mu.Unlock()
-		return TopologyQueryResult{}, err
+		return TopologyQueryResult{}, ErrWorkerAccess
+	}
+	task.mu.Lock()
+	if !m.workerTaskValid(task, token) {
+		task.mu.Unlock()
+		m.mu.Unlock()
+		return TopologyQueryResult{}, ErrWorkerAccess
 	}
 	round := task.current.ctx
+	task.mu.Unlock()
 	m.mu.Unlock()
 	if options.Workdir != "" || options.TaskID != "" {
 		return TopologyQueryResult{}, errors.New("worker topology queries use the current task worktree")
 	}
-	options, err = options.Normalized()
+	options, err := options.Normalized()
 	if err != nil {
 		return TopologyQueryResult{}, err
 	}
@@ -141,7 +152,11 @@ func (m *Manager) queryTopology(ctx context.Context, target taskTree, options to
 		page, err := m.topologyCoverage(ctx, target, index.Tree(), options)
 		return TopologyQueryResult{QueryResult: topology.QueryResult{Mode: options.Mode}, Coverage: page}, err
 	}
-	occupied := m.topologyOccupancy(target.root)
+	occRoot := target.repoRoot
+	if occRoot == "" {
+		occRoot = target.root
+	}
+	occupied := m.topologyOccupancy(occRoot)
 	var probes topology.ProbeDocument
 	if options.Mode == "node" {
 		probes = topology.LoadProbeDocument(target.root)
@@ -152,13 +167,26 @@ func (m *Manager) queryTopology(ctx context.Context, target taskTree, options to
 	return TopologyQueryResult{QueryResult: result}, err
 }
 
-func (m *Manager) topologyOccupancy(root string) map[string]bool {
-	key := workdirKey(filepath.Clean(root))
+func (m *Manager) topologyOccupancy(repoRoot string) map[string]bool {
+	key := workdirKey(filepath.Clean(repoRoot))
 	occupied := make(map[string]bool)
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	for _, task := range m.tasks {
-		if !task.Status.Active() || (workdirKey(filepath.Clean(task.RepoRoot)) != key && workdirKey(filepath.Clean(task.WorktreePath)) != key) {
+	list := make([]*task, 0, len(m.tasks))
+	for _, t := range m.tasks {
+		list = append(list, t)
+	}
+	m.mu.Unlock()
+	for _, task := range list {
+		task.mu.Lock()
+		active := task.Status.Active()
+		task.mu.Unlock()
+		if !active {
+			continue
+		}
+		match := (task.RepoRoot != "" && workdirKey(filepath.Clean(task.RepoRoot)) == key) ||
+			(task.WorktreePath != "" && workdirKey(filepath.Clean(task.WorktreePath)) == key) ||
+			(task.RepoRoot == "" && task.WorktreePath == "" && workdirKey(filepath.Clean(task.Workdir)) == key)
+		if !match {
 			continue
 		}
 		for _, id := range task.NodeIDs {
@@ -317,7 +345,7 @@ func (c *sourceCache) load(ctx context.Context, rootName, name string) (*topolog
 	if c.entries == nil {
 		c.entries = make(map[string]cachedSource)
 	}
-	if _, exists := c.entries[key]; !exists && len(c.entries) >= 16 {
+	if _, exists := c.entries[key]; !exists && len(c.entries) >= 128 {
 		oldest, used := "", c.clock
 		for path, item := range c.entries {
 			if item.used <= used {

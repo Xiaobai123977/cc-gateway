@@ -414,7 +414,7 @@ func (idx *Index) compactDependencyView(dep Dependency, source string) Dependenc
 		}
 		seen[consumer] = true
 		ref := externalRef(consumer)
-		if node := idx.ByID[consumer]; node != nil {
+		if node := idx.Node(consumer); node != nil {
 			ref = NodeRef{ID: node.ID, Name: node.Name, Kind: node.Kind}
 		}
 		view.ConsumerNodes = append(view.ConsumerNodes, ref)
@@ -500,7 +500,7 @@ func (idx *Index) queryNode(ordinal, limit int, occupied func(string) bool, load
 		}
 	}
 	detail.Verify = compactQueryVerify(node.Verify, limit, &detail.Truncated)
-	if plan, err := idx.tree.ResolveTaskVerifyPlan([]string{node.ID}); err == nil && len(plan) > 0 {
+	if plan, err := idx.resolveVerifyPlan(ordinal); err == nil && len(plan) > 0 {
 		detail.VerifyInherited = true
 		if node.Verify != nil {
 			for _, local := range node.Verify.Steps {

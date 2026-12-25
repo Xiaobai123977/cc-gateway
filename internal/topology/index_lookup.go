@@ -3,7 +3,9 @@ package topology
 import (
 	"cmp"
 	"slices"
+	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 type indexHit struct {
@@ -13,6 +15,29 @@ type indexHit struct {
 	span    [2]int
 	path    string
 	score   int
+}
+
+func bigramKey(a, b rune) uint64 {
+	return uint64(uint32(a))<<32 | uint64(uint32(b))
+}
+
+func (idx *Index) indexFieldText(ordinal int32, text string) {
+	var prev rune
+	hasPrev := false
+	for _, r := range text {
+		list := idx.unigrams[r]
+		if len(list) == 0 || list[len(list)-1] != ordinal {
+			idx.unigrams[r] = append(list, ordinal)
+		}
+		if hasPrev {
+			key := bigramKey(prev, r)
+			blist := idx.bigrams[key]
+			if len(blist) == 0 || blist[len(blist)-1] != ordinal {
+				idx.bigrams[key] = append(blist, ordinal)
+			}
+		}
+		prev, hasPrev = r, true
+	}
 }
 
 func (idx *Index) leaf(ordinal int) bool { return len(idx.nodes[ordinal].node.Children) == 0 }
@@ -63,41 +88,172 @@ func keepIndexHit(best map[int]indexHit, hit indexHit) {
 
 func (idx *Index) search(query string) []indexHit {
 	terms := strings.Fields(strings.ToLower(query))
+	if len(terms) == 0 || len(idx.nodes) == 0 {
+		return nil
+	}
 	slices.Sort(terms)
 	terms = slices.Compact(terms)
-	var hits []indexHit
-	for ordinal, entry := range idx.nodes {
-		score, anchorScore := 0, 0
-		var anchor *Anchor
-		var symbol string
-		for _, term := range terms {
-			var best indexField
-			for _, field := range entry.fields {
-				weight := field.weight
-				if field.text == term {
-					weight *= 2
-				} else if !strings.Contains(field.text, term) {
-					continue
-				}
-				if field.anchor != nil && weight > anchorScore {
-					anchor, anchorScore, symbol = field.anchor, weight, field.symbol
-				}
-				if weight > best.weight {
-					best = field
-					best.weight = weight
-				}
+	candidates, useCandidates := idx.searchCandidates(terms)
+	if useCandidates {
+		var hits []indexHit
+		for _, ord := range candidates {
+			if hit, ok := idx.scoreNode(int(ord), terms); ok {
+				hits = append(hits, hit)
 			}
-			if best.weight == 0 {
-				score = 0
-				break
-			}
-			score += best.weight
 		}
-		if score > 0 {
-			hits = append(hits, indexHit{ordinal: ordinal, anchor: anchor, symbol: symbol, score: score})
+		return hits
+	}
+	var hits []indexHit
+	for ordinal := range idx.nodes {
+		if hit, ok := idx.scoreNode(ordinal, terms); ok {
+			hits = append(hits, hit)
 		}
 	}
 	return hits
+}
+
+func (idx *Index) searchCandidates(terms []string) ([]int32, bool) {
+	var lists [][]int32
+	var seenUnigrams []rune
+	var seenBigrams []uint64
+	totalNodes := len(idx.nodes)
+	for _, term := range terms {
+		if !utf8.ValidString(term) {
+			return nil, false
+		}
+		var prev rune
+		count := 0
+		for _, r := range term {
+			if count > 0 {
+				key := bigramKey(prev, r)
+				if !slices.Contains(seenBigrams, key) {
+					seenBigrams = append(seenBigrams, key)
+					postings := idx.bigrams[key]
+					if len(postings) == 0 {
+						return nil, true
+					}
+					if len(postings) < totalNodes {
+						lists = append(lists, postings)
+					}
+				}
+			}
+			prev = r
+			count++
+		}
+		if count == 1 && !slices.Contains(seenUnigrams, prev) {
+			seenUnigrams = append(seenUnigrams, prev)
+			postings := idx.unigrams[prev]
+			if len(postings) == 0 {
+				return nil, true
+			}
+			if len(postings) < totalNodes {
+				lists = append(lists, postings)
+			}
+		}
+	}
+	if len(lists) == 0 {
+		return nil, false
+	}
+	slices.SortFunc(lists, func(a, b []int32) int {
+		return cmp.Compare(len(a), len(b))
+	})
+	if len(lists) == 1 {
+		return lists[0], true
+	}
+	candidates := slices.Clone(lists[0])
+	for _, next := range lists[1:] {
+		candidates = intersectPostings(candidates, next)
+		if len(candidates) == 0 {
+			return nil, true
+		}
+	}
+	return candidates, true
+}
+
+func intersectPostings(dst, other []int32) []int32 {
+	out := dst[:0]
+	if len(other) > len(dst)*8 {
+		pos := 0
+		for _, target := range dst {
+			if pos >= len(other) {
+				break
+			}
+			if other[pos] > target {
+				continue
+			}
+			if other[pos] == target {
+				out = append(out, target)
+				pos++
+				continue
+			}
+			// Galloping (exponential) search forward from pos.
+			step := 1
+			hi := pos + step
+			for hi < len(other) && other[hi] < target {
+				pos = hi
+				step <<= 1
+				hi = pos + step
+			}
+			if hi > len(other) {
+				hi = len(other)
+			}
+			rel := sort.Search(hi-pos, func(i int) bool { return other[pos+i] >= target })
+			pos += rel
+			if pos < len(other) && other[pos] == target {
+				out = append(out, target)
+				pos++
+			}
+		}
+		return out
+	}
+	i, j := 0, 0
+	for i < len(dst) && j < len(other) {
+		a, b := dst[i], other[j]
+		switch {
+		case a == b:
+			out = append(out, a)
+			i++
+			j++
+		case a < b:
+			i++
+		default:
+			j++
+		}
+	}
+	return out
+}
+
+func (idx *Index) scoreNode(ordinal int, terms []string) (indexHit, bool) {
+	entry := &idx.nodes[ordinal]
+	score, anchorScore := 0, 0
+	var anchor *Anchor
+	var symbol string
+	for _, term := range terms {
+		var best indexField
+		for _, field := range entry.fields {
+			weight := field.weight
+			if field.text == term {
+				weight *= 2
+			} else if !strings.Contains(field.text, term) {
+				continue
+			}
+			if field.anchor != nil && weight > anchorScore {
+				anchor, anchorScore, symbol = field.anchor, weight, field.symbol
+			}
+			if weight > best.weight {
+				best = field
+				best.weight = weight
+			}
+		}
+		if best.weight == 0 {
+			return indexHit{}, false
+		}
+		score += best.weight
+	}
+	if score == 0 {
+		return indexHit{}, false
+	}
+	return indexHit{ordinal: ordinal, anchor: anchor, symbol: symbol, score: score}, true
 }
 
 func (idx *Index) lookupPath(path string, line int, load func(string) (*Source, error)) ([]indexHit, bool) {

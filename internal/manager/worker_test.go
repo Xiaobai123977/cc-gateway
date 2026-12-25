@@ -451,3 +451,59 @@ func TestScanDirectoryIgnoresGeneratedDirectories(t *testing.T) {
 		t.Fatalf("generated directories changed the snapshot: %+v, %v", after, err)
 	}
 }
+
+func TestWorkerTopologySeesSiblingOccupancy(t *testing.T) {
+	t.Parallel()
+	m, executor, ctx := fixture(t, "")
+	m.ConfigureWorker("http://127.0.0.1:8000", "cc-gateway")
+	repo1 := repoFixture(t, true)
+	repo2 := repoFixture(t, true)
+
+	a := isolated(t, m, ctx, repo1, "alpha")
+	ra := nextRun(t, ctx, executor)
+	b := isolated(t, m, ctx, repo1, "beta")
+	rb := nextRun(t, ctx, executor)
+	c := isolated(t, m, ctx, repo2, "beta")
+	rc := nextRun(t, ctx, executor)
+
+	// Worker A in repo1 must see BOTH its own node (alpha) and sibling B's node (beta) as occupied.
+	view, err := m.QueryWorkerTopology(ctx, a.ID, ra.req.WorkerToken, topology.QueryOptions{Mode: "shallow"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	occupied := make(map[string]bool, len(view.Nodes))
+	for _, n := range view.Nodes {
+		occupied[n.ID] = n.Occupied
+	}
+	if !occupied["alpha"] || !occupied["beta"] {
+		t.Fatalf("worker A did not see sibling occupancy: %+v", occupied)
+	}
+
+	// Main-agent query by TaskID should also see sibling occupancy.
+	byTask, err := m.QueryTopology(ctx, topology.QueryOptions{TaskID: a.ID, Mode: "shallow"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range byTask.Nodes {
+		if !n.Occupied {
+			t.Fatalf("task_id query missed occupied node %q: %+v", n.ID, byTask.Nodes)
+		}
+	}
+
+	// Once B finishes in repo1, A should see beta become unoccupied even though C occupies beta in repo2.
+	doneRound(t, m, ctx, b, rb)
+	afterB, err := m.QueryWorkerTopology(ctx, a.ID, ra.req.WorkerToken, topology.QueryOptions{Mode: "shallow"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	occupied = make(map[string]bool, len(afterB.Nodes))
+	for _, n := range afterB.Nodes {
+		occupied[n.ID] = n.Occupied
+	}
+	if !occupied["alpha"] || occupied["beta"] {
+		t.Fatalf("occupancy leaked across repos or did not clear after B finished: %+v", occupied)
+	}
+
+	doneRound(t, m, ctx, a, ra)
+	doneRound(t, m, ctx, c, rc)
+}

@@ -16,7 +16,7 @@ import (
 
 const SizeLimit = 16 << 20
 const MaxDepth = 32
-const MaxNodes = 65536
+const MaxNodes = 655360
 
 var ErrMissing = errors.New("repository has no topology file")
 

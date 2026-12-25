@@ -1,12 +1,15 @@
 package manager
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -286,8 +289,11 @@ func TestInterruptAndRedirect(t *testing.T) {
 	}
 	a := nextRun(t, ctx, executor)
 	m.mu.Lock()
-	old := m.tasks[task.ID].current
+	tk := m.tasks[task.ID]
 	m.mu.Unlock()
+	tk.mu.Lock()
+	old := tk.current
+	tk.mu.Unlock()
 	out, err := m.Interrupt(ctx, task.ID, "new scope")
 	if err != nil || out.ID != task.ID || out.Workdir != task.Workdir || out.Round != task.Round+1 ||
 		out.Status != Running || out.SessionID != "session-on-stop" || !out.FinishedAt.IsZero() {
@@ -421,4 +427,233 @@ func TestModelThoughtLevelAndContinueOverride(t *testing.T) {
 	}
 	emitEvents(t, ctx2, r4, runner.Event{Kind: runner.Result, Summary: "done"})
 	r4.exit <- nil
+}
+
+func TestHistoryDeduplicatesSystemPromptAndContract(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history.jsonl")
+	m, executor, ctx := fixture(t, path)
+	repo := repoFixture(t, true)
+	bigPrompt := strings.Repeat("custom-system-guidance ", 512)
+	task, err := m.Start(ctx, StartRequest{
+		Workdir:      repo,
+		Prompt:       "work",
+		NodeID:       "alpha",
+		SystemPrompt: bigPrompt,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = m.Cleanup(context.Background(), task.ID, true)
+	})
+	r := nextRun(t, ctx, executor)
+	emitEvents(t, ctx, r,
+		runner.Event{Kind: runner.Session, SessionID: "s1"},
+		runner.Event{Kind: runner.ToolStart, ToolID: "t1", Tool: "Read"},
+		runner.Event{Kind: runner.ToolEnd, ToolID: "t1"},
+		runner.Event{Kind: runner.Result, Summary: "done"},
+	)
+	r.exit <- nil
+	if _, err := m.Wait(ctx, []string{task.ID}, 2*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	// Run a second round to create more snapshot records.
+	if _, err := m.Continue(task.ID, "round 2", nil); err != nil {
+		t.Fatal(err)
+	}
+	r2 := nextRun(t, ctx, executor)
+	emitEvents(t, ctx, r2,
+		runner.Event{Kind: runner.Session, SessionID: "s1"},
+		runner.Event{Kind: runner.Result, Summary: "done 2"},
+	)
+	r2.exit <- nil
+	if _, err := m.Wait(ctx, []string{task.ID}, 2*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	m.Close()
+
+	// Inspect raw JSONL lines: system_prompt and contract must appear only ONCE across all snapshots.
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	promptWrites, contractWrites, snapshotCount := 0, 0, 0
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 128<<10), 1<<20)
+	for scanner.Scan() {
+		var rec historyRecord
+		if err := json.Unmarshal(scanner.Bytes(), &rec); err != nil {
+			t.Fatal(err)
+		}
+		if rec.Task != nil {
+			snapshotCount++
+		}
+		if rec.SystemPrompt != "" {
+			promptWrites++
+		}
+		if rec.Contract != nil {
+			contractWrites++
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if snapshotCount < 5 || promptWrites != 1 || contractWrites != 1 {
+		t.Fatalf("expected 1 system_prompt and 1 contract write across %d snapshots, got prompt=%d contract=%d",
+			snapshotCount, promptWrites, contractWrites)
+	}
+
+	// Reopen and verify SystemPrompt and Contract were completely preserved on replay.
+	reopened, executor2, ctx2 := fixture(t, path)
+	view, err := reopened.Inspect(task.ID, 0)
+	if err != nil || view.Contract == nil || view.Contract.Node.ID != "alpha" {
+		t.Fatalf("replayed contract lost: %+v, %v", view.Contract, err)
+	}
+	if _, err := reopened.Continue(task.ID, "round 3", nil); err != nil {
+		t.Fatal(err)
+	}
+	r3 := nextRun(t, ctx2, executor2)
+	if !strings.Contains(r3.req.SystemPrompt, bigPrompt) || !strings.Contains(r3.req.SystemPrompt, `"path":"a.go"`) {
+		t.Fatalf("replayed system prompt lost content (len=%d)", len(r3.req.SystemPrompt))
+	}
+	emitEvents(t, ctx2, r3, runner.Event{Kind: runner.Result, Summary: "done 3"})
+	r3.exit <- nil
+	if _, err := reopened.Wait(ctx2, []string{task.ID}, 2*time.Second); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWaitLimit256AndNoSpuriousDoneWake(t *testing.T) {
+	if WaitTaskLimit != 256 {
+		t.Fatalf("WaitTaskLimit = %d, want 256", WaitTaskLimit)
+	}
+	m, executor, ctx := fixture(t, "")
+	task := startTask(t, m, t.TempDir())
+	r := nextRun(t, ctx, executor)
+	doneCh := m.doneChanges()
+	// Tool events must NOT close doneChanged (only m.changed for Web SSE).
+	for i := range 20 {
+		id := fmt.Sprintf("tool-%d", i)
+		emitEvents(t, ctx, r,
+			runner.Event{Kind: runner.ToolStart, ToolID: id, Tool: "Read"},
+			runner.Event{Kind: runner.ToolEnd, ToolID: id},
+		)
+	}
+	select {
+	case <-doneCh:
+		t.Fatal("doneChanged was closed by non-terminal tool events")
+	default:
+	}
+	emitEvents(t, ctx, r, runner.Event{Kind: runner.Result, Summary: "ok"})
+	r.exit <- nil
+	select {
+	case <-doneCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("doneChanged was not closed when round finished")
+	}
+	res, err := m.Wait(ctx, []string{task.ID}, time.Second)
+	if err != nil || res.Status != Idle {
+		t.Fatalf("wait after done: %+v, %v", res, err)
+	}
+}
+
+type stressRunner struct{}
+
+func (stressRunner) Run(ctx context.Context, req runner.Request, emit func(runner.Event)) error {
+	emit(runner.Event{Kind: runner.Session, SessionID: "sess-" + req.Prompt})
+	for i := range 25 {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		toolID := fmt.Sprintf("tool-%d", i)
+		emit(runner.Event{Kind: runner.ToolStart, ToolID: toolID, Tool: "Read", ReadPath: fmt.Sprintf("file-%d.go", i)})
+		emit(runner.Event{Kind: runner.ToolEnd, ToolID: toolID})
+	}
+	emit(runner.Event{Kind: runner.Result, Summary: "ok", Stats: runner.Stats{Turns: 1}})
+	return nil
+}
+
+func TestManagerConcurrentStressAndAsyncHistory(t *testing.T) {
+	historyPath := filepath.Join(t.TempDir(), "stress.jsonl")
+	m, err := New(stressRunner{}, historyPath, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Close)
+
+	const count = 64
+	dir := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	ids := make([]string, count)
+	var startWG sync.WaitGroup
+	errs := make(chan error, count)
+	for i := range count {
+		startWG.Go(func() {
+			snap, err := m.Start(ctx, StartRequest{
+				Workdir: dir,
+				Prompt:  fmt.Sprintf("task-%02d", i),
+				Title:   fmt.Sprintf("Stress %02d", i),
+			})
+			if err != nil {
+				errs <- err
+				return
+			}
+			ids[i] = snap.ID
+		})
+	}
+	startWG.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+
+	// Concurrently inspect/list while waiting for all 64 tasks to complete.
+	var readerWG sync.WaitGroup
+	stopReaders := make(chan struct{})
+	for range 4 {
+		readerWG.Go(func() {
+			for {
+				select {
+				case <-stopReaders:
+					return
+				default:
+					_ = m.List()
+					_, _ = m.Inspect(ids[0], 10)
+				}
+			}
+		})
+	}
+
+	remaining := append([]string(nil), ids...)
+	for len(remaining) > 0 {
+		res, err := m.Wait(ctx, remaining, 5*time.Second)
+		if err != nil || res.TimedOut || res.Status != Idle {
+			close(stopReaders)
+			readerWG.Wait()
+			t.Fatalf("wait failed with %d remaining: %+v, %v", len(remaining), res, err)
+		}
+		next := remaining[:0]
+		for _, id := range remaining {
+			if id != res.ID {
+				next = append(next, id)
+			}
+		}
+		remaining = next
+	}
+	close(stopReaders)
+	readerWG.Wait()
+	m.Close()
+
+	// Verify all 64 tasks flushed cleanly to history and replay cleanly.
+	reopened, err := New(stressRunner{}, historyPath, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if got := len(reopened.List()); got != count {
+		t.Fatalf("replayed %d tasks, want %d", got, count)
+	}
 }

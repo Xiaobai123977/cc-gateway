@@ -12,7 +12,7 @@ import (
 	"sync"
 )
 
-const indexCacheCapacity = 4
+const indexCacheCapacity = 64
 
 type indexFileMeta struct {
 	path    string
@@ -27,11 +27,20 @@ type indexCacheEntry struct {
 	err   error
 }
 
+type indexLoadCall struct {
+	files []indexFileMeta
+	done  chan struct{}
+	index *Index
+	err   error
+}
+
 // IndexCache retains the latest index for each of a bounded number of roots.
 // Its zero value is ready to use.
 type IndexCache struct {
-	mu      sync.Mutex
-	entries []indexCacheEntry
+	mu       sync.Mutex
+	entries  []indexCacheEntry
+	inflight map[string]*indexLoadCall
+	onBuild  func(root string)
 }
 
 func (cache *IndexCache) Load(root string) (*Index, error) {
@@ -49,31 +58,74 @@ func (cache *IndexCache) Load(root string) (*Index, error) {
 		return nil, err
 	}
 
-	cache.mu.Lock()
-	defer cache.mu.Unlock()
-	position := len(cache.entries)
-	for number, cached := range cache.entries {
-		if cached.root == root {
-			position = number
-			if slices.Equal(cached.files, meta) {
-				cache.promote(cached, position)
-				return cached.index, cached.err
+	var call *indexLoadCall
+	var hook func(string)
+	for {
+		cache.mu.Lock()
+		for number, cached := range cache.entries {
+			if cached.root == root {
+				if slices.Equal(cached.files, meta) {
+					cache.promote(cached, number)
+					cache.mu.Unlock()
+					return cached.index, cached.err
+				}
+				break
 			}
-			break
 		}
+		if existing := cache.inflight[root]; existing != nil {
+			cache.mu.Unlock()
+			<-existing.done
+			if slices.Equal(existing.files, meta) {
+				return existing.index, existing.err
+			}
+			continue
+		}
+		if cache.inflight == nil {
+			cache.inflight = make(map[string]*indexLoadCall)
+		}
+		call = &indexLoadCall{files: meta, done: make(chan struct{})}
+		cache.inflight[root] = call
+		hook = cache.onBuild
+		cache.mu.Unlock()
+		break
+	}
+
+	var built *Index
+	var buildErr error
+	cacheable := false
+	defer func() {
+		call.index, call.err = built, buildErr
+		cache.mu.Lock()
+		delete(cache.inflight, root)
+		if cacheable {
+			position := len(cache.entries)
+			for number, cached := range cache.entries {
+				if cached.root == root {
+					position = number
+					break
+				}
+			}
+			cache.promote(indexCacheEntry{root: root, files: meta, index: built, err: buildErr}, position)
+		}
+		cache.mu.Unlock()
+		close(call.done)
+	}()
+
+	if hook != nil {
+		hook(root)
 	}
 	docs, err := readTopologyMeta(dir, meta)
 	if err != nil {
+		buildErr = err
 		return nil, err
 	}
-	entry := indexCacheEntry{root: root, files: meta}
 	tree, err := docs.assemble()
-	entry.err = err
+	buildErr = err
 	if err == nil {
-		entry.index = NewIndex(tree)
+		built = NewIndex(tree)
 	}
-	cache.promote(entry, position)
-	return entry.index, entry.err
+	cacheable = true
+	return built, buildErr
 }
 
 func (cache *IndexCache) promote(entry indexCacheEntry, position int) {

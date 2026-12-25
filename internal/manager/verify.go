@@ -79,11 +79,11 @@ func (m *Manager) Verify(ctx context.Context, id string, options VerifyOptions) 
 	}
 	if report.TreeHash != "" {
 		status := reviewStatus(report)
-		m.mu.Lock()
+		t.mu.Lock()
 		if t.PRStatus == "merged" {
 			status = t.PRStatus
 		}
-		m.mu.Unlock()
+		t.mu.Unlock()
 		m.saveReview(t, status, &report, diff.Conflict, receipt)
 	}
 	return *report.Clone(), err
@@ -92,11 +92,14 @@ func (m *Manager) Verify(ctx context.Context, id string, options VerifyOptions) 
 func (m *Manager) reviewContext(parent context.Context, t *task) context.Context {
 	ctx, cancel := context.WithCancel(parent)
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.closing {
+	closing := m.closing
+	t.mu.Lock()
+	if closing {
 		cancel()
 	}
 	t.reviewCancel = cancel
+	t.mu.Unlock()
+	m.mu.Unlock()
 	return ctx
 }
 
@@ -172,12 +175,12 @@ func (m *Manager) finishVerification(ctx context.Context, t *task, target taskTr
 		!supplemental && topologyOnlyChanges(changes) {
 		plan = nil
 	} else if !options.ForceRerun {
-		m.mu.Lock()
+		t.mu.Lock()
 		prior = t.receipt
 		if supplemental && t.report != nil && t.report.VerifyStatus == "passed" {
 			prior = t.report.Receipt(base)
 		}
-		m.mu.Unlock()
+		t.mu.Unlock()
 	}
 	return m.runVerification(ctx, t, target, report, plan, base, prior)
 }
@@ -196,8 +199,8 @@ func (m *Manager) runVerification(ctx context.Context, t *task, target taskTree,
 
 func (m *Manager) publishVerification(t *task) func(gate.Report) {
 	return func(view gate.Report) {
-		m.mu.Lock()
-		defer m.mu.Unlock()
+		t.mu.Lock()
+		defer t.mu.Unlock()
 		t.verification = &view
 		message := "verification step completed"
 		for _, step := range view.VerifySteps {
@@ -206,7 +209,7 @@ func (m *Manager) publishVerification(t *task) func(gate.Report) {
 				break
 			}
 		}
-		m.record(t, Event{Kind: "verify", Summary: message}, false)
+		m.recordLocked(t, Event{Kind: "verify", Summary: message}, false)
 	}
 }
 
@@ -228,11 +231,12 @@ func validHex(s string, n int) bool {
 func (m *Manager) OpenVerifyLog(id, run string, step int) (*os.File, error) {
 	m.mu.Lock()
 	t, err := m.find(id)
+	m.mu.Unlock()
 	if err != nil {
-		m.mu.Unlock()
 		return nil, err
 	}
 	if run == "" {
+		t.mu.Lock()
 		if t.verification != nil && t.verification.LogRun != "" {
 			run = t.verification.LogRun
 		} else if t.report != nil && t.report.LogRun != "" {
@@ -240,8 +244,8 @@ func (m *Manager) OpenVerifyLog(id, run string, step int) (*os.File, error) {
 		} else if t.receipt != nil {
 			run = t.receipt.LogRun
 		}
+		t.mu.Unlock()
 	}
-	m.mu.Unlock()
 	path := m.VerifyLogPath(id, run, step)
 	if path == "" {
 		return nil, os.ErrNotExist

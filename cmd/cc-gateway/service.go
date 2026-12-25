@@ -18,9 +18,9 @@ import (
 )
 
 type serviceOptions struct {
-	addr, agent, model, thoughtLevel, mode, history, dataDir string
-	cacheKeepalive                                           time.Duration
-	desktop, openDashboard                                   bool
+	addr, agent, model, thoughtLevel, mode, history, dataDir, worktreeDir string
+	cacheKeepalive                                                        time.Duration
+	desktop, openDashboard                                                bool
 }
 
 var openBrowser = tray.OpenURL
@@ -54,6 +54,9 @@ func serve(ctx context.Context, options serviceOptions) error {
 
 	bound := listener.Addr().(*net.TCPAddr)
 	tasks.ConfigureWorker(tray.DashboardURL(bound.String()), bin)
+	if options.worktreeDir != "" {
+		tasks.ConfigureWorktreeDir(options.worktreeDir)
+	}
 	dashboard := tray.DashboardURL((&net.TCPAddr{IP: requested.IP, Port: bound.Port, Zone: requested.Zone}).String())
 	if requested.IP.IsUnspecified() || requested.IP == nil {
 		dashboard = tray.DashboardURL(bound.String())

@@ -114,7 +114,7 @@ func worker(ctx context.Context, tasks *manager.Manager, args WorkerArgs) (worke
 
 type waitArgs struct {
 	ID   string   `json:"task_id,omitempty"`
-	IDs  []string `json:"task_ids,omitempty" jsonschema:"Up to 32 task IDs"`
+	IDs  []string `json:"task_ids,omitempty" jsonschema:"Up to 256 task IDs"`
 	Peek bool     `json:"peek,omitempty" jsonschema:"Return current task status immediately without waiting. Omit for normal waiting."`
 }
 

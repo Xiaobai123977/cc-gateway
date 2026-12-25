@@ -83,7 +83,7 @@ func TestTopologyIndexShallowDrilldownAndLookup(test *testing.T) {
 		!slices.Equal(indexNodeIDs(detail.Nodes), []string{"listen", "process"}) || !detail.Nodes[0].Occupied {
 		test.Fatalf("node details: %+v, children: %v", detail.Node, detail.Nodes)
 	}
-	if idx.ByID["listen"].Name != "Listen method" || idx.ParentOf["listen"] != "groups" || idx.DepthOf["listen"] != 3 ||
+	if idx.Node("listen").Name != "Listen method" || idx.Parent("listen") != "groups" || idx.Depth("listen") != 3 ||
 		!slices.Equal(indexAncestorIDs(idx.Ancestors("listen")), []string{"gateway", "groups"}) || len(idx.ByPath[filename]) != 3 || len(idx.BySymbol["listen"]) != 2 {
 		test.Fatal("node, anchor, or ancestor indexes do not match the tree")
 	}
@@ -334,4 +334,81 @@ func indexAncestorIDs(refs []NodeRef) []string {
 		ids[number] = ref.ID
 	}
 	return ids
+}
+
+func TestInvertedIndexSearchEquivalenceAndVerifyPlan(t *testing.T) {
+	inheritFalse := false
+	tree := &Topology{
+		Verify: &VerifySpec{Steps: []VerifyStep{{Name: "root", Argv: []string{"go", "test"}}}},
+		Nodes: []Node{
+			{
+				ID: "engine", Name: "架构引擎", Summary: "核心索引与检索",
+				Verify: &VerifySpec{Steps: []VerifyStep{{Name: "engine-check", Argv: []string{"go", "vet"}}}},
+				Anchors: []Anchor{{Path: "internal/topology/*.go", Symbols: []string{"Index.Query"}}},
+				Children: []Node{
+					{
+						ID: "lookup", Name: "反查器", Summary: "支持中英文、路径、符号与单字检索",
+						Verify: &VerifySpec{InheritRoot: &inheritFalse, Steps: []VerifyStep{{Name: "local-only", Argv: []string{"go", "test", "./lookup"}}}},
+						Anchors: []Anchor{{Path: "internal/topology/index_lookup.go", Symbols: []string{"Index.search", "bigramKey"}}},
+					},
+					{
+						ID: "cache", Name: "Cache", Summary: "Singleflight cache for roots",
+						Anchors: []Anchor{{Path: "internal/topology/index_cache.go", Symbols: []string{"IndexCache.Load"}}},
+					},
+				},
+			},
+			{
+				ID: "alpha", Name: "Alpha X", Summary: "Single character Z marker",
+				Anchors: []Anchor{{Path: "pkg/x/a.go", Symbols: []string{"DoZ"}}},
+			},
+		},
+	}
+	idx := NewIndex(tree)
+	bruteForce := func(query string) []indexHit {
+		terms := strings.Fields(strings.ToLower(query))
+		if len(terms) == 0 {
+			return nil
+		}
+		slices.Sort(terms)
+		terms = slices.Compact(terms)
+		var hits []indexHit
+		for ord := range idx.nodes {
+			if hit, ok := idx.scoreNode(ord, terms); ok {
+				hits = append(hits, hit)
+			}
+		}
+		return hits
+	}
+	queries := []string{
+		"",
+		"x",
+		"z",
+		"引",
+		"检索",
+		"架构 索引",
+		"lookup index_lookup.go",
+		"internal/topology/*.go",
+		"Index.search bigramKey",
+		"singleflight cache",
+		"CACHE",
+		"notfound",
+		"a b c d e",
+		"lookup lookup",
+		"doz",
+	}
+	for _, q := range queries {
+		got := idx.search(q)
+		want := bruteForce(q)
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("search(%q) mismatch:\ngot  = %+v\nwant = %+v", q, got, want)
+		}
+	}
+	// Verify O(depth) resolveVerifyPlan matches ResolveTaskVerifyPlan for every node, including inherit_root: false.
+	for _, id := range []string{"engine", "lookup", "cache", "alpha"} {
+		wantPlan, wantErr := tree.ResolveTaskVerifyPlan([]string{id})
+		gotPlan, gotErr := idx.resolveVerifyPlan(idx.position(id))
+		if (gotErr != nil) != (wantErr != nil) || !reflect.DeepEqual(gotPlan, wantPlan) {
+			t.Fatalf("resolveVerifyPlan(%q) = (%+v, %v), want (%+v, %v)", id, gotPlan, gotErr, wantPlan, wantErr)
+		}
+	}
 }

@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -183,65 +182,83 @@ type round struct {
 }
 
 type task struct {
+	mu                sync.Mutex
 	Snapshot
-	permissionMode string
-	model          string
-	thoughtLevel   string
-	mode           string
-	configOptions  map[string]string
-	systemPrompt   string
-	maxTurns       int
-	key            string
-	current        *round
-	events         ring
-	actions        []action
-	activeTools    []action
-	workspace      *worktree.Workspace
-	contract       *topology.Contract
-	report         *gate.Report
-	receipt        *gate.Receipt
-	verification   *gate.Report
-	reviewCancel   context.CancelFunc
-	conflict       *worktree.MergeResult
-	submission     *Submission
-	submittedTree  string
-	busy           bool
+	permissionMode    string
+	model             string
+	thoughtLevel      string
+	mode              string
+	configOptions     map[string]string
+	systemPrompt      string
+	maxTurns          int
+	key               string
+	current           *round
+	events            ring
+	actions           []action
+	activeTools       []action
+	workspace         *worktree.Workspace
+	contract          *topology.Contract
+	report            *gate.Report
+	receipt           *gate.Receipt
+	verification      *gate.Report
+	reviewCancel      context.CancelFunc
+	conflict          *worktree.MergeResult
+	submission        *Submission
+	submittedTree     string
+	busy              bool
+	snapshotSaved     bool
+	savedSystemPrompt string
+	savedContract     *topology.Contract
 }
 
+// Lock order (never invert): Manager.mu -> task.mu -> Manager.signalMu.
 type Manager struct {
-	mu              sync.Mutex
-	executor        Executor
-	tasks           map[string]*task
-	workdirs        map[string]map[*task]struct{}
-	changed         chan struct{}
-	history         *os.File
-	historyErr      error
-	closing         bool
-	workers         sync.WaitGroup
-	git             worktree.Git
-	verifyLogs      string
-	completed       uint64
-	workerURL       string
-	workerBin       string
-	topologyIndex   topology.IndexCache
-	committedTrees  commitTopologyCache
-	committedDebt   commitDebtCache
-	topologySources sourceCache
+	mu               sync.Mutex
+	signalMu         sync.Mutex
+	executor         Executor
+	tasks            map[string]*task
+	workdirs         map[string]map[*task]struct{}
+	changed          chan struct{}
+	doneChanged      chan struct{}
+	historyCh        chan historyRecord
+	historyDone      chan struct{}
+	historyCloseOnce sync.Once
+	closing          bool
+	workers          sync.WaitGroup
+	git              worktree.Git
+	verifyLogs       string
+	completed        uint64
+	workerURL        string
+	workerBin        string
+	topologyIndex    topology.IndexCache
+	committedTrees   commitTopologyCache
+	committedDebt    commitDebtCache
+	topologySources  sourceCache
 }
 
 func New(executor Executor, historyPath, dataDir string) (*Manager, error) {
 	if dataDir == "" {
 		dataDir = filepath.Join(os.TempDir(), "cc-gateway")
 	}
-	m := &Manager{executor: executor, tasks: make(map[string]*task),
-		workdirs: make(map[string]map[*task]struct{}), changed: make(chan struct{}),
-		verifyLogs: filepath.Join(dataDir, "verify-logs")}
+	m := &Manager{
+		executor:    executor,
+		tasks:       make(map[string]*task),
+		workdirs:    make(map[string]map[*task]struct{}),
+		changed:     make(chan struct{}),
+		doneChanged: make(chan struct{}),
+		verifyLogs:  filepath.Join(dataDir, "verify-logs"),
+	}
 	if historyPath != "" {
 		if err := m.loadHistory(historyPath); err != nil {
 			return nil, err
 		}
 	}
 	return m, nil
+}
+
+// ConfigureWorktreeDir sets an optional base directory for isolated Git worktrees.
+func (m *Manager) ConfigureWorktreeDir(dir string) {
+	m.git.WorktreeDir = strings.TrimSpace(dir)
 }
 
 func workdirKey(path string) string {
@@ -390,19 +407,20 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (Snapshot, error)
 		defer m.workers.Done()
 	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if m.closing {
+		m.mu.Unlock()
 		if t.workspace != nil {
-			m.mu.Unlock()
 			cleanErr := m.git.Cleanup(context.WithoutCancel(ctx), *t.workspace, true)
-			m.mu.Lock()
 			return Snapshot{}, errors.Join(errors.New("gateway is shutting down"), cleanErr)
 		}
 		return Snapshot{}, errors.New("gateway is shutting down")
 	}
 	m.tasks[t.ID] = t
-	m.begin(t, req.Prompt, Queued)
-	return t.snapshot(), nil
+	t.mu.Lock()
+	snap := m.beginLocked(t, req.Prompt, Queued)
+	t.mu.Unlock()
+	m.mu.Unlock()
+	return snap, nil
 }
 
 func (m *Manager) find(id string) (*task, error) {
@@ -436,6 +454,10 @@ func (m *Manager) ContinueWithOptions(id string, req ContinueRequest) (Snapshot,
 	if err != nil {
 		return Snapshot{}, err
 	}
+	limit, err := turns(req.MaxTurns)
+	if err != nil {
+		return Snapshot{}, err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closing {
@@ -445,6 +467,8 @@ func (m *Manager) ContinueWithOptions(id string, req ContinueRequest) (Snapshot,
 	if err != nil {
 		return Snapshot{}, err
 	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	if t.Status.Active() {
 		return Snapshot{}, errors.New("task is still running; use interrupt: true to interrupt or redirect it")
 	}
@@ -453,10 +477,6 @@ func (m *Manager) ContinueWithOptions(id string, req ContinueRequest) (Snapshot,
 	}
 	if t.busy || t.Cleaned || t.PRStatus == "merged" {
 		return Snapshot{}, errors.New("task worktree is busy, cleaned up, or already merged")
-	}
-	limit, err := turns(req.MaxTurns)
-	if err != nil {
-		return Snapshot{}, err
 	}
 	if t.Isolated {
 		t.PRStatus, t.report, t.conflict = "unmerged", nil, nil
@@ -480,11 +500,11 @@ func (m *Manager) ContinueWithOptions(id string, req ContinueRequest) (Snapshot,
 		maps.Copy(t.configOptions, configOptions)
 	}
 	t.maxTurns = limit
-	m.begin(t, req.Prompt, Running)
-	return t.snapshot(), nil
+	return m.beginLocked(t, req.Prompt, Running), nil
 }
 
-func (m *Manager) begin(t *task, prompt string, status Status) {
+// beginLocked starts a new round for t. Caller must hold m.mu and t.mu.
+func (m *Manager) beginLocked(t *task, prompt string, status Status) Snapshot {
 	// Older tasks may have an empty or interactive permission mode.
 	if t.permissionMode == "" || t.permissionMode == "default" {
 		t.permissionMode = "auto"
@@ -503,8 +523,14 @@ func (m *Manager) begin(t *task, prompt string, status Status) {
 	t.ConcurrentNodeTasks = nil
 	if t.NodeID != "" {
 		for _, other := range m.tasks {
-			if other != t && other.Status.Active() && slices.ContainsFunc(t.NodeIDs, func(id string) bool { return slices.Contains(other.NodeIDs, id) }) &&
-				workdirKey(other.RepoRoot) == workdirKey(t.RepoRoot) {
+			if other == t || workdirKey(other.RepoRoot) != workdirKey(t.RepoRoot) ||
+				!slices.ContainsFunc(t.NodeIDs, func(id string) bool { return slices.Contains(other.NodeIDs, id) }) {
+				continue
+			}
+			other.mu.Lock()
+			active := other.Status.Active()
+			other.mu.Unlock()
+			if active {
 				t.ConcurrentNodeTasks = append(t.ConcurrentNodeTasks, other.ID)
 			}
 		}
@@ -518,10 +544,15 @@ func (m *Manager) begin(t *task, prompt string, status Status) {
 	t.Concurrent = len(peers) > 0
 	if t.Concurrent {
 		for peer := range peers {
+			if peer == t {
+				continue
+			}
+			peer.mu.Lock()
 			if !peer.Concurrent {
 				peer.Concurrent = true
-				m.transition(peer, "Another task is active in this working directory")
+				m.transitionLocked(peer, "Another task is active in this working directory")
 			}
+			peer.mu.Unlock()
 		}
 	} else {
 		peers = make(map[*task]struct{})
@@ -532,7 +563,7 @@ func (m *Manager) begin(t *task, prompt string, status Status) {
 	if t.Concurrent {
 		message += " (working directory is shared)"
 	}
-	m.transition(t, message)
+	m.transitionLocked(t, message)
 	dir := t.Workdir
 	if t.workspace != nil {
 		dir = t.workspace.RunDir
@@ -548,33 +579,35 @@ func (m *Manager) begin(t *task, prompt string, status Status) {
 		r.workerToken = rand.Text()
 		req.WorkerURL, req.WorkerID, req.WorkerBin, req.WorkerToken = m.workerURL, t.ID, m.workerBin, r.workerToken
 	}
+	snap := t.snapshot()
 	m.workers.Go(func() { m.execute(ctx, t, r, req) })
+	return snap
 }
 
 func (m *Manager) execute(ctx context.Context, t *task, r *round, req runner.Request) {
 	defer r.cancel()
-	m.mu.Lock()
+	t.mu.Lock()
 	if t.Status == Queued && !r.interrupted {
 		t.Status, t.Phase, t.StartedAt = Running, "thinking", time.Now()
-		m.transition(t, "running")
+		m.transitionLocked(t, "running")
 	}
-	m.mu.Unlock()
+	t.mu.Unlock()
 
 	var err error
 	if ctx.Err() == nil {
 		err = m.executor.Run(ctx, req, func(e runner.Event) { m.onEvent(t, r, e) })
 	}
-	m.mu.Lock()
+	t.mu.Lock()
 	r.cancel()
 	r.workerToken = ""
 	submitDone := r.submitDone
-	m.mu.Unlock()
+	t.mu.Unlock()
 	if submitDone != nil {
 		<-submitDone
 	}
-	m.mu.Lock()
+	t.mu.Lock()
 	submittedTree := t.submittedTree
-	m.mu.Unlock()
+	t.mu.Unlock()
 	var stale bool
 	if submittedTree != "" {
 		checkCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
@@ -583,7 +616,7 @@ func (m *Manager) execute(ctx context.Context, t *task, r *round, req runner.Req
 	}
 
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	t.mu.Lock()
 	if stale && t.submittedTree == submittedTree {
 		t.invalidateSubmission()
 	}
@@ -611,22 +644,24 @@ func (m *Manager) execute(ctx context.Context, t *task, r *round, req runner.Req
 	if t.Error != "" {
 		message += ": " + t.Error
 	}
-	m.transition(t, message)
+	m.transitionLocked(t, message)
 	r.final = t.waitResult(false)
 	m.completed++
 	r.finished = m.completed
 	if r.redirect != "" && t.SessionID != "" && !m.closing {
 		t.maxTurns = 0
-		m.begin(t, r.redirect, Running)
-		started := t.snapshot()
+		started := m.beginLocked(t, r.redirect, Running)
 		r.redirected = &started
 	}
 	close(r.done)
+	m.broadcastDone()
+	t.mu.Unlock()
+	m.mu.Unlock()
 }
 
 func (m *Manager) onEvent(t *task, r *round, e runner.Event) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	if e.ReadPath != "" {
 		if r.readPaths == nil {
 			r.readPaths = make(map[string]struct{})
@@ -693,14 +728,14 @@ func (m *Manager) onEvent(t *task, r *round, e runner.Event) {
 			t.Phase, t.CurrentTool = "tool_use", t.activeTools[n-1].label
 		}
 	}
-	m.record(t, Event{Kind: e.Kind, Summary: e.Summary, Tool: e.Tool, Failed: e.Failed}, e.Kind == runner.Session || e.Kind == runner.Result)
+	m.recordLocked(t, Event{Kind: e.Kind, Summary: e.Summary, Tool: e.Tool, Failed: e.Failed}, e.Kind == runner.Session || e.Kind == runner.Result)
 }
 
-func (m *Manager) transition(t *task, message string) {
-	m.record(t, Event{Kind: "status", Summary: message}, true)
+func (m *Manager) transitionLocked(t *task, message string) {
+	m.recordLocked(t, Event{Kind: "status", Summary: message}, true)
 }
 
-func (m *Manager) record(t *task, event Event, saveSnapshot bool) {
+func (m *Manager) recordLocked(t *task, event Event, saveSnapshot bool) {
 	t.Revision++
 	event.Sequence, event.Round, event.Time = t.Revision, t.Round, time.Now()
 	t.events.add(event)
@@ -709,37 +744,63 @@ func (m *Manager) record(t *task, event Event, saveSnapshot bool) {
 }
 
 func (m *Manager) broadcast() {
+	m.signalMu.Lock()
 	close(m.changed)
 	m.changed = make(chan struct{})
+	m.signalMu.Unlock()
 }
 
-const WaitTaskLimit = 32
+func (m *Manager) broadcastDone() {
+	m.signalMu.Lock()
+	close(m.doneChanged)
+	m.doneChanged = make(chan struct{})
+	m.signalMu.Unlock()
+}
+
+func (m *Manager) doneChanges() <-chan struct{} {
+	m.signalMu.Lock()
+	defer m.signalMu.Unlock()
+	return m.doneChanged
+}
+
+const WaitTaskLimit = 256
 
 func (m *Manager) Wait(ctx context.Context, ids []string, timeout time.Duration) (WaitResult, error) {
 	if len(ids) == 0 || len(ids) > WaitTaskLimit {
 		return WaitResult{}, fmt.Errorf("task_ids must contain 1 to %d task IDs", WaitTaskLimit)
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	single := len(ids) == 1
 	tasks := make([]*task, 0, len(ids))
-	rounds := make(map[*task]*round, len(ids))
+	seen := make(map[*task]struct{}, len(ids))
+	m.mu.Lock()
 	for _, id := range ids {
 		t, err := m.find(id)
 		if err != nil {
+			m.mu.Unlock()
 			if single {
 				return WaitResult{}, err
 			}
 			return WaitResult{}, fmt.Errorf("task %q: %w", id, err)
 		}
-		if single && !t.Status.Active() {
-			return t.waitResult(false), nil
-		}
-		if _, duplicate := rounds[t]; duplicate {
+		if _, duplicate := seen[t]; duplicate {
+			m.mu.Unlock()
 			return WaitResult{}, errors.New("task_ids contains a duplicate ID")
 		}
+		seen[t] = struct{}{}
 		tasks = append(tasks, t)
+	}
+	m.mu.Unlock()
+
+	rounds := make(map[*task]*round, len(tasks))
+	for _, t := range tasks {
+		t.mu.Lock()
+		if single && !t.Status.Active() {
+			res := t.waitResult(false)
+			t.mu.Unlock()
+			return res, nil
+		}
 		rounds[t] = t.current
+		t.mu.Unlock()
 	}
 	var deadline <-chan time.Time
 	timedOut := timeout <= 0
@@ -749,10 +810,12 @@ func (m *Manager) Wait(ctx context.Context, ids []string, timeout time.Duration)
 		deadline = timer.C
 	}
 	for {
+		doneCh := m.doneChanges()
 		var completed, active WaitResult
 		var first uint64
 		others := make([]WaitTask, 0, len(tasks))
 		for _, t := range tasks {
+			t.mu.Lock()
 			view := t.waitResult(false)
 			var finished uint64
 			if r := rounds[t]; r != nil {
@@ -774,9 +837,11 @@ func (m *Manager) Wait(ctx context.Context, ids []string, timeout time.Duration)
 					completed, first = view, finished
 				}
 			} else if timedOut && active.ID == "" {
-				active = t.waitResult(true)
+				active = view
+				active.TimedOut = true
 			}
 			others = append(others, WaitTask{ID: t.ID, Status: view.Status, Phase: view.Phase, CurrentTool: view.CurrentTool})
+			t.mu.Unlock()
 		}
 		out := completed
 		if out.ID == "" && timedOut {
@@ -786,17 +851,13 @@ func (m *Manager) Wait(ctx context.Context, ids []string, timeout time.Duration)
 			out.OtherTasks = slices.DeleteFunc(others, func(task WaitTask) bool { return task.ID == out.ID })
 			return out, nil
 		}
-		changed := m.changed
-		m.mu.Unlock()
 		select {
 		case <-ctx.Done():
-			m.mu.Lock()
 			return WaitResult{}, ctx.Err()
 		case <-deadline:
 			timedOut = true
-		case <-changed:
+		case <-doneCh:
 		}
-		m.mu.Lock()
 	}
 }
 
@@ -842,14 +903,17 @@ func (m *Manager) Interrupt(ctx context.Context, id, redirect string) (Snapshot,
 		m.mu.Unlock()
 		return Snapshot{}, err
 	}
+	t.mu.Lock()
 	if m.closing || !t.Status.Active() || t.current.interrupted {
+		t.mu.Unlock()
 		m.mu.Unlock()
 		return Snapshot{}, errors.New("task is not available to interrupt")
 	}
 	r := t.current
 	r.interrupted, r.redirect = true, redirect
-	m.transition(t, "interruption requested")
+	m.transitionLocked(t, "interruption requested")
 	r.cancel()
+	t.mu.Unlock()
 	m.mu.Unlock()
 	select {
 	case <-ctx.Done():
@@ -864,10 +928,16 @@ func (m *Manager) Interrupt(ctx context.Context, id, redirect string) (Snapshot,
 
 func (m *Manager) List() []Snapshot {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	out := make([]Snapshot, 0, len(m.tasks))
+	list := make([]*task, 0, len(m.tasks))
 	for _, t := range m.tasks {
+		list = append(list, t)
+	}
+	m.mu.Unlock()
+	out := make([]Snapshot, 0, len(list))
+	for _, t := range list {
+		t.mu.Lock()
 		out = append(out, t.snapshot())
+		t.mu.Unlock()
 	}
 	slices.SortFunc(out, func(a, b Snapshot) int {
 		if order := b.CreatedAt.Compare(a.CreatedAt); order != 0 {
@@ -880,19 +950,21 @@ func (m *Manager) List() []Snapshot {
 
 func (m *Manager) Inspect(id string, tail int) (Inspection, error) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	t, err := m.find(id)
+	m.mu.Unlock()
 	if err != nil {
 		return Inspection{}, err
 	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	return Inspection{Task: t.snapshot(), Events: t.events.tail(max(0, tail)), Contract: t.contract, Gate: t.report.Clone(), Verification: t.verification.Clone(), Conflict: t.conflict.Clone()}, nil
 }
 
 // Changes returns a broadcast channel closed on the next update. Subscribe
 // before reading a snapshot so an update cannot fall between both operations.
 func (m *Manager) Changes() <-chan struct{} {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	m.signalMu.Lock()
+	defer m.signalMu.Unlock()
 	return m.changed
 }
 
@@ -900,6 +972,7 @@ func (m *Manager) Close() {
 	m.mu.Lock()
 	m.closing = true
 	for _, t := range m.tasks {
+		t.mu.Lock()
 		if t.reviewCancel != nil {
 			t.reviewCancel()
 		}
@@ -907,15 +980,9 @@ func (m *Manager) Close() {
 			t.current.interrupted = true
 			t.current.cancel()
 		}
+		t.mu.Unlock()
 	}
 	m.mu.Unlock()
 	m.workers.Wait()
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.history != nil {
-		if err := m.history.Close(); err != nil {
-			slog.Error("close history", "error", err)
-		}
-		m.history = nil
-	}
+	m.closeHistory()
 }

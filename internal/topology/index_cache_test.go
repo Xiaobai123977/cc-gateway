@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -17,7 +19,7 @@ func TestTopologyIndexCacheMetadataInvalidation(test *testing.T) {
 	}
 	writeIndexTestFile(test, root, DirJSONFile, `{"nodes":[{"id":"alpha","name":"Alpha"}]}`)
 	first := loadIndexForTest(test, &cache, root)
-	if first.ByID["alpha"] == nil || loadIndexForTest(test, &cache, root+string(os.PathSeparator)+".") != first {
+	if first.Node("alpha") == nil || loadIndexForTest(test, &cache, root+string(os.PathSeparator)+".") != first {
 		test.Fatal("unchanged metadata should reuse the index")
 	}
 	filename := filepath.Join(root, DirJSONFile)
@@ -31,7 +33,7 @@ func TestTopologyIndexCacheMetadataInvalidation(test *testing.T) {
 		test.Fatal(err)
 	}
 	second := loadIndexForTest(test, &cache, root)
-	if second == first || second.ByID["bravo"] == nil || second.ByID["alpha"] != nil {
+	if second == first || second.Node("bravo") == nil || second.Node("alpha") != nil {
 		test.Fatal("modTime change did not invalidate the index")
 	}
 	writeIndexTestFile(test, root, DirJSONFile, "")
@@ -149,5 +151,92 @@ func writeIndexTestFile(test *testing.T, root, name, content string) {
 	}
 	if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0600); err != nil {
 		test.Fatal(err)
+	}
+}
+
+func TestIndexCacheConcurrent(t *testing.T) {
+	rootA, rootB := t.TempDir(), t.TempDir()
+	writeIndexTestFile(t, rootA, DirJSONFile, `{"nodes":[{"id":"a","name":"A"}]}`)
+	writeIndexTestFile(t, rootB, DirJSONFile, `{"nodes":[{"id":"b","name":"B"}]}`)
+	absA, err := filepath.Abs(rootA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	absB, err := filepath.Abs(rootB)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var buildsA, buildsB atomic.Int32
+	startedA := make(chan struct{})
+	startedB := make(chan struct{})
+	release := make(chan struct{})
+
+	cache := IndexCache{
+		onBuild: func(root string) {
+			switch root {
+			case absA:
+				if buildsA.Add(1) == 1 {
+					close(startedA)
+					<-release
+				}
+			case absB:
+				if buildsB.Add(1) == 1 {
+					close(startedB)
+					<-release
+				}
+			}
+		},
+	}
+
+	const perRoot = 12
+	resultsA := make([]*Index, perRoot)
+	resultsB := make([]*Index, perRoot)
+	errs := make(chan error, perRoot*2)
+	var wg sync.WaitGroup
+	for i := range perRoot {
+		wg.Go(func() {
+			idx, err := cache.Load(rootA)
+			resultsA[i] = idx
+			errs <- err
+		})
+		wg.Go(func() {
+			idx, err := cache.Load(rootB)
+			resultsB[i] = idx
+			errs <- err
+		})
+	}
+
+	// Both roots MUST enter build concurrently; a global lock across builds would deadlock here.
+	deadline := time.After(5 * time.Second)
+	select {
+	case <-startedA:
+	case <-deadline:
+		t.Fatal("rootA did not start building")
+	}
+	select {
+	case <-startedB:
+	case <-deadline:
+		close(release)
+		t.Fatal("rootB was blocked while rootA was building")
+	}
+	close(release)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if buildsA.Load() != 1 || buildsB.Load() != 1 {
+		t.Fatalf("expected singleflight builds (1, 1), got (%d, %d)", buildsA.Load(), buildsB.Load())
+	}
+	for i := range perRoot {
+		if resultsA[i] == nil || resultsA[i] != resultsA[0] || resultsA[i].Node("a") == nil {
+			t.Fatalf("rootA result %d did not share the built index", i)
+		}
+		if resultsB[i] == nil || resultsB[i] != resultsB[0] || resultsB[i].Node("b") == nil {
+			t.Fatalf("rootB result %d did not share the built index", i)
+		}
 	}
 }

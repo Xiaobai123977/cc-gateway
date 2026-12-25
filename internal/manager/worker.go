@@ -49,13 +49,11 @@ func (m *Manager) ConfigureWorker(url, bin string) {
 	m.workerURL, m.workerBin = url, bin
 }
 
-func (m *Manager) workerTask(id, token string) (*task, error) {
-	t := m.tasks[id]
-	if t == nil || t.current == nil || t.Status != Running || t.current.ctx.Err() != nil || m.closing ||
-		token == "" || token != t.current.workerToken {
-		return nil, ErrWorkerAccess
-	}
-	return t, nil
+// workerTaskValid checks whether t is running with the matching worker token.
+// Caller must hold m.mu and t.mu.
+func (m *Manager) workerTaskValid(t *task, token string) bool {
+	return t != nil && t.current != nil && t.Status == Running && t.current.ctx.Err() == nil && !m.closing &&
+		token != "" && token == t.current.workerToken
 }
 
 var ErrWorkerAccess = errors.New("worker credentials are invalid or the round has ended")
@@ -69,12 +67,19 @@ func (t *task) invalidateSubmission() {
 
 func (m *Manager) SubmitWorker(ctx context.Context, id, token string) (gate.Report, *Submission, error) {
 	m.mu.Lock()
-	t, err := m.workerTask(id, token)
-	if err != nil {
+	t := m.tasks[id]
+	if t == nil || m.closing {
 		m.mu.Unlock()
-		return gate.Report{}, nil, err
+		return gate.Report{}, nil, ErrWorkerAccess
+	}
+	t.mu.Lock()
+	if !m.workerTaskValid(t, token) {
+		t.mu.Unlock()
+		m.mu.Unlock()
+		return gate.Report{}, nil, ErrWorkerAccess
 	}
 	if t.busy {
+		t.mu.Unlock()
 		m.mu.Unlock()
 		return gate.Report{}, nil, errors.New("a worker submission is already running")
 	}
@@ -86,12 +91,14 @@ func (m *Manager) SubmitWorker(ctx context.Context, id, token string) (gate.Repo
 	r.submitDone = done
 	ctx, cancel := context.WithCancel(ctx)
 	t.reviewCancel = cancel
+	t.mu.Unlock()
 	m.mu.Unlock()
 	defer close(done)
 	defer m.finishReview(t)
 	stop := context.AfterFunc(r.ctx, cancel)
 	defer stop()
 
+	var err error
 	var diff worktree.Diff
 	var report gate.Report
 	if t.workspace != nil {
@@ -135,9 +142,11 @@ func (m *Manager) SubmitWorker(ctx context.Context, id, token string) (gate.Repo
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	t.verification = nil
-	if _, access := m.workerTask(id, token); access != nil {
-		return report, nil, access
+	if !m.workerTaskValid(t, token) {
+		return report, nil, ErrWorkerAccess
 	}
 	t.report, t.conflict, t.PRStatus = report.Clone(), diff.Conflict, reviewStatus(report)
 	if err != nil || submission == nil {
@@ -145,12 +154,12 @@ func (m *Manager) SubmitWorker(ctx context.Context, id, token string) (gate.Repo
 		if t.receipt != nil && t.receipt.TreeHash == report.TreeHash && report.VerifyStatus == "failed" {
 			t.receipt = nil
 		}
-		m.transition(t, "worker submission: "+t.PRStatus)
+		m.transitionLocked(t, "worker submission: "+t.PRStatus)
 		return report, nil, err
 	}
 	t.Submitted, t.submission, t.submittedTree = true, submission, submittedTree
 	t.receipt = report.Receipt(diff.BaseHead)
 	t.PRStatus = "submitted"
-	m.transition(t, "worker submission: "+t.PRStatus)
+	m.transitionLocked(t, "worker submission: "+t.PRStatus)
 	return report, submission.clone(), nil
 }

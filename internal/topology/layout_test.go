@@ -74,7 +74,7 @@ func TestDirectoryTopologyIndexAndContract(t *testing.T) {
 	idx := loadIndexForTest(t, &cache, root)
 	tree := idx.Tree()
 	if idx.Stats().ShardCount != 3 || idx.Stats().Layout != "directory" || tree.SourceFile("first") != a ||
-		!slices.Equal(tree.SubtreeShards("a"), []string{a, nested}) || idx.ByID["a"].Children[1].ID != "second" {
+		!slices.Equal(tree.SubtreeShards("a"), []string{a, nested}) || idx.Node("a").Children[1].ID != "second" {
 		t.Fatalf("unexpected topology: %+v", idx.Stats())
 	}
 	q := runIndexQuery(t, idx, QueryOptions{Mode: "lookup", Symbol: "First"}, nil, nil)
@@ -98,14 +98,14 @@ func TestDirectoryTopologyIndexAndContract(t *testing.T) {
 		t.Fatalf("contract shard guidance: %+v, %v", contract, err)
 	}
 	layoutFile(t, root, nested, `{"parent":"a","nodes":[{"id":"second","name":"Edited"}]}`)
-	if next := loadIndexForTest(t, &cache, root); next == idx || next.ByID["second"].Name != "Edited" {
+	if next := loadIndexForTest(t, &cache, root); next == idx || next.Node("second").Name != "Edited" {
 		t.Fatal("shard edit did not invalidate cache")
 	}
 	next := loadIndexForTest(t, &cache, root)
 	if err := os.Remove(filepath.Join(root, b)); err != nil {
 		t.Fatal(err)
 	}
-	if removed := loadIndexForTest(t, &cache, root); removed == next || removed.ByID["other"] != nil || removed.Stats().ShardCount != 2 {
+	if removed := loadIndexForTest(t, &cache, root); removed == next || removed.Node("other") != nil || removed.Stats().ShardCount != 2 {
 		t.Fatal("shard removal did not invalidate cache")
 	}
 }
@@ -188,17 +188,20 @@ func TestDirectoryTopologyLimits(t *testing.T) {
 	if _, err := ReadSource(tooMany); err == nil || !strings.Contains(err.Error(), "shards") {
 		t.Fatalf("shard count: %v", err)
 	}
-	const a = LeavesDir + "/a.json"
-	const b = LeavesDir + "/b.json"
-	files := []string{DirJSONFile, a, b}
+	files := []string{DirJSONFile}
 	large := make([]byte, SizeLimit)
-	s := layoutTestSource{files: files, data: map[string][]byte{
-		DirJSONFile: []byte(`{"nodes":[]}`), a: large, b: large,
-	}}
+	data := map[string][]byte{DirJSONFile: []byte(`{"nodes":[]}`)}
+	count := TotalSizeLimit/SizeLimit + 1
+	for i := range count {
+		name := fmt.Sprintf("%s/large-%02d.json", LeavesDir, i)
+		files = append(files, name)
+		data[name] = large
+	}
+	s := layoutTestSource{files: files, data: data}
 	if _, err := ReadSource(s); err == nil || !strings.Contains(err.Error(), "directory topology exceeds") {
 		t.Fatalf("total size: %v", err)
 	}
-	s.data[a] = make([]byte, SizeLimit+1)
+	s.data[files[1]] = make([]byte, SizeLimit+1)
 	if _, err := ReadSource(s); err == nil || !strings.Contains(err.Error(), "size limit") {
 		t.Fatalf("per-file size: %v", err)
 	}

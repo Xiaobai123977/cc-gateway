@@ -156,7 +156,7 @@ func (g *Git) PrepareMerge(ctx context.Context, w Workspace, base, taskTree, mes
 		c.MergedTree = MergedTree{Hash: taskTree, Commit: line(data)}
 	default:
 		var conflict *MergeResult
-		c.MergedTree, c.remove, conflict, err = mergeCandidate(ctx, w, base, target, message)
+		c.MergedTree, c.remove, conflict, err = g.mergeCandidate(ctx, w, base, target, message)
 		if err != nil || conflict != nil {
 			return MergeCandidate{}, conflict, err
 		}
@@ -164,7 +164,7 @@ func (g *Git) PrepareMerge(ctx context.Context, w Workspace, base, taskTree, mes
 	// When the base advanced, even a fast-forward-shaped candidate must be
 	// tested in a fresh checkout of the combined commit.
 	if base != w.BaseCommit && c.Dir == "" {
-		c.Dir, c.remove, err = candidateCheckout(ctx, w, c.Commit)
+		c.Dir, c.remove, err = g.candidateCheckout(ctx, w, c.Commit)
 		if err != nil {
 			return MergeCandidate{}, nil, err
 		}
@@ -289,10 +289,14 @@ func publishRef(ctx context.Context, w Workspace, c MergeCandidate, baseDir stri
 	return nil
 }
 
-func candidateCheckout(ctx context.Context, w Workspace, ref string) (string, func() error, error) {
+func (g *Git) candidateCheckout(ctx context.Context, w Workspace, ref string) (string, func() error, error) {
 	mutation, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 	defer cancel()
-	dir, err := os.MkdirTemp("", "cc-gateway-candidate-")
+	baseDir, err := g.worktreeBaseDir()
+	if err != nil {
+		return "", nil, err
+	}
+	dir, err := os.MkdirTemp(baseDir, "cc-gateway-candidate-")
 	if err != nil {
 		return "", nil, err
 	}
@@ -316,8 +320,8 @@ func candidateCheckout(ctx context.Context, w Workspace, ref string) (string, fu
 	return dir, remove, nil
 }
 
-func mergeCandidate(ctx context.Context, w Workspace, base, target, message string) (MergedTree, func() error, *MergeResult, error) {
-	dir, remove, err := candidateCheckout(ctx, w, base)
+func (g *Git) mergeCandidate(ctx context.Context, w Workspace, base, target, message string) (MergedTree, func() error, *MergeResult, error) {
+	dir, remove, err := g.candidateCheckout(ctx, w, base)
 	if err != nil {
 		return MergedTree{}, nil, nil, err
 	}

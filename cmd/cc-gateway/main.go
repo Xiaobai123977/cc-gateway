@@ -44,6 +44,7 @@ func run(ctx context.Context, args []string) error {
 	mode := flags.String("mode", "", "optional default ACP session mode")
 	history := flags.String("history", "", "optional local JSONL history file")
 	dataDir := flags.String("data-dir", "", "override the daemon data directory")
+	worktreeDir := flags.String("worktree-dir", "", "optional base directory for isolated Git worktrees (overrides CC_GATEWAY_WORKTREE_DIR)")
 	cacheKeepalive := flags.Int64("cache-keepalive-sec", int64(mcp.DefaultCacheKeepalive/time.Second), "return from wait after this many seconds to refresh the model cache (0 disables)")
 	noTray := flags.Bool("no-tray", false, "run in the terminal without the tray icon")
 	silent := flags.Bool("silent", false, "skip opening the dashboard when the tray starts")
@@ -79,7 +80,7 @@ func run(ctx context.Context, args []string) error {
 	}
 	options := serviceOptions{
 		addr: *addr, agent: *agent, model: *model, thoughtLevel: *thoughtLevel, mode: *mode,
-		history: *history, dataDir: dir,
+		history: *history, dataDir: dir, worktreeDir: *worktreeDir,
 		cacheKeepalive: time.Duration(*cacheKeepalive) * time.Second,
 		desktop:        desktop, openDashboard: *open,
 	}

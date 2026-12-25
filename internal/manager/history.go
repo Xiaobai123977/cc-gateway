@@ -35,6 +35,8 @@ type historyRecord struct {
 	SubmittedTree  string                `json:"submitted_tree,omitempty"`
 }
 
+const historyQueueCapacity = 4096
+
 func (m *Manager) loadHistory(path string) error {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
@@ -48,14 +50,21 @@ func (m *Manager) loadHistory(path string) error {
 		f.Close()
 		return fmt.Errorf("seek to end of history: %w", err)
 	}
-	m.history = f
+	ch := make(chan historyRecord, historyQueueCapacity)
+	done := make(chan struct{})
+	m.historyCh = ch
+	m.historyDone = done
+	go m.runHistoryWriter(f, ch, done)
 	for _, t := range m.tasks {
+		t.snapshotSaved = true
+		t.savedSystemPrompt = t.systemPrompt
+		t.savedContract = t.contract
 		if t.Status.Active() {
 			t.invalidateSubmission()
 			t.Status, t.Phase, t.CurrentTool = Failed, "", ""
 			t.FinishedAt = time.Now()
 			t.Error = "Gateway exited before this round finished"
-			m.transition(t, t.Error)
+			m.transitionLocked(t, t.Error)
 		}
 	}
 	return nil
@@ -97,10 +106,16 @@ func (m *Manager) replayHistory(f *os.File) error {
 			if t.submittedTree == "" {
 				t.invalidateSubmission()
 			}
-			t.permissionMode, t.maxTurns, t.systemPrompt = record.PermissionMode, record.MaxTurns, record.SystemPrompt
+			t.permissionMode, t.maxTurns = record.PermissionMode, record.MaxTurns
+			if record.SystemPrompt != "" {
+				t.systemPrompt = record.SystemPrompt
+			}
 			t.model, t.thoughtLevel, t.mode, t.configOptions = record.Model, record.ThoughtLevel, record.Mode, maps.Clone(record.ConfigOptions)
 			t.key = workdirKey(t.Workdir)
-			t.workspace, t.contract, t.report, t.conflict = record.Workspace, record.Contract, record.Report, record.Conflict
+			t.workspace, t.report, t.conflict = record.Workspace, record.Report, record.Conflict
+			if record.Contract != nil {
+				t.contract = record.Contract
+			}
 			if t.workspace != nil {
 				t.key = workdirKey(t.workspace.RunDir)
 			}
@@ -110,33 +125,73 @@ func (m *Manager) replayHistory(f *os.File) error {
 	}
 }
 
+// persist enqueues a history record for asynchronous disk writing. Caller must hold t.mu.
 func (m *Manager) persist(t *task, event Event, saveSnapshot bool) {
-	if m.history == nil {
+	if m.historyCh == nil {
 		return
 	}
 	record := historyRecord{ID: t.ID, Event: event}
 	if saveSnapshot {
 		s := t.snapshot()
 		record.Task = &s
-		record.PermissionMode, record.MaxTurns, record.SystemPrompt = t.permissionMode, t.maxTurns, t.systemPrompt
+		record.PermissionMode, record.MaxTurns = t.permissionMode, t.maxTurns
+		if !t.snapshotSaved || t.systemPrompt != t.savedSystemPrompt {
+			record.SystemPrompt = t.systemPrompt
+			t.savedSystemPrompt = t.systemPrompt
+		}
+		if !t.snapshotSaved || t.contract != t.savedContract {
+			record.Contract = t.contract
+			t.savedContract = t.contract
+		}
+		t.snapshotSaved = true
 		record.Model, record.ThoughtLevel, record.Mode, record.ConfigOptions = t.model, t.thoughtLevel, t.mode, maps.Clone(t.configOptions)
-		record.Workspace, record.Contract, record.Report, record.Conflict = t.workspace, t.contract, t.report, t.conflict
-		record.Submission, record.SubmittedTree = t.submission, t.submittedTree
+		record.Workspace = t.workspace
+		record.Report, record.Conflict = t.report.Clone(), t.conflict.Clone()
+		record.Submission, record.SubmittedTree = t.submission.clone(), t.submittedTree
 	}
-	if err := m.writeHistory(record); err != nil {
-		slog.Error("write history", "error", err)
+	m.historyCh <- record
+}
+
+func (m *Manager) runHistoryWriter(f *os.File, ch <-chan historyRecord, done chan<- struct{}) {
+	defer close(done)
+	bw := bufio.NewWriterSize(f, 64<<10)
+	enc := json.NewEncoder(bw)
+	var writeErr error
+	for record := range ch {
+		if writeErr != nil {
+			continue
+		}
+		if err := enc.Encode(record); err != nil {
+			writeErr = fmt.Errorf("write task history: %w", err)
+			slog.Error("write history", "error", writeErr)
+			_ = f.Close()
+			f = nil
+			continue
+		}
+		if len(ch) == 0 {
+			if err := bw.Flush(); err != nil {
+				writeErr = fmt.Errorf("write task history: %w", err)
+				slog.Error("write history", "error", writeErr)
+				_ = f.Close()
+				f = nil
+			}
+		}
+	}
+	if f != nil {
+		if err := bw.Flush(); err != nil {
+			slog.Error("flush history", "error", err)
+		}
+		if err := f.Close(); err != nil {
+			slog.Error("close history", "error", err)
+		}
 	}
 }
 
-func (m *Manager) writeHistory(record historyRecord) error {
-	if m.historyErr != nil || m.history == nil {
-		return m.historyErr
-	}
-	if err := json.NewEncoder(m.history).Encode(record); err != nil {
-		m.historyErr = fmt.Errorf("write task history: %w", err)
-		_ = m.history.Close()
-		m.history = nil
-		return m.historyErr
-	}
-	return nil
+func (m *Manager) closeHistory() {
+	m.historyCloseOnce.Do(func() {
+		if m.historyCh != nil {
+			close(m.historyCh)
+			<-m.historyDone
+		}
+	})
 }

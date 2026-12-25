@@ -7,22 +7,38 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 )
 
 type taskTree struct {
 	root     string
+	repoRoot string
 	git      bool
 	excluded []string
 }
 
+func (m *Manager) gitRepoRoot(ctx context.Context, checkoutRoot string) string {
+	if main, err := m.git.MainRoot(ctx, checkoutRoot); err == nil {
+		return main
+	}
+	if resolved, err := filepath.EvalSymlinks(checkoutRoot); err == nil {
+		return resolved
+	}
+	return checkoutRoot
+}
+
 func (m *Manager) reviewTree(ctx context.Context, t *task) taskTree {
 	if w := t.workspace; w != nil {
-		return taskTree{root: w.Path, git: true, excluded: w.LinkedPaths}
+		repoRoot := t.RepoRoot
+		if repoRoot == "" {
+			repoRoot = w.Root
+		}
+		return taskTree{root: w.Path, repoRoot: repoRoot, git: true, excluded: w.LinkedPaths}
 	}
 	if root, err := m.git.CheckoutRoot(ctx, t.Workdir); err == nil {
-		return taskTree{root: root, git: true}
+		return taskTree{root: root, repoRoot: m.gitRepoRoot(ctx, root), git: true}
 	}
-	return taskTree{root: t.Workdir}
+	return taskTree{root: t.Workdir, repoRoot: t.Workdir}
 }
 
 func (m *Manager) checkReviewTree(ctx context.Context, tree taskTree, want string) error {
