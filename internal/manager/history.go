@@ -7,32 +7,26 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"maps"
 	"os"
 	"time"
 
 	"cc-gateway/internal/gate"
-	"cc-gateway/internal/topology"
 	"cc-gateway/internal/worktree"
 )
 
 type historyRecord struct {
-	ID             string                `json:"task_id"`
-	Event          Event                 `json:"event"`
-	Task           *Snapshot             `json:"task,omitempty"`
-	PermissionMode string                `json:"permission_mode,omitempty"`
-	Model          string                `json:"model,omitempty"`
-	ThoughtLevel   string                `json:"thought_level,omitempty"`
-	Mode           string                `json:"mode,omitempty"`
-	ConfigOptions  map[string]string     `json:"config_options,omitempty"`
-	MaxTurns       int                   `json:"max_turns,omitempty"`
-	SystemPrompt   string                `json:"system_prompt,omitempty"`
-	Workspace      *worktree.Workspace   `json:"workspace,omitempty"`
-	Contract       *topology.Contract    `json:"contract,omitempty"`
-	Report         *gate.Report          `json:"gate_report,omitempty"`
-	Conflict       *worktree.MergeResult `json:"conflict,omitempty"`
-	Submission     *Submission           `json:"worker_submission,omitempty"`
-	SubmittedTree  string                `json:"submitted_tree,omitempty"`
+	ID            string                `json:"task_id"`
+	Event         Event                 `json:"event"`
+	Task          *Snapshot             `json:"task,omitempty"`
+	Model         string                `json:"model,omitempty"`
+	ThoughtLevel  string                `json:"thought_level,omitempty"`
+	Mode          string                `json:"mode,omitempty"`
+	MaxTurns      int                   `json:"max_turns,omitempty"`
+	Workspace     *worktree.Workspace   `json:"workspace,omitempty"`
+	Report        *gate.Report          `json:"gate_report,omitempty"`
+	Conflict      *worktree.MergeResult `json:"conflict,omitempty"`
+	Submission    *Submission           `json:"worker_submission,omitempty"`
+	SubmittedTree string                `json:"submitted_tree,omitempty"`
 }
 
 const historyQueueCapacity = 4096
@@ -56,9 +50,6 @@ func (m *Manager) loadHistory(path string) error {
 	m.historyDone = done
 	go m.runHistoryWriter(f, ch, done)
 	for _, t := range m.tasks {
-		t.snapshotSaved = true
-		t.savedSystemPrompt = t.systemPrompt
-		t.savedContract = t.contract
 		if t.Status.Active() {
 			t.invalidateSubmission()
 			t.Status, t.Phase, t.CurrentTool = Failed, "", ""
@@ -99,23 +90,14 @@ func (m *Manager) replayHistory(f *os.File) error {
 		}
 		if record.Task != nil {
 			t.Snapshot = *record.Task
-			if len(t.NodeIDs) == 0 && t.NodeID != "" {
-				t.NodeIDs = []string{t.NodeID}
-			}
 			t.submission, t.submittedTree = record.Submission, record.SubmittedTree
 			if t.submittedTree == "" {
 				t.invalidateSubmission()
 			}
-			t.permissionMode, t.maxTurns = record.PermissionMode, record.MaxTurns
-			if record.SystemPrompt != "" {
-				t.systemPrompt = record.SystemPrompt
-			}
-			t.model, t.thoughtLevel, t.mode, t.configOptions = record.Model, record.ThoughtLevel, record.Mode, maps.Clone(record.ConfigOptions)
+			t.maxTurns = record.MaxTurns
+			t.model, t.thoughtLevel, t.mode = record.Model, record.ThoughtLevel, record.Mode
 			t.key = workdirKey(t.Workdir)
 			t.workspace, t.report, t.conflict = record.Workspace, record.Report, record.Conflict
-			if record.Contract != nil {
-				t.contract = record.Contract
-			}
 			if t.workspace != nil {
 				t.key = workdirKey(t.workspace.RunDir)
 			}
@@ -134,17 +116,8 @@ func (m *Manager) persist(t *task, event Event, saveSnapshot bool) {
 	if saveSnapshot {
 		s := t.snapshot()
 		record.Task = &s
-		record.PermissionMode, record.MaxTurns = t.permissionMode, t.maxTurns
-		if !t.snapshotSaved || t.systemPrompt != t.savedSystemPrompt {
-			record.SystemPrompt = t.systemPrompt
-			t.savedSystemPrompt = t.systemPrompt
-		}
-		if !t.snapshotSaved || t.contract != t.savedContract {
-			record.Contract = t.contract
-			t.savedContract = t.contract
-		}
-		t.snapshotSaved = true
-		record.Model, record.ThoughtLevel, record.Mode, record.ConfigOptions = t.model, t.thoughtLevel, t.mode, maps.Clone(t.configOptions)
+		record.MaxTurns = t.maxTurns
+		record.Model, record.ThoughtLevel, record.Mode = t.model, t.thoughtLevel, t.mode
 		record.Workspace = t.workspace
 		record.Report, record.Conflict = t.report.Clone(), t.conflict.Clone()
 		record.Submission, record.SubmittedTree = t.submission.clone(), t.submittedTree

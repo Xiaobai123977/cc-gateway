@@ -62,11 +62,6 @@ func TestReadTopologyReadsImmutableShardsAndRejectsLinks(t *testing.T) {
 	if data, err := source.ReadFile(shard); err != nil || string(data) != "{}" {
 		t.Fatalf("historical shard: %q %v", data, err)
 	}
-	for _, name := range []string{topology.Dir, shard, topology.DirProbeJSONFile} {
-		if err := link(Workspace{Repo: repo, Path: t.TempDir()}, name); err == nil {
-			t.Fatalf("allowed topology link: %s", name)
-		}
-	}
 	object := git("rev-parse", "HEAD:"+shard)
 	git("update-index", "--add", "--cacheinfo", "120000,"+object+","+topology.LeavesDir+"/link.json")
 	git("commit", "-m", "symlink entry")
@@ -113,7 +108,7 @@ func TestMergeFallbackGitAuthor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w, err := engine.Create(ctx, repo, "1234567890abcdef", nil)
+	w, err := engine.Create(ctx, repo, "1234567890abcdef")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,10 +126,9 @@ func TestMergeFallbackGitAuthor(t *testing.T) {
 	task := git("-C", w.Path, "rev-parse", "HEAD")
 	message := "Merge test\n\nCc-Gateway-Handled-Warning: reviewed"
 	candidate, conflict, err := engine.PrepareMerge(ctx, w, w.BaseCommit, git("-C", w.Path, "rev-parse", "HEAD^{tree}"), message, true)
-	if err != nil || conflict != nil || !samePath(candidate.Dir, w.Path) {
+	if err != nil || conflict != nil {
 		t.Fatalf("fast-path candidate: %+v, %+v, %v", candidate, conflict, err)
 	}
-	t.Cleanup(func() { _ = candidate.Close() })
 	result, err := engine.PublishMerge(ctx, w, candidate)
 	if err != nil || result.Status != "merged" {
 		t.Fatalf("merge: %+v, %v", result, err)
@@ -211,7 +205,7 @@ func TestMergeUnoccupiedBranchWithoutCandidateWorktree(t *testing.T) {
 	base := git("rev-parse", "HEAD")
 	git("branch", "release")
 	g := &Git{}
-	w, err := g.Create(ctx, Repo{Root: root, BaseBranch: "release"}, "1234567890abcdef", nil)
+	w, err := g.Create(ctx, Repo{Root: root, BaseBranch: "release"}, "1234567890abcdef")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,10 +222,9 @@ func TestMergeUnoccupiedBranchWithoutCandidateWorktree(t *testing.T) {
 	}
 	checkouts := git("worktree", "list", "--porcelain")
 	candidate, conflict, err := g.PrepareMerge(ctx, w, base, git("-C", w.Path, "rev-parse", "HEAD^{tree}"), "", true)
-	if err != nil || conflict != nil || !samePath(candidate.Dir, w.Path) || git("worktree", "list", "--porcelain") != checkouts {
+	if err != nil || conflict != nil || git("worktree", "list", "--porcelain") != checkouts {
 		t.Fatalf("fast-path candidate: %+v, %+v, %v", candidate, conflict, err)
 	}
-	t.Cleanup(func() { _ = candidate.Close() })
 	result, err := g.PublishMerge(ctx, w, candidate)
 	if err != nil || result.Status != "merged" || git("rev-parse", "release") != result.Commit ||
 		git("rev-parse", "HEAD") != base || git("worktree", "list", "--porcelain") != checkouts {
@@ -248,7 +241,7 @@ func cleanupFixture(t *testing.T, ignore string) (*Git, Workspace) {
 	cleanupGit(t, root, "add", "-A")
 	cleanupGit(t, root, "commit", "-m", "base")
 	g := &Git{}
-	w, err := g.Create(t.Context(), Repo{Root: root, BaseBranch: "main"}, "0123456789abcdef", nil)
+	w, err := g.Create(t.Context(), Repo{Root: root, BaseBranch: "main"}, "0123456789abcdef")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -399,7 +392,7 @@ func TestCustomWorktreeDirAndEnv(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		w, err := g.Create(ctx, repo, "fedcba9876543210", nil)
+		w, err := g.Create(ctx, repo, "fedcba9876543210")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -418,7 +411,7 @@ func TestCustomWorktreeDirAndEnv(t *testing.T) {
 		}
 	})
 
-	t.Run("env", func(t *testing.T) {
+	t.Run("env and zero-checkout merge-tree", func(t *testing.T) {
 		envDir := filepath.Join(t.TempDir(), "env-worktrees")
 		t.Setenv("CC_GATEWAY_WORKTREE_DIR", envDir)
 		g := &Git{}
@@ -426,7 +419,7 @@ func TestCustomWorktreeDirAndEnv(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		w, err := g.Create(ctx, repo, "abcdef0123456789", nil)
+		w, err := g.Create(ctx, repo, "abcdef0123456789")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -442,7 +435,7 @@ func TestCustomWorktreeDirAndEnv(t *testing.T) {
 		if !within(resolvedBase, w.Path) {
 			t.Fatalf("worktree %q not created under env dir %q", w.Path, resolvedBase)
 		}
-		// Advance base so PrepareMerge creates a detached candidate checkout under envDir.
+		// Advance base so PrepareMerge exercises zero-checkout git merge-tree --write-tree.
 		writeCleanupFile(t, root, "other.txt", "advance\n")
 		cleanupGit(t, root, "add", "-A")
 		cleanupGit(t, root, "commit", "-m", "advance")
@@ -452,17 +445,61 @@ func TestCustomWorktreeDirAndEnv(t *testing.T) {
 		if err := g.CommitSnapshot(ctx, w, "task"); err != nil {
 			t.Fatal(err)
 		}
+		checkoutsBefore := cleanupGit(t, root, "worktree", "list", "--porcelain")
 		candidate, conflict, err := g.PrepareMerge(ctx, w, base, cleanupGit(t, w.Path, "rev-parse", "HEAD^{tree}"), "merge", true)
-		if err != nil || conflict != nil {
-			t.Fatalf("prepare merge: %+v, %v", conflict, err)
+		if err != nil || conflict != nil || candidate.Commit == "" || candidate.Hash == "" {
+			t.Fatalf("prepare merge: %+v, %+v, %v", candidate, conflict, err)
 		}
-		defer func() { _ = candidate.Close() }()
-		resolvedCandidate, err := filepath.EvalSymlinks(candidate.Dir)
-		if err != nil {
-			t.Fatal(err)
+		if got := cleanupGit(t, root, "worktree", "list", "--porcelain"); got != checkoutsBefore {
+			t.Fatalf("PrepareMerge created a temporary worktree on disk:\nbefore: %s\nafter: %s", checkoutsBefore, got)
 		}
-		if !within(resolvedBase, resolvedCandidate) {
-			t.Fatalf("candidate checkout %q not created under env dir %q", resolvedCandidate, resolvedBase)
+		res, err := g.PublishMerge(ctx, w, candidate)
+		if err != nil || res.Status != "merged" {
+			t.Fatalf("publish merge: %+v, %v", res, err)
+		}
+		if got := cleanupGit(t, root, "show", "HEAD:other.txt"); got != "advance" {
+			t.Fatalf("missing base file after merge-tree: %q", got)
+		}
+		if got := cleanupGit(t, root, "show", "HEAD:task.txt"); got != "task" {
+			t.Fatalf("missing task file after merge-tree: %q", got)
 		}
 	})
+}
+
+func TestZeroCheckoutMergeTreeConflict(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	cleanupGit(t, root, "init", "-b", "main")
+	writeCleanupFile(t, root, "shared.txt", "original\n")
+	cleanupGit(t, root, "add", "-A")
+	cleanupGit(t, root, "commit", "-m", "base")
+
+	g := &Git{}
+	repo := Repo{Root: root, BaseBranch: "main"}
+	w, err := g.Create(ctx, repo, "1122334455667788")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = g.Cleanup(context.Background(), w, true) })
+
+	writeCleanupFile(t, root, "shared.txt", "main change\n")
+	cleanupGit(t, root, "commit", "-am", "main edit")
+	base := cleanupGit(t, root, "rev-parse", "HEAD")
+
+	writeCleanupFile(t, w.Path, "shared.txt", "task change\n")
+	if err := g.CommitSnapshot(ctx, w, "task edit"); err != nil {
+		t.Fatal(err)
+	}
+	checkoutsBefore := cleanupGit(t, root, "worktree", "list", "--porcelain")
+	_, conflict, err := g.PrepareMerge(ctx, w, base, cleanupGit(t, w.Path, "rev-parse", "HEAD^{tree}"), "merge", true)
+	if err != nil {
+		t.Fatalf("unexpected error on conflict: %v", err)
+	}
+	if conflict == nil || conflict.Status != "conflict" || !slices.Equal(conflict.ConflictingFiles, []string{"shared.txt"}) ||
+		!strings.Contains(conflict.ConflictSummary, "CONFLICT") {
+		t.Fatalf("unexpected conflict result: %+v", conflict)
+	}
+	if got := cleanupGit(t, root, "worktree", "list", "--porcelain"); got != checkoutsBefore {
+		t.Fatalf("conflict path created a temporary worktree on disk")
+	}
 }

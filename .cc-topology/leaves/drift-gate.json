@@ -3,54 +3,38 @@
   "nodes": [
     {
       "id": "drift-gate-gate-model",
-      "name": "gate/model.go 告警与报告模型",
+      "name": "gate/model.go 报告与发现模型",
       "kind": "symbol",
       "code_anchors": [
         {
           "path": "internal/gate/model.go",
           "symbols": [
+            "Finding",
             "Report",
-            "Warning",
-            "Receipt",
-            "StepResult"
+            "CoverageReport",
+            "Report.UpdateStatus",
+            "Report.AddConflict",
+            "Report.AddTopologyError"
           ]
         }
       ]
     },
     {
       "id": "drift-gate-gate-review",
-      "name": "gate/check.go 变更审查与锚点校验",
+      "name": "gate/check.go 聚焦 Diff 审查与责任放行",
       "kind": "symbol",
       "code_anchors": [
         {
           "path": "internal/gate/check.go",
           "symbols": [
-            "ReviewTopology",
-            "Report.AddConflict",
-            "Report.ReviewFinalDebt",
-            "Report.CheckFinalTopology"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "drift-gate-gate-verify",
-      "name": "gate/verify.go 验收计划执行",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/gate/verify.go",
-          "symbols": [
-            "RunVerification",
-            "PlanHash",
-            "LogPath"
+            "ReviewDiff"
           ]
         }
       ]
     },
     {
       "id": "drift-gate-warning-preview",
-      "name": "告警预览上限",
+      "name": "诊断预览上限",
       "kind": "symbol",
       "code_anchors": [
         {
@@ -69,7 +53,7 @@
       "to": "git-worktree-worktree-diff",
       "layer": "control",
       "direction": "roundtrip",
-      "label": "获取完整变更集"
+      "label": "获取本次 Diff 与快照文件列表"
     },
     {
       "id": "drift-gate->topology-engine@data#44",
@@ -77,14 +61,7 @@
       "to": "topology-engine-topo-diagnostics",
       "layer": "data",
       "direction": "roundtrip",
-      "label": "校验候选拓扑和代码锚点"
-    },
-    {
-      "from": "drift-gate-gate-verify",
-      "to": "subprocess-process-tree",
-      "layer": "control",
-      "direction": "roundtrip",
-      "label": "执行验收步骤并管理子进程树"
+      "label": "校验候选拓扑结构"
     },
     {
       "id": "drift-gate-gate-review->drift-gate-gate-quality@control",
@@ -92,21 +69,14 @@
       "to": "drift-gate-gate-quality",
       "layer": "control",
       "direction": "roundtrip",
-      "label": "检查候选拓扑结构与硬阻断项"
+      "label": "检查候选拓扑是否缺失或非法"
     },
     {
       "from": "drift-gate-gate-review",
       "to": "drift-gate-gate-coverage",
       "layer": "data",
       "direction": "oneway",
-      "label": "比较候选树与基准的客观债务"
-    },
-    {
-      "from": "drift-gate-gate-verify",
-      "to": "subprocess-utf8-clip",
-      "layer": "control",
-      "direction": "oneway",
-      "label": "按 UTF-8 字节裁剪输出"
+      "label": "匹配路径归属并套用 probe.json 责任放行"
     }
   ]
 }

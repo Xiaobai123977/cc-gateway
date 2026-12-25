@@ -81,6 +81,16 @@ func (g *Git) OpenCommitTree(ctx context.Context, repo Repo, oid string) (*Commi
 
 func (t *CommitTree) Files() []string { return append([]string(nil), t.names...) }
 
+func (t *CommitTree) RegularFiles() []string {
+	out := make([]string, 0, len(t.names))
+	for _, name := range t.names {
+		if t.files[name].mode.IsRegular() {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
 func (t *CommitTree) ListDir(prefix string) ([]string, error) {
 	if _, exists := t.files[prefix]; exists {
 		return nil, fmt.Errorf("%s must be a directory without symlinks", prefix)

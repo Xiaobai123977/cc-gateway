@@ -16,21 +16,21 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-func TestReviewWarningPreview(t *testing.T) {
-	items := []gate.Warning{{ID: "failed", Code: "verify_failed", Status: "open", Message: strings.Repeat("failure ", 200)}}
+func TestReviewFindingPreview(t *testing.T) {
+	items := []gate.Finding{{ID: "first", Kind: "unowned_file", Path: "a.go", Message: strings.Repeat("failure ", 200), PassNote: strings.Repeat("note ", 200)}}
 	for index := range 500 {
-		items = append(items, gate.Warning{ID: fmt.Sprint(index), Code: "topology_quality", Status: "open", Target: "unowned_file:fixture"})
+		items = append(items, gate.Finding{ID: fmt.Sprint(index), Kind: "unowned_file", Path: "fixture.go"})
 	}
-	preview := warningsForMCP(items)
-	if len(preview) != gate.WarningPreviewLimit || preview[0].ID != "failed" || len(preview[0].Summary) > 350 || preview[1].ID != "0" {
+	preview := findingPreview(items)
+	if len(preview) != gate.WarningPreviewLimit || preview[0].ID != "first" || len(preview[0].Message) > 350 || len(preview[0].PassNote) > 350 || preview[1].ID != "0" {
 		t.Fatalf("unbounded or reordered preview: %+v", preview)
 	}
-	if items[0].ID != "failed" || items[len(items)-1].ID != "499" {
+	if items[0].ID != "first" || items[len(items)-1].ID != "499" {
 		t.Fatal("creating a preview mutated the report")
 	}
 }
 
-func TestMergeCleanupResult(t *testing.T) {
+func TestMergeCleanupAndAbandonResult(t *testing.T) {
 	ctx := t.Context()
 	dir := t.TempDir()
 	git := func(args ...string) {
@@ -66,12 +66,15 @@ func TestMergeCleanupResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer client.Close()
+
 	for _, tc := range []struct {
 		name       string
 		agentCache bool
+		abandon    bool
 	}{
-		{"cleaned", false},
-		{"cleaned with agent cache", true},
+		{"cleaned", false, false},
+		{"cleaned with agent cache", true, false},
+		{"abandon discards dirty worktree", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			task, err := worker(ctx, tasks, WorkerArgs{Workdir: dir, Prompt: "fixture", Isolate: true})
@@ -94,7 +97,12 @@ func TestMergeCleanupResult(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			result, err := client.CallTool(ctx, &sdk.CallToolParams{Name: "merge", Arguments: mergeArgs{ID: task.ID}})
+			if tc.abandon {
+				if err := os.WriteFile(filepath.Join(task.WorktreePath, "uncommitted.txt"), []byte("discard me"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			result, err := client.CallTool(ctx, &sdk.CallToolParams{Name: "merge", Arguments: mergeArgs{ID: task.ID, Abandon: tc.abandon}})
 			if err != nil || result.IsError {
 				t.Fatalf("merge tool: %+v, %v", result, err)
 			}
@@ -110,7 +118,11 @@ func TestMergeCleanupResult(t *testing.T) {
 			if err := json.Unmarshal(raw, &payload); err != nil {
 				t.Fatal(err)
 			}
-			if payload.Status != "merged" || !payload.Cleaned || payload.CleanupError != nil {
+			wantStatus := "merged"
+			if tc.abandon {
+				wantStatus = "abandoned"
+			}
+			if payload.Status != wantStatus || !payload.Cleaned || payload.CleanupError != nil {
 				t.Fatalf("unexpected merge result: %s", raw)
 			}
 		})

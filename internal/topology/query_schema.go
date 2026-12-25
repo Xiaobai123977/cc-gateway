@@ -7,8 +7,9 @@ func QuerySchema() QueryResult {
 }
 
 const querySchema = `{
-  "format":"All four use DisallowUnknownFields. ? optional. Untyped = string.",
-  "worker submit":"No arguments.",
+  "format":"All four JSON documents use DisallowUnknownFields. ? optional. Untyped = string.",
+  "mcp_tools":["topology","worker","wait","merge"],
+  "worker submit":"No arguments. Checks only the current diff and .cc-topology/probe.json ledger.",
   "layout": {
     "directory": {
       "root": ".cc-topology/topology.json",
@@ -17,28 +18,26 @@ const querySchema = `{
       "probes": ".cc-topology/probe.json"
     }
   },
-  "topology.json":"nodes:node[],edges?:edge[],verify?:verify,auxiliary_paths?:glob[]",
+  "topology.json":"nodes:node[],edges?:edge[],auxiliary_paths?:glob[]",
   "leaves/*.json":"parent:skeleton ID,nodes:node[],edges?:edge[]",
   "dependencies.json":"dependencies:dependency[]",
-  "probe.json":"nodes:{ID:probe}",
-  "node":"id,name,kind?,summary?,description?,constraints?:string[],meta?:object(entry?:bool),verify?:verify,code_anchors?:anchor[],children?:node[]",
+  "probe.json":"nodes?:{ID:probe},checks?:check[],passes?:{target_or_path:pass}",
+  "node":"id,name,kind?,summary?,description?,constraints?:string[],meta?:object,code_anchors?:anchor[],children?:node[]",
   "edge":{"fields":"from,to:ID|external,id?,label?,response?,description?,meta?:object","layer":"string?=default","direction":["oneway","roundtrip"]},
-  "anchor":"path:relative glob,symbols?:string[],note?",
-  "verify":"steps:step[] (max 24),inherit_root?:bool=true",
-  "step":"name,command xor argv:string[],workdir_rel?:repo-relative,timeout_sec?:1..3600=60,required?:bool=true",
+  "anchor":"path:relative glob (multiple modules may share a file),symbols?:string[],note?",
   "dependency":{"fields":"id,name,kind,version?,note?,phase?,probeability?,platforms?:string[],optional?:bool,manifest?:path,consumers?:ID[]","kind":["runtime","native_lib","library","cli","service","env"],"phase":["runtime","build","dev","both"],"probeability":["local","platform_only","external_required","mock_only"]},
   "probe":{"status":["probed","unprobeable"],"note":"nonblank"},
+  "check":{"name":"nonblank","status":["passed","failed","untested"],"note?":"concise command/result summary"},
+  "pass":{"kind?":"unowned_file|missing_anchor_file|missing_dep_manifest","note":"nonblank responsibility rationale"},
   "coverage":{
-    "quadrant":["all","dead_unowned","dead_owned","unowned_active","healthy"],
-    "debt":["unowned_file","unreachable_file","overlapping_owner","missing_anchor_file","missing_anchor_symbol","missing_dep_manifest"],
-    "gate":"Ownership, overlapping claims, missing anchor files or manifests, and confirmed Go symbol misses can block submit/merge. Unreachable files and non-Go symbol misses are advisory ledger findings.",
-    "dead_owned":"Owned, unreachable. Roots: Go main, *.sh/*.ps1/*.html, __main__.py/main.py/manage.py/main.rs/lib.rs/build.rs, auxiliary_paths, meta.entry=true, external edges (outbound or roundtrip).",
-    "exclude":"Tests (including *_test.go), .cc-topology/**, dirs .git/vendor/node_modules/test/tests/__tests__/testdata/examples/fixtures. Anchors still checked."
+    "findings":["unowned_file","missing_anchor_file","missing_dep_manifest"],
+    "gate":"Language-agnostic diff check. For any finding, either fix it or record a nonblank pass entry in .cc-topology/probe.json under passes[target] or passes[path].",
+    "exclude":"Tests (including *_test.go), .cc-topology/**, dirs .git/vendor/node_modules/test/tests/__tests__/testdata/examples/fixtures."
   },
   "example": {
-    "topology.json":{"nodes":[{"id":"app","name":"App","children":[{"id":"cli","name":"CLI"}]}],"verify":{"steps":[{"name":"Test","argv":["go","test"]}]},"auxiliary_paths":["go.mod"]},
+    "topology.json":{"nodes":[{"id":"app","name":"App","children":[{"id":"cli","name":"CLI"}]}],"auxiliary_paths":["go.mod"]},
     "leaves/cli.json":{"parent":"cli","nodes":[{"id":"main","name":"Main","code_anchors":[{"path":"main.go"}]}],"edges":[{"from":"external","to":"main"}]},
     "dependencies.json":{"dependencies":[{"id":"go","kind":"cli","name":"Go","consumers":["main"]}]},
-    "probe.json":{"nodes":{"main":{"status":"probed","note":"Ran CLI"}}}
+    "probe.json":{"nodes":{"main":{"status":"probed","note":"Ran CLI"}},"checks":[{"name":"unit tests","status":"passed","note":"go test ./..."}],"passes":{"legacy.txt":{"kind":"unowned_file","note":"Temporary migration file owned by release team"}}}
   }
 }`

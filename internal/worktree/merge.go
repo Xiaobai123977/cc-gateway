@@ -2,6 +2,7 @@ package worktree
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -9,9 +10,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"cc-gateway/internal/textutil"
 )
 
 func (w Workspace) Check(ctx context.Context) error {
@@ -38,24 +42,22 @@ func (w Workspace) head(ctx context.Context, withTree bool) (commit, tree string
 	return "", "", nil
 }
 
+// WorktreeTree returns the current HEAD commit and tree hash of a task worktree.
+func (g *Git) WorktreeTree(ctx context.Context, w Workspace) (commit, tree string, err error) {
+	return w.head(ctx, true)
+}
+
 // CommitSnapshot records the task checkout before publishing a merge.
 func (g *Git) CommitSnapshot(ctx context.Context, w Workspace, message string) error {
 	if err := w.Check(ctx); err != nil {
 		return err
 	}
-	if err := stageSnapshot(ctx, w.Path, "", w.LinkedPaths); err != nil {
+	if err := stageSnapshot(ctx, w.Path, ""); err != nil {
 		return err
 	}
 	staged, err := run(ctx, w.Path, "", "diff", "--cached", "--name-only", "-z", "--")
 	if err != nil || len(staged) == 0 {
 		return err
-	}
-	for _, name := range fields(staged) {
-		for _, link := range w.LinkedPaths {
-			if linkedChange(name, link) {
-				return fmt.Errorf("linked path %q is staged; unstage it before merging", name)
-			}
-		}
 	}
 	if message == "" {
 		message = "cc-gateway: task " + w.ID
@@ -87,24 +89,15 @@ func runWithIdentity(ctx context.Context, dir string, args ...string) ([]byte, e
 	return run(ctx, dir, "", append(config, args...)...)
 }
 
-var ErrMergeChanged = errors.New("base branch or task tree changed during verification; retry merge")
+var ErrMergeChanged = errors.New("base branch or task tree changed during merge; retry merge")
 
 type MergeCandidate struct {
 	MergedTree
 	base, target, taskTree string
-	remove                 func() error
 }
 
-// Close reclaims any detached checkout used to verify the candidate.
-func (c MergeCandidate) Close() error {
-	if c.remove != nil {
-		return c.remove()
-	}
-	return nil
-}
-
-// PrepareMerge fixes the input trees before running any verification. A submit
-// can use a synthetic task commit, without staging or moving the worker branch.
+// PrepareMerge builds a merge commit purely in the Git object database using
+// `git merge-tree --write-tree` with zero disk checkout.
 func (g *Git) PrepareMerge(ctx context.Context, w Workspace, base, taskTree, message string, committed bool) (MergeCandidate, *MergeResult, error) {
 	head, tree, err := func() (string, string, error) {
 		unlock := g.Lock(w.Repo)
@@ -155,24 +148,92 @@ func (g *Git) PrepareMerge(ctx context.Context, w Workspace, base, taskTree, mes
 		}
 		c.MergedTree = MergedTree{Hash: taskTree, Commit: line(data)}
 	default:
-		var conflict *MergeResult
-		c.MergedTree, c.remove, conflict, err = g.mergeCandidate(ctx, w, base, target, message)
+		mergedHash, conflict, err := g.mergeTree(ctx, w.Root, base, target)
 		if err != nil || conflict != nil {
 			return MergeCandidate{}, conflict, err
 		}
-	}
-	// When the base advanced, even a fast-forward-shaped candidate must be
-	// tested in a fresh checkout of the combined commit.
-	if base != w.BaseCommit && c.Dir == "" {
-		c.Dir, c.remove, err = g.candidateCheckout(ctx, w, c.Commit)
+		data, err := runWithIdentity(ctx, w.Root, "commit-tree", mergedHash, "-p", base, "-p", target, "-m", message)
 		if err != nil {
 			return MergeCandidate{}, nil, err
 		}
-	}
-	if c.Dir == "" {
-		c.Dir = w.Path
+		c.MergedTree = MergedTree{Hash: mergedHash, Commit: line(data)}
 	}
 	return c, nil, nil
+}
+
+// mergeTree runs `git merge-tree --write-tree --name-only -z <base> <target>`
+// in the object database without creating any temporary worktree.
+func (g *Git) mergeTree(ctx context.Context, root, base, target string) (string, *MergeResult, error) {
+	cmd := command(ctx, root, "", "merge-tree", "--write-tree", "--name-only", "-z", base, target)
+	var stderr capped
+	stderr.limit = 2000
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err == nil {
+		first, _, _ := bytes.Cut(out, []byte{0})
+		treeHash := strings.TrimSpace(string(first))
+		if len(treeHash) != 40 || strings.Trim(treeHash, "0123456789abcdef") != "" {
+			return "", nil, fmt.Errorf("unexpected git merge-tree output: %q", treeHash)
+		}
+		return treeHash, nil, nil
+	}
+	if ctx.Err() != nil {
+		return "", nil, ctx.Err()
+	}
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		return "", nil, fmt.Errorf("git merge-tree: %w: %s", err, strings.TrimSpace(stderr.data.String()))
+	}
+	conflicting, summary := parseMergeTreeConflict(out)
+	if len(conflicting) == 0 && summary == "" {
+		return "", nil, fmt.Errorf("git merge-tree failed without conflict details: %s", strings.TrimSpace(stderr.data.String()))
+	}
+	return "", &MergeResult{
+		Status:           "conflict",
+		ConflictingFiles: conflicting,
+		ConflictSummary:  summary,
+	}, nil
+}
+
+func parseMergeTreeConflict(data []byte) ([]string, string) {
+	parts := strings.Split(string(data), "\x00")
+	if len(parts) < 2 {
+		return nil, ""
+	}
+	// Format of `git merge-tree --write-tree --name-only -z`:
+	//   [0]: tree OID
+	//   [1..sep-1]: conflicting file paths
+	//   [sep]: "" (empty record separating file list from informational messages)
+	//   [sep+1..]: repeated (<numPaths>, <path1>..<pathN>, <conflictType>, <message>)
+	var files []string
+	sep := 1
+	for sep < len(parts) && parts[sep] != "" {
+		files = append(files, parts[sep])
+		sep++
+	}
+	slices.Sort(files)
+	files = slices.Compact(files)
+
+	var messages []string
+	for i := sep + 1; i < len(parts); {
+		if parts[i] == "" {
+			break
+		}
+		n, err := strconv.Atoi(parts[i])
+		if err != nil || n < 0 {
+			break
+		}
+		msgIdx := i + 1 + n + 1
+		if msgIdx >= len(parts) {
+			break
+		}
+		if msg := strings.TrimSpace(parts[msgIdx]); msg != "" {
+			messages = append(messages, msg)
+		}
+		i = msgIdx + 1
+	}
+	summary := textutil.Clip(strings.Join(messages, "\n"), 6000)
+	return files, summary
 }
 
 func (g *Git) PublishMerge(ctx context.Context, w Workspace, c MergeCandidate) (MergeResult, error) {
@@ -190,7 +251,7 @@ func (g *Git) PublishMerge(ctx context.Context, w Workspace, c MergeCandidate) (
 	if current != c.base || target != c.target || tree != c.taskTree {
 		return MergeResult{}, ErrMergeChanged
 	}
-	dirty, err := run(ctx, w.Path, "", append([]string{"status", "--porcelain=v1", "-z", "--untracked-files=all"}, exclusions(w.LinkedPaths)...)...)
+	dirty, err := run(ctx, w.Path, "", "status", "--porcelain=v1", "-z", "--untracked-files=all")
 	if err != nil {
 		return MergeResult{}, err
 	}
@@ -287,65 +348,6 @@ func publishRef(ctx context.Context, w Workspace, c MergeCandidate, baseDir stri
 		return fmt.Errorf("publish merge ref: %v %s", errors.Join(writeErr, readErr, gitErr), stderr.data.String())
 	}
 	return nil
-}
-
-func (g *Git) candidateCheckout(ctx context.Context, w Workspace, ref string) (string, func() error, error) {
-	mutation, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
-	defer cancel()
-	baseDir, err := g.worktreeBaseDir()
-	if err != nil {
-		return "", nil, err
-	}
-	dir, err := os.MkdirTemp(baseDir, "cc-gateway-candidate-")
-	if err != nil {
-		return "", nil, err
-	}
-	if _, err := run(mutation, w.Root, "", "worktree", "add", "--detach", "--", dir, ref); err != nil {
-		_ = os.Remove(dir)
-		return "", nil, err
-	}
-	remove := func() error {
-		cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-		defer stop()
-		_, err := run(cleanup, w.Root, "", "worktree", "remove", "--force", "--", dir)
-		return err
-	}
-	for _, name := range w.LinkedPaths {
-		linked := w
-		linked.Path, linked.LinkedPaths = dir, nil
-		if err := link(linked, name); err != nil {
-			return "", nil, errors.Join(err, remove())
-		}
-	}
-	return dir, remove, nil
-}
-
-func (g *Git) mergeCandidate(ctx context.Context, w Workspace, base, target, message string) (MergedTree, func() error, *MergeResult, error) {
-	dir, remove, err := g.candidateCheckout(ctx, w, base)
-	if err != nil {
-		return MergedTree{}, nil, nil, err
-	}
-	if _, err := runWithIdentity(ctx, dir, "merge", "--no-ff", "--no-commit", "--no-overwrite-ignore", "--", target); err != nil {
-		conflicts, _ := run(ctx, dir, "", "diff", "--name-only", "--diff-filter=U", "-z", "--")
-		summary, _, _ := patch(ctx, dir, "", 6000, "diff", "--cc", "--no-ext-diff", "--no-textconv", "--")
-		cleanupErr := remove()
-		if len(conflicts) == 0 || cleanupErr != nil {
-			return MergedTree{}, nil, nil, errors.Join(err, cleanupErr)
-		}
-		return MergedTree{}, nil, &MergeResult{Status: "conflict", ConflictingFiles: fields(conflicts), ConflictSummary: summary}, nil
-	}
-	if _, err := runWithIdentity(ctx, dir, "commit", "--no-edit", "-m", message); err != nil {
-		return MergedTree{}, nil, nil, errors.Join(err, remove())
-	}
-	data, err := run(ctx, dir, "", "rev-parse", "HEAD", "HEAD^{tree}")
-	if err != nil {
-		return MergedTree{}, nil, nil, errors.Join(err, remove())
-	}
-	head, tree, ok := strings.Cut(line(data), "\n")
-	if !ok {
-		return MergedTree{}, nil, nil, errors.Join(errors.New("cannot resolve merge commit and tree"), remove())
-	}
-	return MergedTree{Dir: dir, Hash: tree, Commit: strings.TrimSuffix(head, "\r")}, remove, nil, nil
 }
 
 const mergeFileLimit = 50

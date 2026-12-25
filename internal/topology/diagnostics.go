@@ -23,9 +23,6 @@ func Diagnose(t *Topology) []Diagnostic {
 	add := func(code, node, target, message string, paths ...string) {
 		out = append(out, Diagnostic{Code: code, NodeID: node, Target: target, Message: message, Paths: paths})
 	}
-	if err := t.Verify.validate(); err != nil {
-		add("invalid_verify", "", "verify", err.Error())
-	}
 	for _, name := range t.AuxiliaryPaths {
 		if _, err := CompilePath(name); err != nil {
 			add("invalid_auxiliary_path", "", name, err.Error(), name)
@@ -75,9 +72,6 @@ func Diagnose(t *Topology) []Diagnostic {
 				add("duplicate_node_id", n.ID, target, fmt.Sprintf("duplicate node id %q", n.ID))
 			}
 			seen[n.ID] = true
-			if err := n.Verify.validate(); err != nil {
-				add("invalid_verify", n.ID, target, err.Error())
-			}
 			for _, a := range n.Anchors {
 				if _, err := CompilePath(a.Path); err != nil {
 					add("invalid_anchor", n.ID, target, err.Error(), a.Path)

@@ -21,16 +21,16 @@ type TopologyQueryResult struct {
 }
 
 type CoveragePage struct {
-	Quadrant     string                  `json:"quadrant"`
-	Files        []gate.FileReachability `json:"files,omitempty"`
-	DebtCount    int                     `json:"debt_count"`
-	UnownedFiles int                     `json:"unowned_files"`
-	Total        int                     `json:"total"`
-	Gaps         []gate.DebtEntry        `json:"gaps"`
-	Quadrants    map[string]int          `json:"quadrants"`
-	Limit        int                     `json:"limit"`
-	Offset       int                     `json:"offset"`
-	NextOffset   int                     `json:"next_offset,omitempty"`
+	TotalFiles   int            `json:"total_files"`
+	OwnedFiles   int            `json:"owned_files"`
+	UnownedFiles int            `json:"unowned_files"`
+	Unowned      []string       `json:"unowned,omitempty"`
+	Total        int            `json:"total"`
+	Gaps         []gate.Finding `json:"gaps"`
+	Passed       []gate.Finding `json:"passed,omitempty"`
+	Limit        int            `json:"limit"`
+	Offset       int            `json:"offset"`
+	NextOffset   int            `json:"next_offset,omitempty"`
 }
 
 func (m *Manager) TopologyOverview(ctx context.Context, dir string) (topology.Overview, error) {
@@ -189,7 +189,7 @@ func (m *Manager) topologyOccupancy(repoRoot string) map[string]bool {
 		if !match {
 			continue
 		}
-		for _, id := range task.NodeIDs {
+		for _, id := range task.Nodes {
 			occupied[id] = true
 		}
 	}
@@ -197,65 +197,39 @@ func (m *Manager) topologyOccupancy(repoRoot string) map[string]bool {
 }
 
 func (m *Manager) topologyCoverage(ctx context.Context, target taskTree, tree *topology.Topology, options topology.QueryOptions) (*CoveragePage, error) {
-	page := &CoveragePage{Quadrant: options.Quadrant, Gaps: []gate.DebtEntry{},
-		Quadrants: map[string]int{"healthy": 0, "dead_unowned": 0, "dead_owned": 0, "unowned_active": 0},
-		Limit:     options.Limit, Offset: options.Offset}
 	files, err := m.topologyFiles(ctx, target)
 	if err != nil {
 		return nil, err
 	}
-	ledger, err := gate.ScanDebt(ctx, target.root, tree, files)
-	if err != nil {
-		return nil, err
+	probes := topology.LoadProbeDocument(target.root)
+	cov := gate.ScanCoverage(ctx, tree, probes, files)
+	page := &CoveragePage{
+		TotalFiles:   cov.TotalFiles,
+		OwnedFiles:   cov.OwnedFiles,
+		UnownedFiles: cov.UnownedFiles,
+		Total:        len(cov.Gaps),
+		Gaps:         []gate.Finding{},
+		Passed:       cov.Passed,
+		Limit:        options.Limit,
+		Offset:       options.Offset,
 	}
-	for _, item := range ledger.Files {
-		page.Quadrants[item.Quadrant]++
-	}
-	for _, item := range ledger.Entries {
-		if item.Kind == "unowned_file" {
-			page.UnownedFiles++
-		}
-	}
-	page.DebtCount = len(ledger.Entries)
-	if options.Quadrant != "all" {
-		var matched []gate.FileReachability
-		for _, item := range ledger.Files {
-			if item.Quadrant == options.Quadrant {
-				matched = append(matched, item)
-			}
-		}
-		page.Total = len(matched)
-		first := min(options.Offset, page.Total)
-		last := first + min(options.Limit, page.Total-first)
-		page.Files = append(page.Files, matched[first:last]...)
-		if last < page.Total {
-			page.NextOffset = last
-		}
-		paths := make(map[string]bool, len(page.Files))
-		for _, item := range page.Files {
-			paths[item.Path] = true
-		}
-		for _, gap := range ledger.Entries {
-			if paths[gap.Path] {
-				page.Gaps = append(page.Gaps, gap)
-			}
-		}
-		return page, nil
-	}
-	result := ledger.Entries
-	page.Total = len(result)
 	first := min(options.Offset, page.Total)
 	last := first + min(options.Limit, page.Total-first)
-	page.Gaps = append(page.Gaps, result[first:last]...)
+	page.Gaps = append(page.Gaps, cov.Gaps[first:last]...)
 	if last < page.Total {
 		page.NextOffset = last
+	}
+	uFirst := min(options.Offset, len(cov.Unowned))
+	uLast := uFirst + min(options.Limit, len(cov.Unowned)-uFirst)
+	if uLast > uFirst {
+		page.Unowned = append(page.Unowned, cov.Unowned[uFirst:uLast]...)
 	}
 	return page, nil
 }
 
 func (m *Manager) topologyFiles(ctx context.Context, target taskTree) ([]string, error) {
 	if target.git {
-		return m.git.TopologyFiles(ctx, target.root, target.excluded)
+		return m.git.TopologyFiles(ctx, target.root)
 	}
 	root, err := os.OpenRoot(target.root)
 	if err != nil {

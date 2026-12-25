@@ -52,14 +52,6 @@
       "label": "读取快照和事件"
     },
     {
-      "id": "web-server->pr-manager@control#22",
-      "from": "web-server-web-static-shell",
-      "to": "pr-manager-pr-verify",
-      "layer": "control",
-      "direction": "roundtrip",
-      "label": "读取验收日志"
-    },
-    {
       "id": "web-server-web-static-shell->web-topology-api-web-topology-http@control",
       "from": "web-server-web-static-shell",
       "to": "web-topology-api-web-topology-http",
@@ -73,7 +65,7 @@
       "to": "task-manager-manager-events",
       "layer": "data",
       "direction": "roundtrip",
-      "label": "查询任务详情与验收报告"
+      "label": "查询任务详情、Diff 审查与 probe.json 台账"
     }
   ]
 }

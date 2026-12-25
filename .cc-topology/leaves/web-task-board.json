@@ -19,7 +19,7 @@
     },
     {
       "id": "web-task-board-ledger",
-      "name": "四象限账本与分页",
+      "name": "文件归属覆盖率与放行台账",
       "kind": "symbol",
       "code_anchors": [
         {
@@ -32,7 +32,7 @@
     },
     {
       "id": "web-task-board-task",
-      "name": "SSE 任务列表与验收日志",
+      "name": "SSE 任务列表与 Diff 台账详情",
       "kind": "symbol",
       "code_anchors": [
         {
@@ -72,14 +72,14 @@
       "to": "web-task-board-ledger",
       "layer": "data",
       "direction": "roundtrip",
-      "label": "按仓库切换账本"
+      "label": "按仓库切换覆盖率视图"
     },
     {
       "from": "web-task-board-ledger",
       "to": "web-topology-api-web-topology-http",
       "layer": "data",
       "direction": "roundtrip",
-      "label": "分页查询四象限"
+      "label": "分页查询文件归属覆盖率"
     },
     {
       "from": "web-task-board-task",
@@ -93,7 +93,7 @@
       "to": "web-server-web-static-shell",
       "layer": "data",
       "direction": "roundtrip",
-      "label": "读取任务详情和验收日志"
+      "label": "读取任务详情与台账报告"
     }
   ]
 }

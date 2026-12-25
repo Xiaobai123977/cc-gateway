@@ -41,9 +41,10 @@ func workerCLI(ctx context.Context, args []string, stdout io.Writer) error {
 	}
 	printSubmitFindings(stdout, out)
 	if out.Submission == nil {
-		return errors.New("submission blocked; fix the findings and run worker submit again")
+		return errors.New("submission blocked; fix the findings or add a non-empty pass rationale in .cc-topology/probe.json and run worker submit again")
 	}
-	fmt.Fprintf(stdout, "Submission accepted (verification: %s). Do not edit further or re-submit; finish now and return a concise summary.\n", out.Submission.VerifyStatus)
+	fmt.Fprintf(stdout, "Submission accepted (checks: %d, passed_findings: %d). Do not edit further or re-submit; finish now and return a concise summary.\n",
+		len(out.Submission.Checks), len(out.Submission.PassedFindings))
 	return nil
 }
 
@@ -51,16 +52,13 @@ func printSubmitFindings(stdout io.Writer, out workerapi.WorkerResponse) {
 	for _, finding := range out.HardErrors {
 		fmt.Fprintln(stdout, textutil.Clip(finding, 512))
 	}
-	for _, item := range out.BlockingDebt {
+	for _, item := range out.Findings {
 		fmt.Fprintf(stdout, "%s %s: %s\n", item.Kind, textutil.Clip(item.Path, 512), textutil.Clip(item.Message, 500))
 	}
-	for _, warning := range out.Warnings {
-		fmt.Fprintf(stdout, "%s %s: %s\n", warning.Code, textutil.Clip(warning.Target, 512), textutil.Clip(warning.Message, 500))
-		if detail := diagnosticTail(strings.Join(warning.Evidence, "\n")); detail != "" {
-			fmt.Fprintln(stdout, detail)
-		}
+	for _, item := range out.PassedFindings {
+		fmt.Fprintf(stdout, "passed %s %s: %s\n", item.Kind, textutil.Clip(item.Path, 512), textutil.Clip(item.PassNote, 500))
 	}
-	if out.FindingCount > len(out.HardErrors)+len(out.BlockingDebt)+len(out.Warnings) {
+	if out.FindingCount > len(out.HardErrors)+len(out.Findings) {
 		fmt.Fprintln(stdout, "More findings are available in worker topology --mode coverage or in the dashboard.")
 	}
 }
@@ -87,7 +85,6 @@ func workerTopology(ctx context.Context, args []string, stdout io.Writer) error 
 	flags.StringVar(&query.Symbol, "symbol", "", "symbol name to look up")
 	flags.StringVar(&query.Query, "query", "", "keyword to search for")
 	flags.StringVar(&query.Kind, "kind", "", "dependency kind filter in deps mode")
-	flags.StringVar(&query.Quadrant, "quadrant", "", "coverage filter: all, dead_unowned, dead_owned, unowned_active, or healthy")
 	flags.IntVar(&query.Limit, "limit", 0, "page size (default 20, maximum 50)")
 	flags.IntVar(&query.Offset, "offset", 0, "zero-based page offset")
 	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
@@ -139,7 +136,7 @@ func callWorker(ctx context.Context, operation string, in, out any) error {
 	}
 	limit := 5 * time.Second
 	if operation == "submit" {
-		limit = 15 * time.Minute
+		limit = 2 * time.Minute
 	} else if operation == "topology" {
 		limit = 30 * time.Second
 	}

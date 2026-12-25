@@ -3,7 +3,7 @@
   "nodes": [
     {
       "id": "pr-manager-pr-workspace",
-      "name": "manager/review.go 工作区准备",
+      "name": "manager/review.go 隔离工作区与提交拓扑缓存",
       "kind": "symbol",
       "code_anchors": [
         {
@@ -18,21 +18,21 @@
     },
     {
       "id": "pr-manager-pr-review",
-      "name": "manager/review.go 差异审查与报告",
+      "name": "manager/review.go 审查状态持久化",
       "kind": "symbol",
       "code_anchors": [
         {
           "path": "internal/manager/review.go",
           "symbols": [
-            "Manager.review",
-            "Manager.saveReview"
+            "Manager.saveReview",
+            "Manager.reviewContext"
           ]
         }
       ]
     },
     {
       "id": "pr-manager-pr-merge",
-      "name": "manager/review.go 最终合入与清理",
+      "name": "manager/review.go 每仓库排队合入与锁外清理",
       "kind": "symbol",
       "code_anchors": [
         {
@@ -40,33 +40,16 @@
           "symbols": [
             "ReviewMerge",
             "Manager.Merge",
+            "Manager.mergeLock",
             "MergeOptions",
-            "Manager.checkIsolated",
-            "Manager.finalReview",
             "Manager.Cleanup"
           ]
         }
       ]
     },
     {
-      "id": "pr-manager-pr-verify",
-      "name": "manager/verify.go 门禁与验收编排",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/manager/verify.go",
-          "symbols": [
-            "VerifyOptions",
-            "Manager.Verify",
-            "Manager.OpenVerifyLog",
-            "Manager.runVerification"
-          ]
-        }
-      ]
-    },
-    {
       "id": "pr-manager-pr-tree",
-      "name": "manager/tasktree.go 审查目录抽象",
+      "name": "manager/tasktree.go 审查目录抽象与防篡改校验",
       "kind": "symbol",
       "code_anchors": [
         {
@@ -74,21 +57,8 @@
           "symbols": [
             "taskTree",
             "Manager.reviewTree",
+            "Manager.checkReviewTree",
             "scanDirectory"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "pr-manager-debt-cache",
-      "name": "提交债务缓存",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/manager/debt.go",
-          "symbols": [
-            "commitDebtCache",
-            "Manager.commitDebt"
           ]
         }
       ]
@@ -109,56 +79,23 @@
       "to": "git-worktree-worktree-merge",
       "layer": "control",
       "direction": "roundtrip",
-      "label": "执行隔离 Git 操作"
+      "label": "每仓库排队执行免检出 merge-tree 与原子发布"
     },
     {
-      "id": "pr-manager->drift-gate@control#41",
-      "from": "pr-manager-pr-verify",
-      "to": "drift-gate-gate-verify",
-      "layer": "control",
-      "direction": "roundtrip",
-      "label": "审查任务树并执行验收",
-      "response": "验收与门禁结果"
-    },
-    {
-      "id": "pr-manager-pr-merge->pr-manager-pr-verify@control",
+      "id": "pr-manager-pr-merge->git-worktree-commit-tree@data",
       "from": "pr-manager-pr-merge",
-      "to": "pr-manager-pr-verify",
-      "layer": "control",
+      "to": "git-worktree-commit-tree",
+      "layer": "data",
       "direction": "roundtrip",
-      "label": "复用同树验收回执或执行声明计划"
+      "label": "读取合并后提交树文件清单与 probe.json 台账"
     },
     {
-      "id": "pr-manager-pr-workspace->topology-engine-topo-contract@control",
-      "from": "pr-manager-pr-workspace",
-      "to": "topology-engine-topo-contract",
-      "layer": "control",
-      "direction": "roundtrip",
-      "label": "生成绑定节点的任务契约"
-    },
-    {
-      "id": "pr-manager-pr-verify->pr-manager-pr-review@control",
-      "from": "pr-manager-pr-verify",
-      "to": "pr-manager-pr-review",
-      "layer": "control",
-      "direction": "roundtrip",
-      "label": "审查隔离任务差异与基准拓扑"
-    },
-    {
-      "id": "pr-manager-pr-review->drift-gate-gate-review@control",
-      "from": "pr-manager-pr-review",
+      "id": "pr-manager-pr-merge->drift-gate-gate-review@control",
+      "from": "pr-manager-pr-merge",
       "to": "drift-gate-gate-review",
       "layer": "control",
       "direction": "roundtrip",
-      "label": "检查隔离任务的拓扑和债务"
-    },
-    {
-      "id": "pr-manager-pr-verify->pr-manager-pr-tree@control",
-      "from": "pr-manager-pr-verify",
-      "to": "pr-manager-pr-tree",
-      "layer": "control",
-      "direction": "roundtrip",
-      "label": "定位任务源码并复核动态验证后的快照"
+      "label": "毫秒级核对最终合并 Diff 与 probe.json 台账"
     },
     {
       "id": "pr-manager-pr-merge->topology-engine-topo-loader@control",
@@ -166,28 +103,7 @@
       "to": "topology-engine-topo-loader",
       "layer": "control",
       "direction": "roundtrip",
-      "label": "校验最终候选拓扑"
-    },
-    {
-      "from": "pr-manager-pr-review",
-      "to": "pr-manager-debt-cache",
-      "layer": "data",
-      "direction": "oneway",
-      "label": "按仓库及提交复用账本"
-    },
-    {
-      "from": "pr-manager-debt-cache",
-      "to": "git-worktree-commit-tree",
-      "layer": "data",
-      "direction": "oneway",
-      "label": "读取不可变提交树"
-    },
-    {
-      "from": "pr-manager-debt-cache",
-      "to": "drift-gate-gate-coverage",
-      "layer": "data",
-      "direction": "oneway",
-      "label": "扫描基准债务"
+      "label": "加载基准与合并后拓扑"
     }
   ]
 }

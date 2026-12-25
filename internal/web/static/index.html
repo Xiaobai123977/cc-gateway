@@ -16,7 +16,7 @@
   <main>
     <nav class="tabs" aria-label="仪表盘" role="tablist">
       <button id="tab-overview" role="tab" aria-controls="overview" aria-selected="true">架构全景</button>
-      <button id="tab-debt" role="tab" aria-controls="debt" aria-selected="false" tabindex="-1">债务账本</button>
+      <button id="tab-debt" role="tab" aria-controls="debt" aria-selected="false" tabindex="-1">覆盖率与台账</button>
       <button id="tab-tasks" role="tab" aria-controls="tasks" aria-selected="false" tabindex="-1">任务与验收</button>
     </nav>
     <form id="repository">
@@ -44,13 +44,10 @@
       </div>
     </section>
     <section id="debt" role="tabpanel" aria-labelledby="tab-debt" hidden>
-      <div class="section-heading"><h2>债务与文件归属</h2><span class="muted" id="debt-total"></span></div>
-      <div class="quadrants" role="group" aria-label="按文件状态筛选">
-        <button data-quadrant="all" aria-pressed="true">全部债务 <b></b></button>
-        <button data-quadrant="dead_unowned" aria-pressed="false">未归属 · 死文件 <b></b></button>
-        <button data-quadrant="dead_owned" aria-pressed="false">已归属 · 死文件 <b></b></button>
-        <button data-quadrant="unowned_active" aria-pressed="false">未归属 · 活跃 <b></b></button>
-        <button data-quadrant="healthy" aria-pressed="false">已归属 · 活跃 <b></b></button>
+      <div class="section-heading"><h2>文件归属覆盖率</h2><span class="muted" id="debt-total"></span></div>
+      <div class="quadrants" role="group" aria-label="覆盖率统计">
+        <button data-view="gaps" aria-pressed="true">待处理缺口 <b></b></button>
+        <button data-view="passed" aria-pressed="false">已写明放行 <b></b></button>
       </div>
       <div id="debt-rows" class="ledger" aria-live="polite"><p class="empty">请选择仓库</p></div>
       <div id="pager" class="pager" hidden>

@@ -7,45 +7,41 @@ import (
 	"time"
 
 	"cc-gateway/internal/topology"
+	"cc-gateway/internal/worktree"
 )
 
 const WarningPreviewLimit = 20
 
+type Finding struct {
+	ID       string `json:"id"`
+	Kind     string `json:"kind"`
+	Path     string `json:"path"`
+	Target   string `json:"target,omitempty"`
+	Message  string `json:"message"`
+	PassNote string `json:"pass_note,omitempty"`
+}
+
 type Report struct {
-	WarningSummary
-	DebtDelta         DebtDelta             `json:"debt_delta"`
-	BlockingDebt      []DebtEntry           `json:"blocking_debt,omitempty"`
-	TouchedModules    []string              `json:"touched_modules,omitempty"`
-	Passed            bool                  `json:"passed"`
-	TopologyErrors    []string              `json:"topology_errors,omitempty"`
-	Diagnostics       []topology.Diagnostic `json:"diagnostics,omitempty"`
-	TopologyChanged   bool                  `json:"topology_changed"`
-	Cached            bool                  `json:"cached"`
-	TreeHash          string                `json:"tree_hash,omitempty"`
-	PlanHash          string                `json:"plan_hash,omitempty"`
-	CheckedAt         time.Time             `json:"checked_at,omitzero"`
-	VerifyStatus      string                `json:"verify_status"`
-	VerifyPlanChanged bool                  `json:"verify_plan_changed,omitempty"`
-	VerifySource      string                `json:"verify_source,omitempty"`
-	VerifyError       string                `json:"verify_error,omitempty"`
-	VerifySteps       []StepResult          `json:"verify_steps"`
-	LogRun            string                `json:"log_run,omitempty"`
+	Passed          bool                  `json:"passed"`
+	HardErrors      []string              `json:"hard_errors,omitempty"`
+	Findings        []Finding             `json:"findings,omitempty"`
+	PassedFindings  []Finding             `json:"passed_findings,omitempty"`
+	Checks          []topology.CheckEntry `json:"checks,omitempty"`
+	TouchedModules  []string              `json:"touched_modules,omitempty"`
+	TopologyErrors  []string              `json:"topology_errors,omitempty"`
+	Diagnostics     []topology.Diagnostic `json:"diagnostics,omitempty"`
+	TopologyChanged bool                  `json:"topology_changed,omitempty"`
+	TreeHash        string                `json:"tree_hash,omitempty"`
+	CheckedAt       time.Time             `json:"checked_at,omitzero"`
 }
 
-type WarningSummary struct {
-	HardErrors       []string  `json:"hard_errors"`
-	Warnings         []Warning `json:"warnings"`
-	OpenWarningCount int       `json:"open_warning_count"`
-}
-
-type Warning struct {
-	ID       string   `json:"id"`
-	Code     string   `json:"code"`
-	Severity string   `json:"severity"`
-	Target   string   `json:"target"`
-	Message  string   `json:"message"`
-	Evidence []string `json:"evidence"`
-	Status   string   `json:"status"`
+type CoverageReport struct {
+	TotalFiles   int       `json:"total_files"`
+	OwnedFiles   int       `json:"owned_files"`
+	UnownedFiles int       `json:"unowned_files"`
+	Unowned      []string  `json:"unowned,omitempty"`
+	Gaps         []Finding `json:"gaps,omitempty"`
+	Passed       []Finding `json:"passed,omitempty"`
 }
 
 func (r *Report) Clone() *Report {
@@ -54,11 +50,9 @@ func (r *Report) Clone() *Report {
 	}
 	out := *r
 	out.HardErrors = slices.Clone(r.HardErrors)
-	out.Warnings = slices.Clone(r.Warnings)
-	for i := range out.Warnings {
-		out.Warnings[i].Evidence = slices.Clone(out.Warnings[i].Evidence)
-	}
-	out.BlockingDebt = slices.Clone(r.BlockingDebt)
+	out.Findings = slices.Clone(r.Findings)
+	out.PassedFindings = slices.Clone(r.PassedFindings)
+	out.Checks = slices.Clone(r.Checks)
 	out.TouchedModules = slices.Clone(r.TouchedModules)
 	out.TopologyErrors = slices.Clone(r.TopologyErrors)
 	out.Diagnostics = slices.Clone(r.Diagnostics)
@@ -66,72 +60,34 @@ func (r *Report) Clone() *Report {
 		d := &out.Diagnostics[i]
 		d.Paths = slices.Clone(d.Paths)
 	}
-	out.VerifySteps = cloneSteps(r.VerifySteps)
 	return &out
 }
 
-func clonePointer[T any](p *T) *T {
-	if p == nil {
-		return nil
-	}
-	value := *p
-	return &value
-}
-
-func warningID(code, target string) string {
-	hash := sha256.Sum256([]byte(code + ":" + target))
+func findingID(kind, target string) string {
+	hash := sha256.Sum256([]byte(kind + ":" + target))
 	return fmt.Sprintf("%x", hash[:8])
 }
 
-func (r *Report) Warn(code, severity, target, message string, evidence ...string) {
-	id := warningID(code, target)
-	for i, w := range r.Warnings {
-		if w.ID == id {
-			w.Evidence = slices.Concat(w.Evidence, []string{message}, evidence)
-			r.Warnings[i] = w
-			return
-		}
-	}
-	r.Warnings = append(r.Warnings, Warning{
-		ID: id, Code: code, Severity: severity, Target: target, Message: message,
-		Evidence: append([]string{}, evidence...), Status: "open",
-	})
-}
-
 func (r *Report) UpdateStatus() {
-	r.OpenWarningCount = len(r.BlockingDebt) + len(r.Warnings)
-	r.Passed = len(r.HardErrors) == 0 && len(r.BlockingDebt) == 0 && r.VerifyStatus != "failed"
+	r.Passed = len(r.HardErrors) == 0 && len(r.Findings) == 0
 }
 
-type Receipt struct {
-	TreeHash string       `json:"tree_hash"`
-	BaseHead string       `json:"base_head"`
-	PlanHash string       `json:"plan_hash"`
-	Passed   bool         `json:"passed"`
-	Steps    []StepResult `json:"steps"`
-	LogRun   string       `json:"log_run,omitempty"`
-}
-
-func (r Report) Receipt(base string) *Receipt {
-	if !r.Passed || r.VerifyStatus != "passed" && r.VerifyStatus != "skipped" {
-		return nil
+func (r *Report) AddTopologyError(err error) {
+	if err == nil {
+		return
 	}
-	return &Receipt{r.TreeHash, base, r.PlanHash, true, cloneSteps(r.VerifySteps), r.LogRun}
+	msg := err.Error()
+	r.TopologyErrors = append(r.TopologyErrors, msg)
+	r.HardErrors = append(r.HardErrors, msg)
+	r.UpdateStatus()
 }
 
-type StepResult struct {
-	Name          string `json:"name"`
-	Status        string `json:"status"`
-	DurationMS    *int64 `json:"duration_ms,omitempty"`
-	ExitCode      *int   `json:"exit_code,omitempty"`
-	FailureDigest string `json:"failure_digest,omitempty"`
-}
-
-func cloneSteps(steps []StepResult) []StepResult {
-	out := slices.Clone(steps)
-	for i := range out {
-		out[i].DurationMS = clonePointer(out[i].DurationMS)
-		out[i].ExitCode = clonePointer(out[i].ExitCode)
+func (r *Report) AddConflict(conflict *worktree.MergeResult) {
+	if conflict == nil {
+		return
 	}
-	return out
+	for _, name := range conflict.ConflictingFiles {
+		r.HardErrors = append(r.HardErrors, "Git merge conflict: "+name)
+	}
+	r.UpdateStatus()
 }

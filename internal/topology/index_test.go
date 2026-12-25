@@ -16,7 +16,7 @@ func TestTopologyIndexShallowDrilldownAndLookup(test *testing.T) {
 	tree := &Topology{
 		Nodes: []Node{
 			{ID: "gateway", Name: "Gateway", Description: "private detail", Anchors: []Anchor{{Path: "src/**"}}, Children: []Node{
-				{ID: "groups", Name: "Groups", Constraints: []string{"preserve dispatch"}, Verify: &VerifySpec{Steps: []VerifyStep{{Name: "check", Argv: []string{"go", "test"}}}},
+				{ID: "groups", Name: "Groups", Constraints: []string{"preserve dispatch"},
 					Anchors: []Anchor{{Path: "src/*.go", Symbols: []string{"TCPGroup.Listen"}}}, Children: []Node{
 						{ID: "listen", Name: "Listen method", Summary: "Dispatch requests", Anchors: []Anchor{{Path: filename, Symbols: []string{"TCPGroup.Listen"}}}},
 						{ID: "process", Name: "Process", Anchors: []Anchor{{Path: filename}}},
@@ -77,7 +77,7 @@ func TestTopologyIndexShallowDrilldownAndLookup(test *testing.T) {
 	}
 	detail := query(QueryOptions{Mode: "node", NodeID: "groups", Limit: 2})
 	if detail.Node == nil || detail.Node.ID != "groups" || len(detail.Node.Anchors) != 1 || detail.Node.Anchors[0].Path != "src/*.go" ||
-		len(detail.Node.Constraints) != 1 || detail.Node.Verify == nil || len(detail.Node.Verify.Steps) != 1 ||
+		len(detail.Node.Constraints) != 1 ||
 		!slices.Equal(indexAncestorIDs(detail.Node.Ancestors), []string{"gateway"}) || !detail.Node.RelatedEdgesTruncated ||
 		len(detail.Node.RelatedEdges) != 2 || detail.Node.RelatedEdges[0].From != "listen" ||
 		!slices.Equal(indexNodeIDs(detail.Nodes), []string{"listen", "process"}) || !detail.Nodes[0].Occupied {
@@ -122,13 +122,9 @@ func TestTopologyIndexShallowDrilldownAndLookup(test *testing.T) {
 }
 
 func TestBatchNodeQueryProjections(t *testing.T) {
-	rootStep := VerifyStep{Name: "root check", Argv: []string{"check", "."}}
-	parentStep := VerifyStep{Name: "build module", Argv: []string{"build", "module"}}
-	localStep := VerifyStep{Name: "local check", Command: "test current module"}
 	tree := &Topology{
-		Verify: &VerifySpec{Steps: []VerifyStep{rootStep}},
-		Nodes: []Node{{ID: "parent", Verify: &VerifySpec{Steps: []VerifyStep{parentStep}}, Children: []Node{
-			{ID: "first"}, {ID: "second", Verify: &VerifySpec{Steps: []VerifyStep{localStep}}},
+		Nodes: []Node{{ID: "parent", Children: []Node{
+			{ID: "first"}, {ID: "second"},
 		}}},
 		Dependencies: []Dependency{
 			{ID: "go", Kind: "runtime", Name: "go"},
@@ -147,11 +143,11 @@ func TestBatchNodeQueryProjections(t *testing.T) {
 		t.Fatalf("batch query: %+v, %v", query, err)
 	}
 	first, second := query.NodeDetails[0], query.NodeDetails[1]
-	if first.ID != "first" || !first.VerifyInherited || !reflect.DeepEqual(first.EffectiveVerify, []VerifyStep{parentStep, rootStep}) ||
+	if first.ID != "first" ||
 		first.Probe == nil || first.Probe.Status != "probed" || len(first.Probe.Note) > 256 {
 		t.Fatalf("inherited projection: %+v", first)
 	}
-	if second.ID != "second" || second.VerifyInherited || !reflect.DeepEqual(second.EffectiveVerify, []VerifyStep{localStep, parentStep, rootStep}) {
+	if second.ID != "second" {
 		t.Fatalf("local projection: %+v", second)
 	}
 	if len(first.Dependencies) != 3 || slices.ContainsFunc(first.Dependencies, func(dep NodeDependency) bool { return !dep.Inherited }) ||
@@ -214,20 +210,14 @@ func TestLargeDeepTopologyLimits(test *testing.T) {
 	}
 }
 
-func TestTopologyIndexQueryPreservesSymbolsNotesAndSteps(test *testing.T) {
+func TestTopologyIndexQueryPreservesSymbolsAndNotes(test *testing.T) {
 	longNote := strings.Repeat("detailed anchor note ", 10) // > 96 bytes, < 512 bytes
 	anchor := Anchor{Path: "src/app.go", Note: longNote}
 	for number := range 15 {
 		anchor.Symbols = append(anchor.Symbols, fmt.Sprintf("Symbol%02d", number))
 	}
 	anchor.Symbols = append(anchor.Symbols, "Type.Needle")
-	longArgv := make([]string, 70)
-	longArgv[0] = "go"
-	for i := 1; i < len(longArgv); i++ {
-		longArgv[i] = fmt.Sprintf("-arg%d", i)
-	}
-	verify := &VerifySpec{Steps: []VerifyStep{{Name: "many-args", Argv: longArgv}, {Name: "second", Argv: []string{"go", "test"}}}}
-	root := Node{ID: "root", Name: "Root", Anchors: []Anchor{anchor}, Verify: verify}
+	root := Node{ID: "root", Name: "Root", Anchors: []Anchor{anchor}}
 	for number := range 60 {
 		root.Children = append(root.Children, Node{ID: fmt.Sprintf("leaf-%02d", number), Name: "Leaf"})
 	}
@@ -239,9 +229,6 @@ func TestTopologyIndexQueryPreservesSymbolsNotesAndSteps(test *testing.T) {
 	gotAnchor := detail.Node.Anchors[0]
 	if len(gotAnchor.Symbols) != 16 || gotAnchor.Note != longNote {
 		test.Fatalf("anchor symbols or note were silently dropped: %d symbols, note=%q", len(gotAnchor.Symbols), gotAnchor.Note)
-	}
-	if detail.Node.Verify == nil || len(detail.Node.Verify.Steps) != 2 || len(detail.Node.Verify.Steps[0].Argv) != 70 {
-		test.Fatalf("verify steps with long argv were dropped: %+v", detail.Node.Verify)
 	}
 	if len(detail.Nodes) != 20 || detail.NextOffset != 20 || !detail.Truncated {
 		test.Fatalf("pagination: len=%d, next=%d, truncated=%v", len(detail.Nodes), detail.NextOffset, detail.Truncated)
@@ -259,11 +246,11 @@ func TestTopologyIndexQueryOptions(test *testing.T) {
 	}
 	// Unused cross-mode optional parameters are silently ignored.
 	for name, crossMode := range map[string]QueryOptions{
-		"lookup with node_id":   {Mode: "lookup", Symbol: "name", NodeID: "ignored", Depth: 2},
-		"coverage with query":   {Mode: "coverage", Query: "ignored", Depth: 2, NodeID: "ignored"},
-		"shallow with path":     {Path: "file.go", Kind: "library", Quadrant: "healthy"},
-		"deps with depth/path":  {Mode: "deps", Depth: 2, Path: "file.go", Symbol: "Sym"},
-		"schema with extras":    {Mode: "schema", NodeID: "ignored", Depth: 3, Offset: 5},
+		"lookup with node_id":  {Mode: "lookup", Symbol: "name", NodeID: "ignored", Depth: 2},
+		"coverage with query":  {Mode: "coverage", Query: "ignored", Depth: 2, NodeID: "ignored"},
+		"shallow with path":    {Path: "file.go", Kind: "library"},
+		"deps with depth/path": {Mode: "deps", Depth: 2, Path: "file.go", Symbol: "Sym"},
+		"schema with extras":   {Mode: "schema", NodeID: "ignored", Depth: 3, Offset: 5},
 	} {
 		test.Run("ignore/"+name, func(test *testing.T) {
 			if _, err := crossMode.Normalized(); err != nil {
@@ -277,7 +264,7 @@ func TestTopologyIndexQueryOptions(test *testing.T) {
 		"absolute path": {Mode: "lookup", Path: "/file.go"}, "escaping path": {Mode: "lookup", Path: "src/../file.go"},
 		"missing lookup selector": {Mode: "lookup"},
 		"ambiguous lookup": {Mode: "lookup", Symbol: "name", Path: "file.go"}, "line without path": {Mode: "lookup", Symbol: "name", Line: 5},
-		"coverage quadrant": {Mode: "coverage", Quadrant: "bogus"}, "deps kind": {Mode: "deps", Kind: "bogus"},
+		"deps kind": {Mode: "deps", Kind: "bogus"},
 	} {
 		test.Run(name, func(test *testing.T) {
 			if _, err := invalid.Normalized(); err == nil {
@@ -336,19 +323,15 @@ func indexAncestorIDs(refs []NodeRef) []string {
 	return ids
 }
 
-func TestInvertedIndexSearchEquivalenceAndVerifyPlan(t *testing.T) {
-	inheritFalse := false
+func TestInvertedIndexSearchEquivalence(t *testing.T) {
 	tree := &Topology{
-		Verify: &VerifySpec{Steps: []VerifyStep{{Name: "root", Argv: []string{"go", "test"}}}},
 		Nodes: []Node{
 			{
 				ID: "engine", Name: "架构引擎", Summary: "核心索引与检索",
-				Verify: &VerifySpec{Steps: []VerifyStep{{Name: "engine-check", Argv: []string{"go", "vet"}}}},
 				Anchors: []Anchor{{Path: "internal/topology/*.go", Symbols: []string{"Index.Query"}}},
 				Children: []Node{
 					{
 						ID: "lookup", Name: "反查器", Summary: "支持中英文、路径、符号与单字检索",
-						Verify: &VerifySpec{InheritRoot: &inheritFalse, Steps: []VerifyStep{{Name: "local-only", Argv: []string{"go", "test", "./lookup"}}}},
 						Anchors: []Anchor{{Path: "internal/topology/index_lookup.go", Symbols: []string{"Index.search", "bigramKey"}}},
 					},
 					{
@@ -401,14 +384,6 @@ func TestInvertedIndexSearchEquivalenceAndVerifyPlan(t *testing.T) {
 		want := bruteForce(q)
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("search(%q) mismatch:\ngot  = %+v\nwant = %+v", q, got, want)
-		}
-	}
-	// Verify O(depth) resolveVerifyPlan matches ResolveTaskVerifyPlan for every node, including inherit_root: false.
-	for _, id := range []string{"engine", "lookup", "cache", "alpha"} {
-		wantPlan, wantErr := tree.ResolveTaskVerifyPlan([]string{id})
-		gotPlan, gotErr := idx.resolveVerifyPlan(idx.position(id))
-		if (gotErr != nil) != (wantErr != nil) || !reflect.DeepEqual(gotPlan, wantPlan) {
-			t.Fatalf("resolveVerifyPlan(%q) = (%+v, %v), want (%+v, %v)", id, gotPlan, gotErr, wantPlan, wantErr)
 		}
 	}
 }

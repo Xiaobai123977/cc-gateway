@@ -3,7 +3,6 @@ package manager
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"slices"
 	"time"
 
@@ -16,21 +15,23 @@ import (
 func workerProtocol() string {
 	bash, ps := runner.WorkerCommands()
 	return "Gateway worker protocol. Use the prefix for your shell:\nBash: " + bash + "\nPowerShell: " + ps +
-		"\nUse worker topology for shallow navigation, indexed lookups and paginated coverage. Use source_file or suggested_shard to locate topology files." +
-		"\nWork in your assigned checkout. Before ending, run worker submit and fix blockers. If the latest base conflicts or the combined tree fails, integrate the base and retry." +
+		"\nUse worker topology for shallow navigation, indexed lookups, dependency queries, and file-ownership coverage." +
+		"\nWork in your assigned checkout. Record your test runs in .cc-topology/probe.json under checks ([{name,status,note}])." +
+		"\nBefore ending, run worker submit. It checks only your current diff and .cc-topology/probe.json (never blocked by base branch advances)." +
+		"\nFor any finding, either fix it or document the real reason in .cc-topology/probe.json under passes[target_or_path] with a non-empty note." +
 		"\nOnce submission is accepted, stop editing and return a concise summary immediately." +
-		"\nReport a genuine blocker to the main agent. Do not call gateway MCP tools or merge into the base branch." +
+		"\nDo not call gateway MCP tools or merge into the base branch." +
 		"\nCLI syntax:\n- worker topology --mode shallow|node|lookup|coverage|deps|schema [--node-id ID] [--path P] [--symbol S]\n- worker submit"
 }
 
 type Submission struct {
-	Submitted         bool     `json:"submitted"`
-	VerifyStatus      string   `json:"verify_status"`
-	TreeHash          string   `json:"tree_hash,omitempty"`
-	TouchedModules    []string `json:"touched_modules,omitempty"`
-	DiffStat          string   `json:"diff_stat,omitempty"`
-	ProbeUpdated      bool     `json:"probe_updated"`
-	ResolvedDebtCount int      `json:"resolved_debt_count"`
+	Submitted      bool                  `json:"submitted"`
+	TreeHash       string                `json:"tree_hash,omitempty"`
+	TouchedModules []string              `json:"touched_modules,omitempty"`
+	DiffStat       string                `json:"diff_stat,omitempty"`
+	Checks         []topology.CheckEntry `json:"checks,omitempty"`
+	PassedFindings []gate.Finding        `json:"passed_findings,omitempty"`
+	ProbeUpdated   bool                  `json:"probe_updated"`
 }
 
 func (s *Submission) clone() *Submission {
@@ -39,6 +40,8 @@ func (s *Submission) clone() *Submission {
 	}
 	out := *s
 	out.TouchedModules = slices.Clone(s.TouchedModules)
+	out.Checks = slices.Clone(s.Checks)
+	out.PassedFindings = slices.Clone(s.PassedFindings)
 	return &out
 }
 
@@ -65,6 +68,17 @@ func (t *task) invalidateSubmission() {
 	}
 }
 
+func allFilesAsChanges(files []string) []worktree.Change {
+	changes := make([]worktree.Change, len(files))
+	for i, name := range files {
+		changes[i] = worktree.Change{Path: name}
+	}
+	return changes
+}
+
+// SubmitWorker validates ONLY the worker's own checkout diff and repository
+// ledger (.cc-topology/probe.json). It is completely decoupled from whether
+// the base branch has been advanced by concurrent merges.
 func (m *Manager) SubmitWorker(ctx context.Context, id, token string) (gate.Report, *Submission, error) {
 	m.mu.Lock()
 	t := m.tasks[id]
@@ -98,45 +112,98 @@ func (m *Manager) SubmitWorker(ctx context.Context, id, token string) (gate.Repo
 	stop := context.AfterFunc(r.ctx, cancel)
 	defer stop()
 
-	var err error
-	var diff worktree.Diff
-	var report gate.Report
+	var (
+		err           error
+		root          string
+		treeHash      string
+		files         []string
+		changes       []worktree.Change
+		original      *topology.Topology
+		candidate     *topology.Topology
+		topoErr       error
+		probes        topology.ProbeDocument
+		probeErr      error
+		report        gate.Report
+		submittedTree string
+	)
+
 	if t.workspace != nil {
-		var candidate worktree.MergeCandidate
-		diff, report, candidate, err = m.checkIsolated(ctx, t, "", false, VerifyOptions{})
-		if closeErr := candidate.Close(); closeErr != nil {
-			slog.Warn("remove submission candidate", "error", closeErr)
-		}
-		if err == nil && !report.Passed && diff.BaseHead != t.workspace.BaseCommit {
-			report.HardErrors = append(report.HardErrors, "Integrate the latest base branch in this worktree, resolve the findings, then run worker submit again.")
-			report.UpdateStatus()
+		w := *t.workspace
+		root = w.Path
+		var diff worktree.Diff
+		diff, err = m.git.Diff(ctx, w)
+		if err == nil {
+			treeHash, files, changes = diff.TreeHash, diff.SnapshotFiles, diff.Files
+			submittedTree = diff.TreeHash
+			original, err = m.trackedTopology(ctx, w.Repo, diff.Ancestor)
+			if errors.Is(err, topology.ErrMissing) {
+				original, err = nil, nil
+			}
 		}
 	} else {
-		diff, report, _, err = m.runGate(ctx, t, VerifyOptions{})
-	}
-	submittedTree := report.TreeHash
-	if diff.TreeHash != "" {
-		submittedTree = diff.TreeHash
-	}
-	var submission *Submission
-	if err == nil && report.Passed && t.workspace != nil {
-		base, baseErr := m.git.ResolveCommit(ctx, t.workspace.Repo, "refs/heads/"+t.workspace.BaseBranch)
-		if baseErr != nil {
-			err = baseErr
-		} else if base != diff.BaseHead {
-			err = errors.New("base branch changed during submission; run worker submit again")
+		target := m.reviewTree(ctx, t)
+		root = target.root
+		if target.git {
+			treeHash, files, err = m.git.SnapshotFiles(ctx, target.root)
+			if err == nil {
+				submittedTree = treeHash
+				repo := worktree.Repo{Root: target.root}
+				head, headErr := m.git.ResolveCommit(ctx, repo, "HEAD")
+				if headErr == nil {
+					original, err = m.trackedTopology(ctx, repo, head)
+					if errors.Is(err, topology.ErrMissing) {
+						original, err = nil, nil
+					}
+					if err == nil {
+						changes, err = m.git.ChangedFiles(ctx, repo, head, treeHash)
+					}
+				} else if ctx.Err() == nil {
+					// Repository with no commits yet: treat all files as part of this diff.
+					changes = allFilesAsChanges(files)
+				} else {
+					err = ctx.Err()
+				}
+			}
+		} else {
+			var state directoryState
+			state, err = scanDirectory(ctx, target.root)
+			if err == nil {
+				treeHash, files, changes = state.hash, state.files, allFilesAsChanges(state.files)
+				submittedTree = state.hash
+			}
 		}
 	}
+
+	if err == nil {
+		candidate, topoErr = topology.Load(root)
+		if errors.Is(topoErr, topology.ErrMissing) {
+			candidate, topoErr = nil, nil
+		}
+		probes, probeErr = topology.LoadProbeDocumentStrict(root)
+		report = gate.ReviewDiff(ctx, root, treeHash, original, candidate, probes, files, changes)
+		if topoErr != nil {
+			report.AddTopologyError(topoErr)
+		}
+		if probeErr != nil {
+			report.HardErrors = append(report.HardErrors, probeErr.Error())
+			report.UpdateStatus()
+		}
+	}
+
+	var submission *Submission
 	if err == nil && report.Passed {
 		submission = &Submission{
-			Submitted: true, VerifyStatus: report.VerifyStatus, TreeHash: report.TreeHash,
-			TouchedModules: slices.Clone(report.TouchedModules), ResolvedDebtCount: report.DebtDelta.ResolvedDebtCount,
-			ProbeUpdated: slices.ContainsFunc(diff.Files, func(c worktree.Change) bool { return topology.IsProbeFile(c.Path) }),
+			Submitted:      true,
+			TreeHash:       report.TreeHash,
+			TouchedModules: slices.Clone(report.TouchedModules),
+			Checks:         slices.Clone(report.Checks),
+			PassedFindings: slices.Clone(report.PassedFindings),
+			ProbeUpdated:   slices.ContainsFunc(changes, func(c worktree.Change) bool { return topology.IsProbeFile(c.Path) }),
 		}
 		if t.workspace != nil {
-			diffCtx, stop := context.WithTimeout(ctx, 2*time.Second)
+			diffCtx, stopDiff := context.WithTimeout(ctx, 2*time.Second)
 			submission.DiffStat = m.git.DiffStat(diffCtx, *t.workspace)
-			stop()
+			stopDiff()
 		}
 	}
 
@@ -144,21 +211,16 @@ func (m *Manager) SubmitWorker(ctx context.Context, id, token string) (gate.Repo
 	defer m.mu.Unlock()
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.verification = nil
 	if !m.workerTaskValid(t, token) {
 		return report, nil, ErrWorkerAccess
 	}
-	t.report, t.conflict, t.PRStatus = report.Clone(), diff.Conflict, reviewStatus(report)
+	t.report, t.conflict, t.PRStatus = report.Clone(), nil, reviewStatus(report)
 	if err != nil || submission == nil {
 		t.PRStatus = "gate_failed"
-		if t.receipt != nil && t.receipt.TreeHash == report.TreeHash && report.VerifyStatus == "failed" {
-			t.receipt = nil
-		}
 		m.transitionLocked(t, "worker submission: "+t.PRStatus)
 		return report, nil, err
 	}
 	t.Submitted, t.submission, t.submittedTree = true, submission, submittedTree
-	t.receipt = report.Receipt(diff.BaseHead)
 	t.PRStatus = "submitted"
 	m.transitionLocked(t, "worker submission: "+t.PRStatus)
 	return report, submission.clone(), nil

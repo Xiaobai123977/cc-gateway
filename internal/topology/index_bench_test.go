@@ -14,8 +14,7 @@ func buildLargeBenchmarkIndex(tb testing.TB, totalLeaves int) *Index {
 		perSubgroup = 1
 	}
 	tree := &Topology{
-		Verify: &VerifySpec{Steps: []VerifyStep{{Name: "root-check", Argv: []string{"go", "test", "./..."}}}},
-		Nodes:  make([]Node, groups),
+		Nodes: make([]Node, groups),
 	}
 	leafID := 0
 	for g := range groups {
@@ -46,7 +45,6 @@ func buildLargeBenchmarkIndex(tb testing.TB, totalLeaves int) *Index {
 			ID:       fmt.Sprintf("svc-%02d", g),
 			Name:     fmt.Sprintf("Service %02d", g),
 			Kind:     "service",
-			Verify:   &VerifySpec{Steps: []VerifyStep{{Name: fmt.Sprintf("svc-%02d-test", g), Argv: []string{"go", "test", fmt.Sprintf("./pkg/svc%02d/...", g)}}}},
 			Children: subNodes,
 		}
 	}
@@ -80,7 +78,7 @@ func BenchmarkIndexSearchLarge(b *testing.B) {
 		b.ResetTimer()
 		for b.Loop() {
 			res, err := idx.Query(nodeOpts, nil, nil, ProbeDocument{})
-			if err != nil || res.Node == nil || len(res.Node.EffectiveVerify) != 2 {
+			if err != nil || res.Node == nil || res.Node.ID != "svc-98-mod-76-leaf-98765" {
 				b.Fatalf("unexpected node result: %+v err=%v", res.Node, err)
 			}
 		}

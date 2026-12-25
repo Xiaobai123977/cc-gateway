@@ -62,15 +62,15 @@
       "to": "drift-gate-gate-coverage",
       "layer": "data",
       "direction": "roundtrip",
-      "label": "按四象限分页展示文件与拓扑债务"
+      "label": "分页展示文件归属覆盖率与放行台账"
     },
     {
       "from": "topology-query-topo-query-coverage",
-      "to": "git-worktree-worktree-create",
+      "to": "git-worktree-worktree-diff",
       "layer": "data",
       "direction": "oneway",
       "label": "枚举跟踪文件与未忽略的新文件",
-      "id": "topology-query-topo-query-coverage->git-worktree-worktree-create@data"
+      "id": "topology-query-topo-query-coverage->git-worktree-worktree-diff@data"
     },
     {
       "from": "topology-query-topo-query-entry",
@@ -100,7 +100,7 @@
       "to": "topology-query-topo-query-coverage",
       "layer": "data",
       "direction": "roundtrip",
-      "label": "调用四象限查询"
+      "label": "调用覆盖率分页查询"
     },
     {
       "from": "topology-query-topo-query-entry",

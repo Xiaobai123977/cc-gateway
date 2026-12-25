@@ -27,7 +27,7 @@
   - `topology` 5 项查询器性能与百并发扩展；
   - `manager` 拆全局大锁 `m.mu` + 异步写历史（去重复大字段）+ `trackedTopology` 移出锁 + 清理目录移出主仓锁 + 修复子代理 `occupied` 看不到兄弟占用的 Bug + 放宽 `Wait` 32 上限；
   - `worktree` 支持自定义 worktree 存放根路径。
-- **第 2 批（`gate` 大瘦身 + 仓库 JSON 台账 + 4 工具极简 MCP + 免检出合并 + 砍软链接）**：
+- **第 2 批（`gate` 大瘦身 + 仓库 JSON 台账 + 4 工具极简 MCP + 免检出合并 + 砍软链接，v2.1.0）** ✅ 已完成验收：
   - `gate` 彻底删死代码分析、解除 `overlapping_owner`、改 Diff 聚焦 + 责任二选一仓库台账 + 砍强制外部 `verify` 测试引擎；
   - `worktree` 联动改原生 `git merge-tree --write-tree` 免检出 20ms 合并 + 砍 `symlink_paths`；
   - `manager` 交差与主分支解耦、每仓库极速合入排队、`Wait` 批量返回、联动删减 `verify`/`debt` 沉重逻辑；
@@ -86,19 +86,19 @@
 
 ### A. 与原生设计对齐的方向（重大理念取舍，待通盘拍板）
 
-- [ ] **彻底去语言特化，删死代码分析，简化 `coverage`**（`internal/gate/reachability.go`、`internal/gate/debt.go`、`internal/topology/source.go`）
+- [x] **彻底去语言特化，删死代码分析，简化 `coverage`**（`internal/gate/reachability.go`、`internal/gate/debt.go`、`internal/topology/source.go`）
   - 现状：Go 走 `go/parser` 享一等公民硬拦截与包内引用图，TS/JS/Python/Rust 走脆弱正则，其它语言完全失明；同时导致 Go 文件双倍 AST 解析与裸标识符误判。
   - 方向：彻底删除 `reachability.go` 死代码可达性分析，不再为单一语言开后门；`coverage` 简化为纯语言无关的**全仓文件归属覆盖率（已归属 / 未归属）**，服务于老仓库重建拓扑查漏。
-- [ ] **验收从“全仓扫描”改为“聚焦本次 Diff 变更文件”**（`internal/gate/debt.go`）
+- [x] **验收从“全仓扫描”改为“聚焦本次 Diff 变更文件”**（`internal/gate/debt.go`）
   - 现状：每次自检/验收都扫全仓文件并建全仓引用图，大仓库百并发下很快成为性能瓶颈（叠加 `paths.go` 无分桶 glob 扫描）。
   - 方向：只围绕本次任务实际修改的 Diff 文件和涉及的拓扑分片做检查，复杂度从 O(全仓库) 降为 O(变更集)。
-- [ ] **解除 `overlapping_owner` 伪禁令**（`internal/gate/debt.go`）
+- [x] **解除 `overlapping_owner` 伪禁令**（`internal/gate/debt.go`）
   - 现状：禁止两个模块认领同一个文件。
   - 方向：允许真实世界里的共享文件/大文件由多个模块或代码叶子共同引用，不强制一文件一模块。
-- [ ] **把“硬拦截 / 软警告”统一为“责任二选一（修复 或 说明原因 + pass）”**（`internal/gate/debt.go`、`internal/gate/model.go`）
+- [x] **把“硬拦截 / 软警告”统一为“责任二选一（修复 或 说明原因 + pass）”**（`internal/gate/debt.go`、`internal/gate/model.go`）
   - 现状：5 类债务直接硬拦截且阻断后续流程。
   - 方向：发现任何异常/疑点时，允许执行者二选一——要么直接修掉，要么把真实情况写明并打上 `pass` 标记留痕，由主控审阅。
-- [ ] **砍掉强制外部 `verify` 执行引擎，改为“随 Git 提交的仓库 JSON 测试/责任台账”**（`internal/gate/verify.go`）
+- [x] **砍掉强制外部 `verify` 执行引擎，改为“随 Git 提交的仓库 JSON 测试/责任台账”**（`internal/gate/verify.go`）
   - 现状：网关内置整套外部命令调度、继承合并与回执缓存，在交差与合入时反复强制重跑全量测试，耗时过长且测试本身只能证明特定条件下的可用性。
   - 方向：彻底不再由网关强制替子代理重跑测试；改为**写入仓库内 JSON 台账文件（类似 `probe.json`），随代码提交进 Git 历史**，记录某次提交跑过了什么测试、状态与结果、以及例外项的 `pass` 说明，供主控审阅与按提交哈希精准溯源查证。
 
@@ -110,16 +110,16 @@
 
 ### A. 联动大提速 & 大工程适配项
 
-- [ ] **联动砍测试改造：合并预检改为原生 `git merge-tree --write-tree` 免检出合并**（`internal/worktree/merge.go`）
+- [x] **联动砍测试改造：合并预检改为原生 `git merge-tree --write-tree` 免检出合并**（`internal/worktree/merge.go`）
   - 现状：基准分支推进后，`mergeCandidate` 需临时新建 `--detach` worktree 并完整铺开整仓文件到硬盘跑 `git merge`，主要是为了在硬盘上跑外部测试命令，大仓库每次合并耗时数秒且磁盘 IO 重。
   - 方向：配合砍掉网关强制测试后，直接用 Git 原生 `git merge-tree --write-tree` 在对象库中零检出计算合并树与冲突，再 `commit-tree` 生成合并提交，将并发合入压到几十毫秒级、省掉 99% 硬盘拷贝。
 - [x] **支持自定义 Worktree 存放根路径**（`internal/worktree/git.go`、`internal/worktree/merge.go`）
   - 现状：临时工作目录写死 `os.MkdirTemp("", ...)`，Windows 默认全塞在 C 盘 `%TEMP%`，70~200 并发大项目易打爆 C 盘且跨盘拷贝慢。
   - 方向：支持配置自定义 worktree 根路径（放到空间充裕的数据盘）。
-- [ ] **砍掉 `symlink_paths` 软链接及附带防篡改防御代码**（`internal/worktree/git.go`、`internal/worktree/diff.go`）
+- [x] **砍掉 `symlink_paths` 软链接及附带防篡改防御代码**（`internal/worktree/git.go`、`internal/worktree/diff.go`）
   - 现状：为给裸 worktree 共享忽略依赖，自己写了 `os.Symlink` 建软链 + 近 120 行排除/防修改/防误提交/清理特判逻辑，且存在污染主仓依赖与 Windows 非管理员权限问题。
   - 方向：老仓库初始化与只读排查直接采用不隔离模式原地执行，彻底解决依赖问题；隔离工作树保持纯净原生 `git worktree`，直接砍掉 `symlink_paths` 及其防御代码。
-- [ ] **顺带收益（无需单独大改）**：减少高频重复快照检查后，`.git/objects` 悬空对象增长压力自然大幅减轻。
+- [x] **顺带收益（无需单独大改）**：减少高频重复快照检查后，`.git/objects` 悬空对象增长压力自然大幅减轻。
 
 ---
 
@@ -132,10 +132,10 @@
 - [x] **拆掉全局大锁 `m.mu`，实现状态与写盘解耦**（`internal/manager/manager.go`、`internal/manager/history.go`）
   - 现状：所有任务状态变更、流式事件、同步写 `history.jsonl`（每次重复序列化 64KB `SystemPrompt` 等大字段）、以及全员广播唤醒全挤在一把 `m.mu` 大锁里；且历史文件只追加不归档，启动全量加载。
   - 方向：拆成三块——花名册只留纳秒级登记短锁（或 `sync.Map`）+ **每任务独立小锁** + **写历史移出锁交由后台单协程异步落盘**；大块 `SystemPrompt` 仅写一次不重复抄写，支持历史归档/裁剪。
-- [ ] **交差（`submit`）与主分支解耦，消除百并发踩踏活锁**（`internal/manager/worker.go`）
+- [x] **交差（`submit`）与主分支解耦，消除百并发踩踏活锁**（`internal/manager/worker.go`）
   - 现状：子代理交差时绑死主分支不能推进，一旦并发任务在期间合入主分支，交差直接报错作废重来，高并发极易活锁。
   - 方向：子代理交差只验收并冻结**自己分支上的成果**（本次 Diff + 拓扑检查 + 提交哈希测试流水账），彻底不管主分支是否前进，百并发各自独立交差、零互相打回。
-- [ ] **合入（`merge`）改为每仓库极速排队，消除并发 `ErrMergeChanged` 互撞报错**（`internal/manager/review.go`）
+- [x] **合入（`merge`）改为每仓库极速排队，消除并发 `ErrMergeChanged` 互撞报错**（`internal/manager/review.go`）
   - 现状：多个并发合入同时进来时，只要主分支被前一个推进，其余合入直接撞 `ErrMergeChanged` 报错打回。
   - 方向：配合 `worktree` 的 `git merge-tree --write-tree`（20ms 免检出合并），同仓库合入依次排队自动拿最新主分支 → 对象库合并 → 原子发布；除非真有代码文本冲突，否则并发合入自动排着队全部成功。
 - [x] **删临时大目录挪出主仓锁 + 修复锁内调 Git 阻塞**（`internal/manager/review.go`、`internal/manager/debt.go`）
@@ -144,7 +144,7 @@
 
 ### B. `Wait` 重设计与真 Bug 修复
 
-- [ ] **重新设计 `Wait` 机制**（`internal/manager/manager.go`）
+- [x] **重新设计 `Wait` 机制**（`internal/manager/manager.go`）
   - 现状：硬编码 `WaitTaskLimit = 32` 装不下 70~200 并发；一次只能返回 1 个完成结果，其余已完成任务仅列简略状态；依赖全员惊群广播反复抢大锁重扫。
   - 方向：放宽/取消 32 上限；支持一次批量收走所有已完成任务结果；改为按目标任务终态精准唤醒。
 - [x] **修复子代理查拓扑看不到兄弟占用（`occupied`）的 Bug**（`internal/manager/topology_query.go`）
@@ -153,21 +153,21 @@
 
 ### C. 联动 `gate` 瘦身同步减负
 
-- [ ] 随 `gate` 砍掉强制外部测试和全仓债务扫描后，同步大幅删减 `review.go`、`verify.go`、`debt.go` 中围绕全仓基线/候选树测试回执与日志目录的沉重逻辑（`committedDebt`、`verifyLogs` 等可一并退役）。
+- [x] 随 `gate` 砍掉强制外部测试和全仓债务扫描后，同步大幅删减 `review.go`、`verify.go`、`debt.go` 中围绕全仓基线/候选树测试回执与日志目录的沉重逻辑（`committedDebt`、`verifyLogs` 等可一并退役）。
 
 ---
 
 ## 五、`internal/mcp`（MCP 工具面瘦身：5 工具 → 4 工具）
 
-- [ ] **彻底删除 `verify` 工具**（`internal/mcp/review.go`、`internal/mcp/server.go`）
+- [x] **彻底删除 `verify` 工具**（`internal/mcp/review.go`、`internal/mcp/server.go`）
   - 理由：砍掉网关强制跑测试后，`verify` 工具已无独立存在必要；拓扑完整性、本次 Diff 归属与仓库 JSON 台账核对自动融进交差与合入流程。
-- [ ] **大幅精简 `worker` 参数（19 个 → 约 10 个核心参数）**（`internal/mcp/server.go`）
+- [x] **大幅精简 `worker` 参数（19 个 → 约 10 个核心参数）**（`internal/mcp/server.go`）
   - 砍掉 `interrupt` 与 `redirect_prompt`：改为对同一 `task_id` 直接发新 `prompt`（空闲=续跑，运行中=自动打断转向）。
   - 砍掉 `permission_mode`、`system_prompt`、`config_options`、`symlink_paths`；将 `node_id` / `node_ids` 合并为极轻的 `nodes` 占用标签（仅标记模块占用，不再自动拼 16KB 重上下文）。
   - **保留 `isolate` 为可选项**（初始化拓扑/只读摸底不隔离，并发改代码时按需开启），保留 `task_id`、`workdir`、`prompt`、`title`、`model`、`thought_level`、`mode`、`max_turns`、`base_branch`、`list_capabilities`。
-- [ ] **精简 `wait` 工具（挂起等待 + 缓存保活）**（`internal/mcp/server.go`）
+- [x] **精简 `wait` 工具（挂起等待 + 缓存保活）**（`internal/mcp/server.go`）
   - 保留作为标准 MCP 客户端的阻塞等待与 150s 缓存保活机制；取消 32 个任务上限，精简冗余参数（聚焦 `task_ids`），一次打包返回所有已完成任务。
-- [ ] **精简 `merge` 工具（收口发布 + 自动清理）**（`internal/mcp/review.go`）
+- [x] **精简 `merge` 工具（收口发布 + 自动清理）**（`internal/mcp/review.go`）
   - 保留为极简收口按钮，只留 `task_id`、`commit_message`、`abandon` 3 个核心参数；后台自动排队免检出合并 + 核对台账 + 异步清理临时 worktree 与分支。
-- [ ] **同步精简 `topology` 参数**（`internal/mcp/topology.go`）
+- [x] **同步精简 `topology` 参数**（`internal/mcp/topology.go`）
   - 砍掉死代码相关的 `quadrant` 四象限过滤参数，保留纯语言无关的文件归属 `coverage` 供老仓库重建拓扑查漏。

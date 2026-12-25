@@ -15,6 +15,7 @@
             "WaitResult",
             "Inspection",
             "StartRequest",
+            "ContinueRequest",
             "Executor",
             "round",
             "task"
@@ -24,7 +25,7 @@
     },
     {
       "id": "task-manager-manager-lifecycle",
-      "name": "Manager.Start / Continue / Interrupt",
+      "name": "Manager.Start / Dispatch / Continue / Interrupt",
       "kind": "symbol",
       "code_anchors": [
         {
@@ -33,6 +34,7 @@
             "Manager",
             "New",
             "Manager.Start",
+            "Manager.Dispatch",
             "Manager.Continue",
             "Manager.Close",
             "Manager.Interrupt"
@@ -42,7 +44,7 @@
     },
     {
       "id": "task-manager-manager-wait",
-      "name": "Manager.Wait",
+      "name": "Manager.Wait 批量收集已完成任务",
       "kind": "symbol",
       "code_anchors": [
         {
@@ -85,7 +87,7 @@
       "to": "task-history-history-persist",
       "layer": "data",
       "direction": "roundtrip",
-      "label": "追加任务事件与快照"
+      "label": "异步追加任务事件与快照"
     },
     {
       "id": "task-manager->pr-manager@control#39",
@@ -93,7 +95,7 @@
       "to": "pr-manager-pr-workspace",
       "layer": "control",
       "direction": "roundtrip",
-      "label": "准备隔离任务"
+      "label": "按需准备隔离工作树"
     },
     {
       "id": "task-manager-manager-lifecycle->task-history-history-replay@data",

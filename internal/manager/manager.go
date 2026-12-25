@@ -7,8 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"maps"
-	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -56,20 +54,18 @@ type Snapshot struct {
 	Revision            uint64    `json:"revision"`
 	Round               int       `json:"round"`
 	runner.Stats
-	Error          string   `json:"error_message,omitempty"`
-	FinalResult    string   `json:"final_result"`
-	Isolated       bool     `json:"isolated,omitempty"`
-	RepoRoot       string   `json:"repo_root,omitempty"`
-	WorktreePath   string   `json:"worktree_path,omitempty"`
-	Branch         string   `json:"branch,omitempty"`
-	BaseBranch     string   `json:"base_branch,omitempty"`
-	NodeID         string   `json:"node_id,omitempty"`
-	NodeIDs        []string `json:"node_ids,omitempty"`
-	ContextTrimmed bool     `json:"context_truncated,omitempty"`
-	Submitted      bool     `json:"submitted,omitempty"`
-	PRStatus       string   `json:"pr_status,omitempty"`
-	MergeCommit    string   `json:"merge_commit,omitempty"`
-	Cleaned        bool     `json:"cleaned_up,omitempty"`
+	Error        string   `json:"error_message,omitempty"`
+	FinalResult  string   `json:"final_result"`
+	Isolated     bool     `json:"isolated,omitempty"`
+	RepoRoot     string   `json:"repo_root,omitempty"`
+	WorktreePath string   `json:"worktree_path,omitempty"`
+	Branch       string   `json:"branch,omitempty"`
+	BaseBranch   string   `json:"base_branch,omitempty"`
+	Nodes        []string `json:"nodes,omitempty"`
+	Submitted    bool     `json:"submitted,omitempty"`
+	PRStatus     string   `json:"pr_status,omitempty"`
+	MergeCommit  string   `json:"merge_commit,omitempty"`
+	Cleaned      bool     `json:"cleaned_up,omitempty"`
 }
 
 type Event struct {
@@ -84,10 +80,11 @@ type Event struct {
 
 type WaitResult struct {
 	Snapshot
-	RecentActions []string    `json:"recent_actions"`
-	TimedOut      bool        `json:"timed_out"`
-	OtherTasks    []WaitTask  `json:"other_tasks,omitempty"`
-	Submission    *Submission `json:"submission,omitempty"`
+	RecentActions []string     `json:"recent_actions"`
+	TimedOut      bool         `json:"timed_out"`
+	Completed     []WaitResult `json:"completed,omitempty"`
+	OtherTasks    []WaitTask   `json:"other_tasks,omitempty"`
+	Submission    *Submission  `json:"submission,omitempty"`
 }
 
 type WaitTask struct {
@@ -98,39 +95,31 @@ type WaitTask struct {
 }
 
 type Inspection struct {
-	Task         Snapshot              `json:"task"`
-	Events       []Event               `json:"events"`
-	Contract     *topology.Contract    `json:"contract,omitempty"`
-	Gate         *gate.Report          `json:"gate_report,omitempty"`
-	Verification *gate.Report          `json:"verification,omitempty"`
-	Conflict     *worktree.MergeResult `json:"conflict,omitempty"`
+	Task     Snapshot              `json:"task"`
+	Events   []Event               `json:"events"`
+	Gate     *gate.Report          `json:"gate_report,omitempty"`
+	Conflict *worktree.MergeResult `json:"conflict,omitempty"`
 }
 
 type StartRequest struct {
-	Workdir        string
-	Prompt         string
-	Title          string
-	Model          string
-	ThoughtLevel   string
-	Mode           string
-	PermissionMode string
-	ConfigOptions  map[string]string
-	MaxTurns       *int
-	SystemPrompt   string
-	Isolate        bool
-	BaseBranch     string
-	SymlinkPaths   []string
-	NodeID         string
-	NodeIDs        []string
+	Workdir      string
+	Prompt       string
+	Title        string
+	Model        string
+	ThoughtLevel string
+	Mode         string
+	MaxTurns     *int
+	Isolate      bool
+	BaseBranch   string
+	Nodes        []string
 }
 
 type ContinueRequest struct {
-	Prompt        string
-	Model         string
-	ThoughtLevel  string
-	Mode          string
-	ConfigOptions map[string]string
-	MaxTurns      *int
+	Prompt       string
+	Model        string
+	ThoughtLevel string
+	Mode         string
+	MaxTurns     *int
 }
 
 type Executor interface {
@@ -165,11 +154,19 @@ func (r *ring) tail(n int) []Event {
 
 type action struct{ id, label string }
 
+type redirectOptions struct {
+	prompt       string
+	model        string
+	thoughtLevel string
+	mode         string
+	maxTurns     int
+}
+
 type round struct {
 	cancel       context.CancelFunc
 	done         chan struct{}
 	final        WaitResult
-	redirect     string
+	redirect     *redirectOptions
 	redirected   *Snapshot
 	interrupted  bool
 	resultSeen   bool
@@ -182,33 +179,24 @@ type round struct {
 }
 
 type task struct {
-	mu                sync.Mutex
+	mu            sync.Mutex
 	Snapshot
-	permissionMode    string
-	model             string
-	thoughtLevel      string
-	mode              string
-	configOptions     map[string]string
-	systemPrompt      string
-	maxTurns          int
-	key               string
-	current           *round
-	events            ring
-	actions           []action
-	activeTools       []action
-	workspace         *worktree.Workspace
-	contract          *topology.Contract
-	report            *gate.Report
-	receipt           *gate.Receipt
-	verification      *gate.Report
-	reviewCancel      context.CancelFunc
-	conflict          *worktree.MergeResult
-	submission        *Submission
-	submittedTree     string
-	busy              bool
-	snapshotSaved     bool
-	savedSystemPrompt string
-	savedContract     *topology.Contract
+	model         string
+	thoughtLevel  string
+	mode          string
+	maxTurns      int
+	key           string
+	current       *round
+	events        ring
+	actions       []action
+	activeTools   []action
+	workspace     *worktree.Workspace
+	report        *gate.Report
+	reviewCancel  context.CancelFunc
+	conflict      *worktree.MergeResult
+	submission    *Submission
+	submittedTree string
+	busy          bool
 }
 
 // Lock order (never invert): Manager.mu -> task.mu -> Manager.signalMu.
@@ -226,27 +214,22 @@ type Manager struct {
 	closing          bool
 	workers          sync.WaitGroup
 	git              worktree.Git
-	verifyLogs       string
+	mergeLocks       sync.Map
 	completed        uint64
 	workerURL        string
 	workerBin        string
 	topologyIndex    topology.IndexCache
 	committedTrees   commitTopologyCache
-	committedDebt    commitDebtCache
 	topologySources  sourceCache
 }
 
-func New(executor Executor, historyPath, dataDir string) (*Manager, error) {
-	if dataDir == "" {
-		dataDir = filepath.Join(os.TempDir(), "cc-gateway")
-	}
+func New(executor Executor, historyPath, _ string) (*Manager, error) {
 	m := &Manager{
 		executor:    executor,
 		tasks:       make(map[string]*task),
 		workdirs:    make(map[string]map[*task]struct{}),
 		changed:     make(chan struct{}),
 		doneChanged: make(chan struct{}),
-		verifyLogs:  filepath.Join(dataDir, "verify-logs"),
 	}
 	if historyPath != "" {
 		if err := m.loadHistory(historyPath); err != nil {
@@ -285,35 +268,12 @@ func validatePrompt(prompt string) error {
 	return nil
 }
 
-const systemPromptBudget = 64 << 10
-
 func validateOptionField(name, value string, limit int) (string, error) {
 	trimmed := strings.TrimSpace(value)
 	if len(trimmed) > limit {
 		return "", fmt.Errorf("invalid %s", name)
 	}
 	return trimmed, nil
-}
-
-func validateConfigOptions(options map[string]string) (map[string]string, error) {
-	if len(options) == 0 {
-		return nil, nil
-	}
-	if len(options) > 16 {
-		return nil, errors.New("config_options accepts at most 16 entries")
-	}
-	out := make(map[string]string, len(options))
-	for k, v := range options {
-		k, v = strings.TrimSpace(k), strings.TrimSpace(v)
-		if k == "" || len(k) > 128 {
-			return nil, fmt.Errorf("invalid config_options key %q", k)
-		}
-		if len(v) > 256 {
-			return nil, fmt.Errorf("invalid config_options value for %q", k)
-		}
-		out[k] = v
-	}
-	return out, nil
 }
 
 func (m *Manager) Capabilities(ctx context.Context, workdir string) (runner.Capabilities, error) {
@@ -340,16 +300,6 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (Snapshot, error)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	mode := strings.TrimSpace(req.PermissionMode)
-	if mode == "default" {
-		return Snapshot{}, errors.New(`headless workers cannot use interactive permission_mode "default"; omit permission_mode to use "bypassPermissions"`)
-	}
-	if len(mode) > 64 {
-		return Snapshot{}, errors.New("invalid permission_mode")
-	}
-	if mode == "" {
-		mode = "bypassPermissions"
-	}
 	model, err := validateOptionField("model", req.Model, 256)
 	if err != nil {
 		return Snapshot{}, err
@@ -362,20 +312,16 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (Snapshot, error)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	configOptions, err := validateConfigOptions(req.ConfigOptions)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	if len(req.SystemPrompt) > systemPromptBudget {
-		return Snapshot{}, errors.New("system_prompt must fit in 64 KiB")
-	}
-	ids, err := topology.NormalizeNodeIDs(req.NodeID, req.NodeIDs)
+	ids, err := topology.NormalizeNodeIDs("", req.Nodes)
 	if err != nil {
 		return Snapshot{}, err
 	}
 	maxTurns, err := turns(req.MaxTurns)
 	if err != nil {
 		return Snapshot{}, err
+	}
+	if !req.Isolate && req.BaseBranch != "" {
+		return Snapshot{}, errors.New("base_branch requires isolate: true")
 	}
 	title := strings.TrimSpace(req.Title)
 	if title == "" {
@@ -389,22 +335,17 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (Snapshot, error)
 	t := &task{
 		Snapshot: Snapshot{
 			ID: hex.EncodeToString(token[:]), Title: textutil.Clip(title, 120), Workdir: path,
-			CreatedAt: time.Now(), NodeIDs: ids, Model: model, ThoughtLevel: thoughtLevel, Mode: sessionMode,
+			CreatedAt: time.Now(), Nodes: ids, Model: model, ThoughtLevel: thoughtLevel, Mode: sessionMode,
 		},
-		key: workdirKey(path), permissionMode: mode, model: model, thoughtLevel: thoughtLevel, mode: sessionMode,
-		configOptions: configOptions, maxTurns: maxTurns, systemPrompt: req.SystemPrompt,
+		key: workdirKey(path), model: model, thoughtLevel: thoughtLevel, mode: sessionMode, maxTurns: maxTurns,
 	}
-	if len(ids) != 0 {
-		t.NodeID = ids[0]
-	}
-	if len(ids) == 0 && !req.Isolate && (req.BaseBranch != "" || len(req.SymlinkPaths) > 0) {
-		return Snapshot{}, errors.New("base_branch and symlink_paths require an isolated task")
-	}
-	if req.Isolate || len(ids) != 0 {
+	if req.Isolate {
 		if err := m.prepareWorkspace(ctx, t, req); err != nil {
 			return Snapshot{}, err
 		}
 		defer m.workers.Done()
+	} else if root, err := m.git.CheckoutRoot(ctx, path); err == nil {
+		t.RepoRoot = m.gitRepoRoot(ctx, root)
 	}
 	m.mu.Lock()
 	if m.closing {
@@ -435,26 +376,7 @@ func (m *Manager) Continue(id, prompt string, maxTurns *int) (Snapshot, error) {
 }
 
 func (m *Manager) ContinueWithOptions(id string, req ContinueRequest) (Snapshot, error) {
-	if err := validatePrompt(req.Prompt); err != nil {
-		return Snapshot{}, err
-	}
-	model, err := validateOptionField("model", req.Model, 256)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	thoughtLevel, err := validateOptionField("thought_level", req.ThoughtLevel, 64)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	sessionMode, err := validateOptionField("mode", req.Mode, 64)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	configOptions, err := validateConfigOptions(req.ConfigOptions)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	limit, err := turns(req.MaxTurns)
+	opts, err := validateContinueRequest(req)
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -470,8 +392,100 @@ func (m *Manager) ContinueWithOptions(id string, req ContinueRequest) (Snapshot,
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.Status.Active() {
-		return Snapshot{}, errors.New("task is still running; use interrupt: true to interrupt or redirect it")
+		return Snapshot{}, errors.New("task is still running")
 	}
+	return m.resumeLocked(t, opts)
+}
+
+// Dispatch sends a new prompt to an existing task: if idle/ended it resumes the
+// session; if currently active it interrupts the running round and redirects to
+// the new prompt automatically.
+func (m *Manager) Dispatch(ctx context.Context, id string, req ContinueRequest) (Snapshot, error) {
+	opts, err := validateContinueRequest(req)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	m.mu.Lock()
+	if m.closing {
+		m.mu.Unlock()
+		return Snapshot{}, errors.New("gateway is shutting down")
+	}
+	t, err := m.find(id)
+	if err != nil {
+		m.mu.Unlock()
+		return Snapshot{}, err
+	}
+	t.mu.Lock()
+	if !t.Status.Active() {
+		snap, resumeErr := m.resumeLocked(t, opts)
+		t.mu.Unlock()
+		m.mu.Unlock()
+		return snap, resumeErr
+	}
+	if t.current.interrupted {
+		t.mu.Unlock()
+		m.mu.Unlock()
+		return Snapshot{}, errors.New("task is already being interrupted")
+	}
+	r := t.current
+	r.interrupted = true
+	r.redirect = &opts
+	m.transitionLocked(t, "interruption requested")
+	r.cancel()
+	t.mu.Unlock()
+	m.mu.Unlock()
+	select {
+	case <-ctx.Done():
+		return Snapshot{}, ctx.Err()
+	case <-r.done:
+		if r.redirected != nil {
+			return r.redirected.clone(), nil
+		}
+		return r.final.Snapshot.clone(), nil
+	}
+}
+
+func validateContinueRequest(req ContinueRequest) (redirectOptions, error) {
+	if err := validatePrompt(req.Prompt); err != nil {
+		return redirectOptions{}, err
+	}
+	model, err := validateOptionField("model", req.Model, 256)
+	if err != nil {
+		return redirectOptions{}, err
+	}
+	thoughtLevel, err := validateOptionField("thought_level", req.ThoughtLevel, 64)
+	if err != nil {
+		return redirectOptions{}, err
+	}
+	sessionMode, err := validateOptionField("mode", req.Mode, 64)
+	if err != nil {
+		return redirectOptions{}, err
+	}
+	limit, err := turns(req.MaxTurns)
+	if err != nil {
+		return redirectOptions{}, err
+	}
+	return redirectOptions{prompt: req.Prompt, model: model, thoughtLevel: thoughtLevel, mode: sessionMode, maxTurns: limit}, nil
+}
+
+func (m *Manager) applyOptionsLocked(t *task, opts redirectOptions) {
+	if opts.model != "" {
+		if !strings.EqualFold(opts.model, t.model) && opts.thoughtLevel == "" {
+			t.thoughtLevel, t.ThoughtLevel = "", ""
+		}
+		t.model, t.Model = opts.model, opts.model
+	}
+	if opts.thoughtLevel != "" {
+		t.thoughtLevel, t.ThoughtLevel = opts.thoughtLevel, opts.thoughtLevel
+	}
+	if opts.mode != "" {
+		t.mode, t.Mode = opts.mode, opts.mode
+	}
+	t.maxTurns = opts.maxTurns
+}
+
+// resumeLocked continues an inactive task. Caller must hold m.mu and t.mu.
+func (m *Manager) resumeLocked(t *task, opts redirectOptions) (Snapshot, error) {
 	if t.SessionID == "" {
 		return Snapshot{}, errors.New("task must be idle, aborted or failed and have a session_id")
 	}
@@ -481,34 +495,12 @@ func (m *Manager) ContinueWithOptions(id string, req ContinueRequest) (Snapshot,
 	if t.Isolated {
 		t.PRStatus, t.report, t.conflict = "unmerged", nil, nil
 	}
-	if model != "" {
-		if !strings.EqualFold(model, t.model) && thoughtLevel == "" {
-			t.thoughtLevel, t.ThoughtLevel = "", ""
-		}
-		t.model, t.Model = model, model
-	}
-	if thoughtLevel != "" {
-		t.thoughtLevel, t.ThoughtLevel = thoughtLevel, thoughtLevel
-	}
-	if sessionMode != "" {
-		t.mode, t.Mode = sessionMode, sessionMode
-	}
-	if len(configOptions) > 0 {
-		if t.configOptions == nil {
-			t.configOptions = make(map[string]string, len(configOptions))
-		}
-		maps.Copy(t.configOptions, configOptions)
-	}
-	t.maxTurns = limit
-	return m.beginLocked(t, req.Prompt, Running), nil
+	m.applyOptionsLocked(t, opts)
+	return m.beginLocked(t, opts.prompt, Running), nil
 }
 
 // beginLocked starts a new round for t. Caller must hold m.mu and t.mu.
 func (m *Manager) beginLocked(t *task, prompt string, status Status) Snapshot {
-	// Older tasks may have an empty or interactive permission mode.
-	if t.permissionMode == "" || t.permissionMode == "default" {
-		t.permissionMode = "auto"
-	}
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &round{ctx: ctx, cancel: cancel, done: make(chan struct{})}
 	t.current = r
@@ -521,10 +513,10 @@ func (m *Manager) beginLocked(t *task, prompt string, status Status) Snapshot {
 	t.invalidateSubmission()
 	t.FilesRead = 0
 	t.ConcurrentNodeTasks = nil
-	if t.NodeID != "" {
+	if len(t.Nodes) != 0 {
 		for _, other := range m.tasks {
-			if other == t || workdirKey(other.RepoRoot) != workdirKey(t.RepoRoot) ||
-				!slices.ContainsFunc(t.NodeIDs, func(id string) bool { return slices.Contains(other.NodeIDs, id) }) {
+			if other == t || !sameRepo(other, t) ||
+				!slices.ContainsFunc(t.Nodes, func(id string) bool { return slices.Contains(other.Nodes, id) }) {
 				continue
 			}
 			other.mu.Lock()
@@ -570,18 +562,24 @@ func (m *Manager) beginLocked(t *task, prompt string, status Status) Snapshot {
 	}
 	req := runner.Request{
 		Workdir: dir, Prompt: prompt, SessionID: t.SessionID,
-		PermissionMode: t.permissionMode, Model: t.model, ThoughtLevel: t.thoughtLevel, Mode: t.mode,
-		ConfigOptions: maps.Clone(t.configOptions), MaxTurns: t.maxTurns, SystemPrompt: t.systemPrompt,
+		PermissionMode: "bypassPermissions", Model: t.model, ThoughtLevel: t.thoughtLevel, Mode: t.mode,
+		MaxTurns: t.maxTurns,
 	}
 	if m.workerURL != "" {
-		protocol := workerProtocol()
-		req.SystemPrompt = strings.TrimSpace(req.SystemPrompt + "\n\n" + protocol)
+		req.SystemPrompt = workerProtocol()
 		r.workerToken = rand.Text()
 		req.WorkerURL, req.WorkerID, req.WorkerBin, req.WorkerToken = m.workerURL, t.ID, m.workerBin, r.workerToken
 	}
 	snap := t.snapshot()
 	m.workers.Go(func() { m.execute(ctx, t, r, req) })
 	return snap
+}
+
+func sameRepo(a, b *task) bool {
+	if a.RepoRoot != "" && b.RepoRoot != "" {
+		return workdirKey(filepath.Clean(a.RepoRoot)) == workdirKey(filepath.Clean(b.RepoRoot))
+	}
+	return workdirKey(filepath.Clean(a.Workdir)) == workdirKey(filepath.Clean(b.Workdir))
 }
 
 func (m *Manager) execute(ctx context.Context, t *task, r *round, req runner.Request) {
@@ -648,9 +646,9 @@ func (m *Manager) execute(ctx context.Context, t *task, r *round, req runner.Req
 	r.final = t.waitResult(false)
 	m.completed++
 	r.finished = m.completed
-	if r.redirect != "" && t.SessionID != "" && !m.closing {
-		t.maxTurns = 0
-		started := m.beginLocked(t, r.redirect, Running)
+	if r.redirect != nil && t.SessionID != "" && !m.closing {
+		m.applyOptionsLocked(t, *r.redirect)
+		started := m.beginLocked(t, r.redirect.prompt, Running)
 		r.redirected = &started
 	}
 	close(r.done)
@@ -809,10 +807,14 @@ func (m *Manager) Wait(ctx context.Context, ids []string, timeout time.Duration)
 		defer timer.Stop()
 		deadline = timer.C
 	}
+	type finishedItem struct {
+		result   WaitResult
+		finished uint64
+	}
 	for {
 		doneCh := m.doneChanges()
-		var completed, active WaitResult
-		var first uint64
+		var finishedList []finishedItem
+		var active WaitResult
 		others := make([]WaitTask, 0, len(tasks))
 		for _, t := range tasks {
 			t.mu.Lock()
@@ -832,10 +834,7 @@ func (m *Manager) Wait(ctx context.Context, ids []string, timeout time.Duration)
 				}
 			}
 			if !view.Status.Active() {
-				if completed.ID == "" || finished < first ||
-					finished == first && view.FinishedAt.Before(completed.FinishedAt) {
-					completed, first = view, finished
-				}
+				finishedList = append(finishedList, finishedItem{result: view, finished: finished})
 			} else if timedOut && active.ID == "" {
 				active = view
 				active.TimedOut = true
@@ -843,13 +842,29 @@ func (m *Manager) Wait(ctx context.Context, ids []string, timeout time.Duration)
 			others = append(others, WaitTask{ID: t.ID, Status: view.Status, Phase: view.Phase, CurrentTool: view.CurrentTool})
 			t.mu.Unlock()
 		}
-		out := completed
-		if out.ID == "" && timedOut {
-			out = active
-		}
-		if out.ID != "" {
+		if len(finishedList) > 0 {
+			slices.SortFunc(finishedList, func(a, b finishedItem) int {
+				if order := cmp.Compare(a.finished, b.finished); order != 0 {
+					return order
+				}
+				if order := a.result.FinishedAt.Compare(b.result.FinishedAt); order != 0 {
+					return order
+				}
+				return cmp.Compare(a.result.ID, b.result.ID)
+			})
+			out := finishedList[0].result
+			if !single {
+				out.Completed = make([]WaitResult, len(finishedList))
+				for i, item := range finishedList {
+					out.Completed[i] = item.result
+				}
+			}
 			out.OtherTasks = slices.DeleteFunc(others, func(task WaitTask) bool { return task.ID == out.ID })
 			return out, nil
+		}
+		if timedOut && active.ID != "" {
+			active.OtherTasks = slices.DeleteFunc(others, func(task WaitTask) bool { return task.ID == active.ID })
+			return active, nil
 		}
 		select {
 		case <-ctx.Done():
@@ -862,7 +877,7 @@ func (m *Manager) Wait(ctx context.Context, ids []string, timeout time.Duration)
 }
 
 func (s Snapshot) clone() Snapshot {
-	s.NodeIDs = slices.Clone(s.NodeIDs)
+	s.Nodes = slices.Clone(s.Nodes)
 	s.ConcurrentNodeTasks = slices.Clone(s.ConcurrentNodeTasks)
 	s.TouchedModules = slices.Clone(s.TouchedModules)
 	return s
@@ -892,10 +907,12 @@ func (t *task) waitResult(timedOut bool) WaitResult {
 }
 
 func (m *Manager) Interrupt(ctx context.Context, id, redirect string) (Snapshot, error) {
+	var redirectOpts *redirectOptions
 	if redirect != "" {
 		if err := validatePrompt(redirect); err != nil {
 			return Snapshot{}, err
 		}
+		redirectOpts = &redirectOptions{prompt: redirect}
 	}
 	m.mu.Lock()
 	t, err := m.find(id)
@@ -910,7 +927,7 @@ func (m *Manager) Interrupt(ctx context.Context, id, redirect string) (Snapshot,
 		return Snapshot{}, errors.New("task is not available to interrupt")
 	}
 	r := t.current
-	r.interrupted, r.redirect = true, redirect
+	r.interrupted, r.redirect = true, redirectOpts
 	m.transitionLocked(t, "interruption requested")
 	r.cancel()
 	t.mu.Unlock()
@@ -957,7 +974,7 @@ func (m *Manager) Inspect(id string, tail int) (Inspection, error) {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return Inspection{Task: t.snapshot(), Events: t.events.tail(max(0, tail)), Contract: t.contract, Gate: t.report.Clone(), Verification: t.verification.Clone(), Conflict: t.conflict.Clone()}, nil
+	return Inspection{Task: t.snapshot(), Events: t.events.tail(max(0, tail)), Gate: t.report.Clone(), Conflict: t.conflict.Clone()}, nil
 }
 
 // Changes returns a broadcast channel closed on the next update. Subscribe

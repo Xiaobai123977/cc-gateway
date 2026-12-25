@@ -1,15 +1,41 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "cc-gateway 节点实测记录",
+  "title": "cc-gateway 仓库实测、测试与责任放行台账",
   "description": "Store the ledger at .cc-topology/probe.json.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["nodes"],
   "properties": {
     "nodes": {
       "type": "object",
       "description": "按拓扑节点 ID 记录实测状态和备注。",
       "additionalProperties": { "$ref": "topology.schema.json#/$defs/probe" }
+    },
+    "checks": {
+      "type": "array",
+      "description": "随代码提交的测试与检查流水账。",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "status"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "pattern": "\\S" },
+          "status": { "enum": ["passed", "failed", "untested"] },
+          "note": { "type": "string" }
+        }
+      }
+    },
+    "passes": {
+      "type": "object",
+      "description": "责任二选一放行说明：键为 target 或路径，note 非空即放行。",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["note"],
+        "properties": {
+          "kind": { "enum": ["unowned_file", "missing_anchor_file", "missing_dep_manifest"] },
+          "note": { "type": "string", "minLength": 1, "pattern": "\\S" }
+        }
+      }
     }
   }
 }

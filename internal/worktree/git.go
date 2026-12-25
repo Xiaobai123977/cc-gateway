@@ -276,7 +276,7 @@ func decodeTopologyBlobs(reader *bufio.Reader, blobs []topologyBlob, files map[s
 
 var taskID = regexp.MustCompile(`^[a-f0-9]{16}$`)
 
-func (g *Git) Create(ctx context.Context, repo Repo, id string, links []string) (Workspace, error) {
+func (g *Git) Create(ctx context.Context, repo Repo, id string) (Workspace, error) {
 	if !taskID.MatchString(id) {
 		return Workspace{}, errors.New("invalid task ID")
 	}
@@ -313,59 +313,12 @@ func (g *Git) Create(ctx context.Context, repo Repo, id string, links []string) 
 	if err := ctx.Err(); err != nil {
 		return Workspace{}, errors.Join(err, g.Cleanup(context.WithoutCancel(ctx), w, true))
 	}
-	for _, name := range links {
-		if slices.Contains(w.LinkedPaths, name) {
-			continue
-		}
-		if err := link(w, name); err != nil {
-			cleanErr := g.Cleanup(context.WithoutCancel(ctx), w, true)
-			return Workspace{}, errors.Join(err, cleanErr)
-		}
-		w.LinkedPaths = append(w.LinkedPaths, name)
-	}
 	return w, nil
 }
 
 func within(root, name string) bool {
 	rel, err := filepath.Rel(root, name)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))
-}
-
-func link(w Workspace, name string) error {
-	if !topology.ValidateRelative(name) || topology.IsTopologyPath(strings.ToLower(name)) {
-		return fmt.Errorf("invalid symlink path %q", name)
-	}
-	for _, linked := range w.LinkedPaths {
-		if strings.HasPrefix(name, linked+"/") || strings.HasPrefix(linked, name+"/") {
-			return fmt.Errorf("overlapping symlink paths %q and %q", linked, name)
-		}
-	}
-	source, err := filepath.EvalSymlinks(filepath.Join(w.Root, filepath.FromSlash(name)))
-	if err != nil {
-		return fmt.Errorf("resolve symlink source %q: %w", name, err)
-	}
-	if !within(w.Root, source) || samePath(w.Root, source) {
-		return fmt.Errorf("symlink source %q must resolve inside the base checkout", name)
-	}
-	for current := filepath.Dir(source); within(w.Root, current) && current != w.Root; current = filepath.Dir(current) {
-		if strings.EqualFold(filepath.Base(current), ".git") {
-			return errors.New("cannot link Git metadata")
-		}
-	}
-	if strings.EqualFold(filepath.Base(source), ".git") {
-		return errors.New("cannot link Git metadata")
-	}
-	dst := filepath.Join(w.Path, filepath.FromSlash(name))
-	if _, err := os.Lstat(dst); !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("symlink path %q already exists in the task worktree", name)
-	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0700); err != nil {
-		return err
-	}
-	if err := os.Symlink(source, dst); err != nil {
-		return fmt.Errorf("create symlink %q: %w", name, err)
-	}
-	return nil
 }
 
 func samePath(a, b string) bool {
@@ -438,10 +391,8 @@ func (g *Git) Cleanup(ctx context.Context, w Workspace, force bool) error {
 	if !registered && checkoutExists {
 		return errors.New("managed worktree checkout exists without a matching Git registration")
 	}
-	forceRemove := force
 	if registered && !force && checkoutExists {
-		forceRemove, err = checkCleanupStatus(ctx, w)
-		if err != nil {
+		if err := checkCleanupStatus(ctx, w); err != nil {
 			return err
 		}
 	}
@@ -460,7 +411,7 @@ func (g *Git) Cleanup(ctx context.Context, w Workspace, force bool) error {
 		defer unlock()
 		if registered {
 			args := []string{"worktree", "remove"}
-			if forceRemove || trashPath != "" {
+			if force || trashPath != "" {
 				args = append(args, "--force")
 			}
 			if _, err := run(ctx, w.Root, "", append(args, "--", w.Path)...); err != nil {
@@ -505,30 +456,16 @@ func (g *Git) Cleanup(ctx context.Context, w Workspace, force bool) error {
 	return nil
 }
 
-func checkCleanupStatus(ctx context.Context, w Workspace) (bool, error) {
+func checkCleanupStatus(ctx context.Context, w Workspace) error {
 	if err := w.Check(ctx); err != nil {
-		return false, err
+		return err
 	}
 	status, err := run(ctx, w.Path, "", "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=none")
 	if err != nil {
-		return false, err
+		return err
 	}
-	forceRemove := false
-	for _, entry := range fields(status) {
-		name, untracked := strings.CutPrefix(entry, "?? ")
-		if !untracked || !w.hasSharedLink(name) {
-			return false, errors.New("worktree has local files or edits; use force to discard them")
-		}
-		// Git requires --force to remove these untracked gateway files.
-		forceRemove = true
+	if len(status) != 0 {
+		return errors.New("worktree has local files or edits; use force to discard them")
 	}
-	return forceRemove, nil
-}
-
-func (w Workspace) hasSharedLink(name string) bool {
-	if !slices.ContainsFunc(w.LinkedPaths, func(link string) bool { return samePath(link, name) }) {
-		return false
-	}
-	info, err := os.Lstat(filepath.Join(w.Path, name))
-	return err == nil && info.Mode().Type() == os.ModeSymlink
+	return nil
 }

@@ -1,47 +1,24 @@
 package worktree
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
-	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"cc-gateway/internal/textutil"
 )
 
-func exclusions(links []string) []string {
-	args := []string{"--", "."}
-	for _, name := range links {
-		args = append(args, ":(exclude,top,literal)"+name)
-	}
-	return args
-}
-
-func stageSnapshot(ctx context.Context, root, index string, excluded []string) error {
-	if len(excluded) == 0 {
-		_, err := run(ctx, root, index, "add", "-A")
-		return err
-	}
-	// Passing a broad pathspec to git add can fail on an ignored file even
-	// when the file is excluded. Enumerate eligible paths before staging.
-	paths, err := run(ctx, root, index, append([]string{"ls-files", "-z", "--modified", "--deleted", "--others", "--exclude-standard", "--deduplicate"}, exclusions(excluded)...)...)
-	if err != nil || len(paths) == 0 {
-		return err
-	}
-	_, err = runWithInput(ctx, root, index, bytes.NewReader(paths), "--literal-pathspecs", "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul")
+func stageSnapshot(ctx context.Context, root, index string) error {
+	_, err := run(ctx, root, index, "add", "-A")
 	return err
 }
 
-func snapshotIndex(ctx context.Context, root string, links []string) (string, func(), error) {
+func snapshotIndex(ctx context.Context, root string) (string, func(), error) {
 	dir, err := os.MkdirTemp("", "cc-diff-index-")
 	if err != nil {
 		return "", nil, err
@@ -64,7 +41,7 @@ func snapshotIndex(ctx context.Context, root string, links []string) (string, fu
 			return "", nil, err
 		}
 	}
-	if err := stageSnapshot(ctx, root, index, links); err != nil {
+	if err := stageSnapshot(ctx, root, index); err != nil {
 		cleanup()
 		return "", nil, err
 	}
@@ -72,9 +49,9 @@ func snapshotIndex(ctx context.Context, root string, links []string) (string, fu
 }
 
 // SnapshotFingerprint hashes the tree that would be committed using a
-// temporary index. Ignored files and configured shared links are excluded.
-func (g *Git) SnapshotFingerprint(ctx context.Context, root string, links []string) (string, error) {
-	index, cleanup, err := snapshotIndex(ctx, root, links)
+// temporary index. Ignored files are excluded.
+func (g *Git) SnapshotFingerprint(ctx context.Context, root string) (string, error) {
+	index, cleanup, err := snapshotIndex(ctx, root)
 	if err != nil {
 		return "", err
 	}
@@ -83,8 +60,8 @@ func (g *Git) SnapshotFingerprint(ctx context.Context, root string, links []stri
 	return line(data), err
 }
 
-func (g *Git) SnapshotFiles(ctx context.Context, root string, links []string) (string, []string, error) {
-	index, cleanup, err := snapshotIndex(ctx, root, links)
+func (g *Git) SnapshotFiles(ctx context.Context, root string) (string, []string, error) {
+	index, cleanup, err := snapshotIndex(ctx, root)
 	if err != nil {
 		return "", nil, err
 	}
@@ -97,10 +74,31 @@ func (g *Git) SnapshotFiles(ctx context.Context, root string, links []string) (s
 	return line(tree), fields(files), err
 }
 
-func (g *Git) TopologyFiles(ctx context.Context, root string, excluded []string) ([]string, error) {
-	args := append([]string{"ls-files", "-z", "--cached", "--others", "--exclude-standard", "--deduplicate"}, exclusions(excluded)...)
-	data, err := run(ctx, root, "", args...)
-	return fields(data), err
+func (g *Git) TopologyFiles(ctx context.Context, root string) ([]string, error) {
+	data, err := run(ctx, root, "", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--deduplicate")
+	if err != nil {
+		return nil, err
+	}
+	deletedData, err := run(ctx, root, "", "ls-files", "-z", "--deleted")
+	if err != nil {
+		return nil, err
+	}
+	all := fields(data)
+	deleted := fields(deletedData)
+	if len(deleted) == 0 {
+		return all, nil
+	}
+	delSet := make(map[string]bool, len(deleted))
+	for _, name := range deleted {
+		delSet[name] = true
+	}
+	out := make([]string, 0, len(all))
+	for _, name := range all {
+		if !delSet[name] {
+			out = append(out, name)
+		}
+	}
+	return out, nil
 }
 
 func (g *Git) ChangedFiles(ctx context.Context, repo Repo, base, tree string) ([]Change, error) {
@@ -141,15 +139,14 @@ func (g *Git) DiffStat(ctx context.Context, w Workspace) string {
 		return ""
 	}
 	const limit = 1024
-	paths := exclusions(w.LinkedPaths)
 	out := &capped{limit: limit + 1}
-	args := []string{"-c", "core.quotePath=false", "diff", "--stat=1024,900", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color", base}
-	if err := stream(ctx, w.Path, "", out, append(args, paths...)...); err != nil {
+	args := []string{"-c", "core.quotePath=false", "diff", "--stat=1024,900", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color", base, "--", "."}
+	if err := stream(ctx, w.Path, "", out, args...); err != nil {
 		return ""
 	}
 	untracked := &capped{limit: limit + 1}
-	args = []string{"-c", "core.quotePath=false", "ls-files", "--others", "--exclude-standard"}
-	if err := stream(ctx, w.Path, "", untracked, append(args, paths...)...); err != nil {
+	args = []string{"-c", "core.quotePath=false", "ls-files", "--others", "--exclude-standard", "--", "."}
+	if err := stream(ctx, w.Path, "", untracked, args...); err != nil {
 		return ""
 	}
 	if untracked.data.Len() != 0 {
@@ -162,7 +159,7 @@ func (g *Git) Diff(ctx context.Context, w Workspace) (Diff, error) {
 	if err := w.Check(ctx); err != nil {
 		return Diff{}, err
 	}
-	index, cleanup, err := snapshotIndex(ctx, w.Path, w.LinkedPaths)
+	index, cleanup, err := snapshotIndex(ctx, w.Path)
 	if err != nil {
 		return Diff{}, err
 	}
@@ -180,7 +177,11 @@ func (g *Git) Diff(ctx context.Context, w Workspace) (Diff, error) {
 	if err != nil {
 		return Diff{}, err
 	}
-	out := Diff{Files: make([]Change, 0), TreeHash: line(tree), BaseHead: baseHead, Ancestor: base}
+	snapshotFiles, err := run(ctx, w.Path, index, "ls-files", "--cached", "-z")
+	if err != nil {
+		return Diff{}, err
+	}
+	out := Diff{Files: make([]Change, 0), TreeHash: line(tree), BaseHead: baseHead, Ancestor: base, SnapshotFiles: fields(snapshotFiles)}
 	for _, entry := range fields(raw) {
 		parts := strings.SplitN(entry, "\t", 3)
 		if len(parts) != 3 {
@@ -192,56 +193,5 @@ func (g *Git) Diff(ctx context.Context, w Workspace) (Diff, error) {
 		out.Added += add
 		out.Deleted += deleted
 	}
-	out.PathErrors, err = checkPaths(ctx, w, out.Files)
-	if err != nil {
-		return out, err
-	}
 	return out, nil
-}
-
-func linkedChange(name, linked string) bool {
-	if runtime.GOOS == "windows" {
-		name, linked = strings.ToLower(name), strings.ToLower(linked)
-	}
-	return name == linked || strings.HasPrefix(name, linked+"/") || strings.HasPrefix(linked, name+"/")
-}
-
-func checkPaths(ctx context.Context, w Workspace, changes []Change) ([]string, error) {
-	if len(w.LinkedPaths) == 0 {
-		return nil, nil
-	}
-	staged, err := run(ctx, w.Path, "", "diff", "--cached", "--name-only", "-z", "--")
-	if err != nil {
-		return nil, err
-	}
-	var hard []string
-	for _, linked := range w.LinkedPaths {
-		source, sourceErr := filepath.EvalSymlinks(filepath.Join(w.Root, filepath.FromSlash(linked)))
-		destination := filepath.Join(w.Path, filepath.FromSlash(linked))
-		resolved, resolveErr := filepath.EvalSymlinks(destination)
-		linkInfo, statErr := os.Lstat(destination)
-		if sourceErr != nil || resolveErr != nil || statErr != nil || linkInfo.Mode()&os.ModeSymlink == 0 ||
-			!within(w.Root, source) || !samePath(resolved, source) ||
-			slices.ContainsFunc(fields(staged), func(name string) bool { return linkedChange(name, linked) }) ||
-			slices.ContainsFunc(changes, func(c Change) bool { return linkedChange(c.Path, linked) }) {
-			hard = append(hard, fmt.Sprintf("shared linked path %q was modified", linked))
-		}
-	}
-	return hard, nil
-}
-
-func patch(ctx context.Context, dir, index string, limit int, args ...string) (string, bool, error) {
-	out := &capped{limit: limit}
-	err := stream(ctx, dir, index, out, args...)
-	data := out.data.Bytes()
-	if out.truncated {
-		var i int
-		for i = len(data); i > 0 && len(data)-i < utf8.UTFMax && !utf8.Valid(data[i-1:]); i-- {
-			if utf8.RuneStart(data[i-1]) {
-				data = data[:i-1]
-				break
-			}
-		}
-	}
-	return strings.ToValidUTF8(string(data), "?"), out.truncated, err
 }

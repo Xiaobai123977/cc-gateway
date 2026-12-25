@@ -232,55 +232,6 @@ func TestDependencySourceAdapterAndCache(test *testing.T) {
 	}
 }
 
-func TestBuildTaskContextDependenciesBudgetLevels(test *testing.T) {
-	tree := &Topology{
-		Nodes: []Node{
-			{ID: "parent", Name: "Parent", Children: []Node{{ID: "child", Name: "Child"}}},
-			{ID: "peer", Name: "Peer"},
-		},
-		Dependencies: []Dependency{
-			{ID: "go", Kind: "runtime", Name: "go", Version: "1.25.0"},
-			{ID: "child-dll", Kind: "native_lib", Name: "child.dll", Platforms: []string{"windows"}, Probeability: "platform_only", Consumers: []string{"child"}, Note: "only on windows desktops"},
-			{ID: "parent-lib", Kind: "library", Name: "parent-lib", Version: "v1.2.3", Consumers: []string{"parent"}, Manifest: "go.mod", Note: "pinned for the parent"},
-			{ID: "peer-cli", Kind: "cli", Name: "peer-cli", Consumers: []string{"peer"}, Note: "not inherited"},
-		},
-	}
-	if err := tree.Validate(); err != nil {
-		test.Fatal(err)
-	}
-	contract, prompt, trimmed, err := tree.BuildTaskContext([]string{"child"}, 0)
-	if err != nil || trimmed || !slices.Equal(dependencyIDs(contract.Dependencies), []string{"go", "child-dll", "parent-lib"}) {
-		test.Fatalf("contract dependencies: %+v, trimmed=%v, %v", contract.Dependencies, trimmed, err)
-	}
-	for _, marker := range []string{`"go"`, `"parent-lib"`, `"child.dll"`, "only on windows desktops", "pinned for the parent"} {
-		if !strings.Contains(prompt, marker) {
-			test.Fatalf("level 0 prompt lacks %q: %s", marker, prompt)
-		}
-	}
-	level1, prompt, trimmed, err := tree.BuildTaskContext([]string{"child"}, len(prompt)-1)
-	if err != nil || !trimmed || !slices.Equal(dependencyIDs(level1.Dependencies), []string{"go", "child-dll", "parent-lib"}) {
-		test.Fatalf("level 1 contract: %+v, trimmed=%v, %v", level1.Dependencies, trimmed, err)
-	}
-	if strings.Contains(prompt, "only on windows desktops") || strings.Contains(prompt, `"manifest"`) ||
-		!strings.Contains(prompt, `"child.dll"`) || !strings.Contains(prompt, `"1.25.0"`) {
-		test.Fatalf("level 1 trimming: %s", prompt)
-	}
-	level2Prompt := ""
-	for budget := len(prompt) - 1; budget > 0; budget-- {
-		_, candidate, _, err := tree.BuildTaskContext([]string{"child"}, budget)
-		if err != nil {
-			test.Fatal(err)
-		}
-		if strings.Contains(candidate, "worker topology --mode deps") {
-			level2Prompt = candidate
-			break
-		}
-	}
-	if level2Prompt == "" || strings.Contains(level2Prompt, `"child.dll"`) || strings.Contains(level2Prompt, `"dependencies"`) {
-		test.Fatalf("level 2 prompt: %s", level2Prompt)
-	}
-}
-
 func TestDependencyQueryPagination(test *testing.T) {
 	deps := make([]Dependency, 0, maxQueryLimit+5)
 	for i := 0; i < maxQueryLimit+5; i++ {

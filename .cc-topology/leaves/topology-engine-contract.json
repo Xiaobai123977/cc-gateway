@@ -2,46 +2,15 @@
   "parent": "topology-engine",
   "nodes": [
     {
-      "id": "topology-engine-topo-contract",
-      "name": "topology.go BuildTaskContext",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/topology/topology.go",
-          "symbols": [
-            "Topology.BuildTaskContext"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "topology-engine-topo-verify-plan",
-      "name": "verify.go ResolveTaskVerifyPlan",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/topology/verify.go",
-          "symbols": [
-            "VerifySpec",
-            "VerifyStep",
-            "ValidateVerifySteps",
-            "Topology.ResolveTaskVerifyPlan",
-            "VerifyPlansChanged"
-          ]
-        }
-      ]
-    },
-    {
       "id": "topology-engine-topo-scope",
-      "name": "绑定节点和导航路径",
+      "name": "节点归一化与路径规则",
       "kind": "symbol",
       "code_anchors": [
         {
           "path": "internal/topology/scope.go",
           "symbols": [
             "IsTestPath",
-            "NormalizeNodeIDs",
-            "Topology.taskShards"
+            "NormalizeNodeIDs"
           ]
         },
         {
@@ -68,7 +37,7 @@
     },
     {
       "id": "topology-engine-topo-source",
-      "name": "source.go ParseSource",
+      "name": "source.go ParseSource（仅用于查询行区间）",
       "kind": "symbol",
       "code_anchors": [
         {
@@ -85,27 +54,20 @@
     },
     {
       "id": "topology-engine-topo-probe-ledger",
-      "name": "probe.go LoadProbeDocument",
+      "name": "probe.go 仓库实测、测试流水账与放行台账",
       "kind": "symbol",
       "code_anchors": [
         {
           "path": "internal/topology/probe.go",
           "symbols": [
             "ProbeDocument",
-            "LoadProbeDocument"
+            "DecodeProbeDocumentStrict",
+            "LoadProbeDocument",
+            "LoadProbeDocumentStrict"
           ]
         }
       ]
     }
   ],
-  "edges": [
-    {
-      "id": "topology-engine-topo-contract->topology-engine-topo-scope@data",
-      "from": "topology-engine-topo-contract",
-      "to": "topology-engine-topo-scope",
-      "layer": "data",
-      "direction": "roundtrip",
-      "label": "定位绑定节点的分片"
-    }
-  ]
+  "edges": []
 }

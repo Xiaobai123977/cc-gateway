@@ -130,11 +130,9 @@ func TestWorkerSubmitPrintsInlineDiagnostics(t *testing.T) {
 			t.Errorf("unexpected worker request: %s", r.URL.Path)
 		}
 		_ = json.NewEncoder(w).Encode(workerapi.WorkerResponse{
-			VerifyStatus: "failed", FindingCount: 3,
-			BlockingDebt: []gate.DebtEntry{{Path: "new.go", Kind: "unowned_file", Message: "Add an anchor."}},
-			Warnings: []gate.Warning{
-				{Code: "verify_failed", Message: "Verification step tests failed.", Evidence: []string{strings.Repeat("fixture progress\n", 60) + "FAIL TestReview: missing code anchor"}},
-			},
+			FindingCount: 3,
+			HardErrors:   []string{"topology_removed: candidate removes topology"},
+			Findings:     []gate.Finding{{Path: "new.go", Kind: "unowned_file", Message: "Add an anchor or pass rationale."}},
 		})
 	}))
 	t.Cleanup(server.Close)
@@ -145,20 +143,17 @@ func TestWorkerSubmitPrintsInlineDiagnostics(t *testing.T) {
 	if err := workerCLI(context.Background(), []string{"submit"}, &out); err == nil {
 		t.Fatal("expected an unsuccessful submission")
 	}
-	for _, want := range []string{"Verification step tests failed", "FAIL TestReview: missing code anchor", "unowned_file new.go", "worker topology --mode coverage"} {
+	for _, want := range []string{"topology_removed", "unowned_file new.go", "worker topology --mode coverage"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("missing %q in output:\n%s", want, out.String())
 		}
 	}
-	if strings.Contains(out.String(), "worker explain") {
-		t.Fatalf("obsolete advice printed: %s", out.String())
-	}
 }
 
-func TestWorkerSubmitPrintsCompletionSignalWithAdvisory(t *testing.T) {
+func TestWorkerSubmitPrintsCompletionSignalWithPassedFindings(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"submission":{"submitted":true,"verify_status":"passed"},"warnings":[{"code":"unreachable_file","target":"owned.go","message":"No static entry path."}]}`))
+		_, _ = w.Write([]byte(`{"submission":{"submitted":true,"checks":[{"name":"unit","status":"passed"}],"passed_findings":[{"kind":"unowned_file","path":"note.txt","pass_note":"temporary"}]},"passed_findings":[{"kind":"unowned_file","path":"note.txt","pass_note":"temporary"}]}`))
 	}))
 	t.Cleanup(server.Close)
 	t.Setenv("CC_GATEWAY_URL", server.URL)
@@ -168,8 +163,8 @@ func TestWorkerSubmitPrintsCompletionSignalWithAdvisory(t *testing.T) {
 	if err := workerCLI(t.Context(), []string{"submit"}, &out); err != nil {
 		t.Fatal(err)
 	}
-	want := "Submission accepted (verification: passed). Do not edit further or re-submit; finish now and return a concise summary.\n"
-	if !strings.Contains(out.String(), "unreachable_file owned.go") || !strings.HasSuffix(out.String(), want) {
+	want := "Submission accepted (checks: 1, passed_findings: 1). Do not edit further or re-submit; finish now and return a concise summary.\n"
+	if !strings.Contains(out.String(), "passed unowned_file note.txt: temporary") || !strings.HasSuffix(out.String(), want) {
 		t.Fatalf("submission output: %q", out.String())
 	}
 }

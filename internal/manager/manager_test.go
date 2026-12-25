@@ -1,21 +1,18 @@
 package manager
 
 import (
-	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 
 	"cc-gateway/internal/gate"
 	"cc-gateway/internal/runner"
-	"cc-gateway/internal/topology"
 	"cc-gateway/internal/worktree"
 )
 
@@ -30,28 +27,21 @@ type mockRunner chan *mockRun
 
 func TestInspectReturnsDetachedSnapshots(t *testing.T) {
 	m, _, _ := fixture(t, "")
-	duration := int64(12)
 	m.tasks["fixture"] = &task{
-		Snapshot: Snapshot{ID: "fixture", NodeIDs: []string{"module"}},
-		contract: &topology.Contract{Node: topology.Node{Meta: map[string]any{
-			"tags": []any{map[string]any{"owner": "original"}},
-		}, Anchors: []topology.Anchor{{Path: "a.go", Symbols: []string{"Alpha"}}}}},
-		report:       &gate.Report{WarningSummary: gate.WarningSummary{HardErrors: []string{"original"}}},
-		verification: &gate.Report{VerifySteps: []gate.StepResult{{Name: "test", DurationMS: &duration}}},
-		conflict:     &worktree.MergeResult{ConflictingFiles: []string{"a.go"}},
+		Snapshot: Snapshot{ID: "fixture", Nodes: []string{"module"}},
+		report:   &gate.Report{HardErrors: []string{"original"}},
+		conflict: &worktree.MergeResult{ConflictingFiles: []string{"a.go"}},
 	}
 	first, err := m.Inspect("fixture", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	first.Task.NodeIDs[0] = "changed"
+	first.Task.Nodes[0] = "changed"
 	first.Gate.HardErrors[0] = "changed"
-	*first.Verification.VerifySteps[0].DurationMS = 20
 	first.Conflict.ConflictingFiles[0] = "changed"
 	next, err := m.Inspect("fixture", 0)
-	if err != nil || next.Task.NodeIDs[0] != "module" ||
-		next.Contract != first.Contract || next.Gate.HardErrors[0] != "original" ||
-		*next.Verification.VerifySteps[0].DurationMS != 12 || next.Conflict.ConflictingFiles[0] != "a.go" {
+	if err != nil || next.Task.Nodes[0] != "module" ||
+		next.Gate.HardErrors[0] != "original" || next.Conflict.ConflictingFiles[0] != "a.go" {
 		t.Fatalf("inspection exposed live state: %+v, %v", next, err)
 	}
 }
@@ -83,7 +73,7 @@ func fixture(t *testing.T, history string) (*Manager, mockRunner, context.Contex
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	t.Cleanup(cancel)
-	executor := make(mockRunner, 4)
+	executor := make(mockRunner, 8)
 	m, err := New(executor, history, "")
 	if err != nil {
 		t.Fatal(err)
@@ -124,36 +114,6 @@ func startTask(t *testing.T, m *Manager, dir string) Snapshot {
 		t.Fatalf("bad start: %+v", task)
 	}
 	return task
-}
-
-func TestRejectInteractivePermissionMode(t *testing.T) {
-	m, _, ctx := fixture(t, "")
-	task, err := m.Start(ctx, StartRequest{Workdir: t.TempDir(), Prompt: "Do work", PermissionMode: "default"})
-	const want = `headless workers cannot use interactive permission_mode "default"; omit permission_mode to use "bypassPermissions"`
-	if err == nil || err.Error() != want || task.ID != "" || len(m.List()) != 0 {
-		t.Fatalf("start with interactive mode: %+v, %v", task, err)
-	}
-}
-
-func TestResumeLegacyInteractivePermissionMode(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "history.jsonl")
-	task := Snapshot{ID: "legacy", Workdir: dir, Status: Idle, SessionID: "saved"}
-	record := historyRecord{ID: task.ID, Task: &task, PermissionMode: "default"}
-	data, err := json.Marshal(record)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, append(data, '\n'), 0600); err != nil {
-		t.Fatal(err)
-	}
-	m, executor, ctx := fixture(t, path)
-	if _, err := m.Continue(task.ID, "Resume", nil); err != nil {
-		t.Fatal(err)
-	}
-	if got := nextRun(t, ctx, executor).req.PermissionMode; got != "auto" {
-		t.Fatalf("legacy task resumed with permission mode %q", got)
-	}
 }
 
 func TestLifecycleAndWorkdirWarning(t *testing.T) {
@@ -212,36 +172,46 @@ func TestLifecycleAndWorkdirWarning(t *testing.T) {
 	}
 }
 
-func TestWaitReturnsFirstCompletedTask(t *testing.T) {
+func TestWaitBatchReturnsAllCompletedTasks(t *testing.T) {
 	m, executor, ctx := fixture(t, "")
 	a := startTask(t, m, t.TempDir())
 	ra := nextRun(t, ctx, executor)
 	b := startTask(t, m, t.TempDir())
 	rb := nextRun(t, ctx, executor)
+	c := startTask(t, m, t.TempDir())
+	rc := nextRun(t, ctx, executor)
+
 	type response struct {
 		result WaitResult
 		err    error
 	}
 	wait := make(chan response, 1)
 	go func() {
-		out, err := m.Wait(ctx, []string{a.ID, b.ID}, time.Second)
+		out, err := m.Wait(ctx, []string{a.ID, b.ID, c.ID}, time.Second)
 		wait <- response{out, err}
 	}()
 	doneRound(t, m, ctx, b, rb)
 	select {
 	case out := <-wait:
 		if out.err != nil || out.result.ID != b.ID || out.result.TimedOut || out.result.Status != Idle ||
-			len(out.result.OtherTasks) != 1 || out.result.OtherTasks[0].ID != a.ID || out.result.OtherTasks[0].Status != Running {
+			len(out.result.Completed) != 1 || out.result.Completed[0].ID != b.ID ||
+			len(out.result.OtherTasks) != 2 {
 			t.Fatalf("first completed task: %+v, %v", out.result, out.err)
 		}
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
+	// Finish a as well while c is still running; batch Wait should return BOTH b and a in Completed!
 	doneRound(t, m, ctx, a, ra)
-	ready, err := m.Wait(ctx, []string{a.ID, b.ID}, 0)
-	if err != nil || ready.ID != b.ID || ready.TimedOut {
-		t.Fatalf("already completed: %+v, %v", ready, err)
+	batch, err := m.Wait(ctx, []string{a.ID, b.ID, c.ID}, 0)
+	if err != nil || batch.TimedOut || batch.ID != b.ID || len(batch.Completed) != 2 {
+		t.Fatalf("batch completed: %+v, %v", batch, err)
 	}
+	gotIDs := []string{batch.Completed[0].ID, batch.Completed[1].ID}
+	if !slices.Equal(gotIDs, []string{b.ID, a.ID}) {
+		t.Fatalf("batch completed order: %v, want [%s %s]", gotIDs, b.ID, a.ID)
+	}
+	doneRound(t, m, ctx, c, rc)
 }
 
 func TestWaitTimeoutAndWake(t *testing.T) {
@@ -280,10 +250,10 @@ func TestWaitTimeoutAndWake(t *testing.T) {
 	}
 }
 
-func TestInterruptAndRedirect(t *testing.T) {
+func TestDispatchAutoInterruptsActiveAndResumesIdle(t *testing.T) {
 	m, executor, ctx := fixture(t, "")
 	limit := 5
-	task, err := m.Start(ctx, StartRequest{Workdir: t.TempDir(), Prompt: "Do work", PermissionMode: "plan", MaxTurns: &limit})
+	task, err := m.Start(ctx, StartRequest{Workdir: t.TempDir(), Prompt: "Do work", MaxTurns: &limit})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -294,10 +264,12 @@ func TestInterruptAndRedirect(t *testing.T) {
 	tk.mu.Lock()
 	old := tk.current
 	tk.mu.Unlock()
-	out, err := m.Interrupt(ctx, task.ID, "new scope")
+
+	// Dispatch on an ACTIVE task automatically interrupts and redirects!
+	out, err := m.Dispatch(ctx, task.ID, ContinueRequest{Prompt: "new scope", ThoughtLevel: "high"})
 	if err != nil || out.ID != task.ID || out.Workdir != task.Workdir || out.Round != task.Round+1 ||
-		out.Status != Running || out.SessionID != "session-on-stop" || !out.FinishedAt.IsZero() {
-		t.Fatalf("redirect: %+v, %v", out, err)
+		out.Status != Running || out.SessionID != "session-on-stop" || out.ThoughtLevel != "high" || !out.FinishedAt.IsZero() {
+		t.Fatalf("dispatch redirect: %+v, %v", out, err)
 	}
 	select {
 	case <-a.cancelled:
@@ -309,14 +281,25 @@ func TestInterruptAndRedirect(t *testing.T) {
 		t.Fatalf("old round: %+v", old.final)
 	}
 	b := nextRun(t, ctx, executor)
-	if b.req.Prompt != "new scope" || b.req.SessionID != "session-on-stop" || b.req.MaxTurns != 0 || b.req.PermissionMode != "plan" {
+	if b.req.Prompt != "new scope" || b.req.SessionID != "session-on-stop" || b.req.MaxTurns != 0 || b.req.ThoughtLevel != "high" {
 		t.Fatalf("redirect process: %+v", b.req)
 	}
-	out, err = m.Interrupt(ctx, task.ID, "")
-	if err != nil || out.Status != Aborted || out.Round != task.Round+1 {
-		t.Fatalf("interrupt: %+v, %v", out, err)
+	// Finish round 2, then Dispatch on IDLE task resumes it.
+	doneRound(t, m, ctx, task, b)
+	resumed, err := m.Dispatch(ctx, task.ID, ContinueRequest{Prompt: "round 3"})
+	if err != nil || resumed.Status != Running || resumed.Round != 3 {
+		t.Fatalf("dispatch resume: %+v, %v", resumed, err)
 	}
-	if _, err := m.Interrupt(ctx, task.ID, "again"); err == nil {
+	c := nextRun(t, ctx, executor)
+	if c.req.Prompt != "round 3" {
+		t.Fatalf("round 3 req: %+v", c.req)
+	}
+	// Pure stop via Interrupt("", "").
+	stopped, err := m.Interrupt(ctx, task.ID, "")
+	if err != nil || stopped.Status != Aborted || stopped.Round != 3 {
+		t.Fatalf("stop: %+v, %v", stopped, err)
+	}
+	if _, err := m.Interrupt(ctx, task.ID, ""); err == nil {
 		t.Fatal("interrupted terminal task")
 	}
 }
@@ -358,18 +341,17 @@ func TestModelThoughtLevelAndContinueOverride(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "history.jsonl")
 	m, executor, ctx := fixture(t, path)
 	task, err := m.Start(ctx, StartRequest{
-		Workdir:       t.TempDir(),
-		Prompt:        "initial",
-		Model:         " minimax/MiniMax-M4 ",
-		ThoughtLevel:  " low ",
-		Mode:          " default ",
-		ConfigOptions: map[string]string{" contextWindow ": " 400000 "},
+		Workdir:      t.TempDir(),
+		Prompt:       "initial",
+		Model:        " minimax/MiniMax-M4 ",
+		ThoughtLevel: " low ",
+		Mode:         " default ",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	r := nextRun(t, ctx, executor)
-	if r.req.Model != "minimax/MiniMax-M4" || r.req.ThoughtLevel != "low" || r.req.Mode != "default" || r.req.ConfigOptions["contextWindow"] != "400000" {
+	if r.req.Model != "minimax/MiniMax-M4" || r.req.ThoughtLevel != "low" || r.req.Mode != "default" {
 		t.Fatalf("start request: %+v", r.req)
 	}
 	emitEvents(t, ctx, r,
@@ -388,7 +370,7 @@ func TestModelThoughtLevelAndContinueOverride(t *testing.T) {
 		t.Fatal(err)
 	}
 	r2 := nextRun(t, ctx, executor)
-	if r2.req.Model != "minimax/MiniMax-M4" || r2.req.ThoughtLevel != "max" || r2.req.ConfigOptions["contextWindow"] != "400000" {
+	if r2.req.Model != "minimax/MiniMax-M4" || r2.req.ThoughtLevel != "max" {
 		t.Fatalf("continued request: %+v", r2.req)
 	}
 	emitEvents(t, ctx, r2,
@@ -406,7 +388,7 @@ func TestModelThoughtLevelAndContinueOverride(t *testing.T) {
 		t.Fatal(err)
 	}
 	r3 := nextRun(t, ctx2, executor2)
-	if r3.req.Model != "minimax/MiniMax-M4" || r3.req.ThoughtLevel != "max" || r3.req.ConfigOptions["contextWindow"] != "400000" {
+	if r3.req.Model != "minimax/MiniMax-M4" || r3.req.ThoughtLevel != "max" {
 		t.Fatalf("reopened request: %+v", r3.req)
 	}
 	emitEvents(t, ctx2, r3, runner.Event{Kind: runner.Result, Summary: "done"})
@@ -429,101 +411,6 @@ func TestModelThoughtLevelAndContinueOverride(t *testing.T) {
 	r4.exit <- nil
 }
 
-func TestHistoryDeduplicatesSystemPromptAndContract(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "history.jsonl")
-	m, executor, ctx := fixture(t, path)
-	repo := repoFixture(t, true)
-	bigPrompt := strings.Repeat("custom-system-guidance ", 512)
-	task, err := m.Start(ctx, StartRequest{
-		Workdir:      repo,
-		Prompt:       "work",
-		NodeID:       "alpha",
-		SystemPrompt: bigPrompt,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		_ = m.Cleanup(context.Background(), task.ID, true)
-	})
-	r := nextRun(t, ctx, executor)
-	emitEvents(t, ctx, r,
-		runner.Event{Kind: runner.Session, SessionID: "s1"},
-		runner.Event{Kind: runner.ToolStart, ToolID: "t1", Tool: "Read"},
-		runner.Event{Kind: runner.ToolEnd, ToolID: "t1"},
-		runner.Event{Kind: runner.Result, Summary: "done"},
-	)
-	r.exit <- nil
-	if _, err := m.Wait(ctx, []string{task.ID}, 2*time.Second); err != nil {
-		t.Fatal(err)
-	}
-	// Run a second round to create more snapshot records.
-	if _, err := m.Continue(task.ID, "round 2", nil); err != nil {
-		t.Fatal(err)
-	}
-	r2 := nextRun(t, ctx, executor)
-	emitEvents(t, ctx, r2,
-		runner.Event{Kind: runner.Session, SessionID: "s1"},
-		runner.Event{Kind: runner.Result, Summary: "done 2"},
-	)
-	r2.exit <- nil
-	if _, err := m.Wait(ctx, []string{task.ID}, 2*time.Second); err != nil {
-		t.Fatal(err)
-	}
-	m.Close()
-
-	// Inspect raw JSONL lines: system_prompt and contract must appear only ONCE across all snapshots.
-	f, err := os.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	promptWrites, contractWrites, snapshotCount := 0, 0, 0
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 128<<10), 1<<20)
-	for scanner.Scan() {
-		var rec historyRecord
-		if err := json.Unmarshal(scanner.Bytes(), &rec); err != nil {
-			t.Fatal(err)
-		}
-		if rec.Task != nil {
-			snapshotCount++
-		}
-		if rec.SystemPrompt != "" {
-			promptWrites++
-		}
-		if rec.Contract != nil {
-			contractWrites++
-		}
-	}
-	if err := scanner.Err(); err != nil {
-		t.Fatal(err)
-	}
-	if snapshotCount < 5 || promptWrites != 1 || contractWrites != 1 {
-		t.Fatalf("expected 1 system_prompt and 1 contract write across %d snapshots, got prompt=%d contract=%d",
-			snapshotCount, promptWrites, contractWrites)
-	}
-
-	// Reopen and verify SystemPrompt and Contract were completely preserved on replay.
-	reopened, executor2, ctx2 := fixture(t, path)
-	view, err := reopened.Inspect(task.ID, 0)
-	if err != nil || view.Contract == nil || view.Contract.Node.ID != "alpha" {
-		t.Fatalf("replayed contract lost: %+v, %v", view.Contract, err)
-	}
-	if _, err := reopened.Continue(task.ID, "round 3", nil); err != nil {
-		t.Fatal(err)
-	}
-	r3 := nextRun(t, ctx2, executor2)
-	if !strings.Contains(r3.req.SystemPrompt, bigPrompt) || !strings.Contains(r3.req.SystemPrompt, `"path":"a.go"`) {
-		t.Fatalf("replayed system prompt lost content (len=%d)", len(r3.req.SystemPrompt))
-	}
-	emitEvents(t, ctx2, r3, runner.Event{Kind: runner.Result, Summary: "done 3"})
-	r3.exit <- nil
-	if _, err := reopened.Wait(ctx2, []string{task.ID}, 2*time.Second); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestWaitLimit256AndNoSpuriousDoneWake(t *testing.T) {
 	if WaitTaskLimit != 256 {
 		t.Fatalf("WaitTaskLimit = %d, want 256", WaitTaskLimit)
@@ -532,7 +419,6 @@ func TestWaitLimit256AndNoSpuriousDoneWake(t *testing.T) {
 	task := startTask(t, m, t.TempDir())
 	r := nextRun(t, ctx, executor)
 	doneCh := m.doneChanges()
-	// Tool events must NOT close doneChanged (only m.changed for Web SSE).
 	for i := range 20 {
 		id := fmt.Sprintf("tool-%d", i)
 		emitEvents(t, ctx, r,
@@ -610,7 +496,6 @@ func TestManagerConcurrentStressAndAsyncHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Concurrently inspect/list while waiting for all 64 tasks to complete.
 	var readerWG sync.WaitGroup
 	stopReaders := make(chan struct{})
 	for range 4 {
@@ -635,9 +520,13 @@ func TestManagerConcurrentStressAndAsyncHistory(t *testing.T) {
 			readerWG.Wait()
 			t.Fatalf("wait failed with %d remaining: %+v, %v", len(remaining), res, err)
 		}
+		doneSet := map[string]bool{res.ID: true}
+		for _, item := range res.Completed {
+			doneSet[item.ID] = true
+		}
 		next := remaining[:0]
 		for _, id := range remaining {
-			if id != res.ID {
+			if !doneSet[id] {
 				next = append(next, id)
 			}
 		}
@@ -647,7 +536,6 @@ func TestManagerConcurrentStressAndAsyncHistory(t *testing.T) {
 	readerWG.Wait()
 	m.Close()
 
-	// Verify all 64 tasks flushed cleanly to history and replay cleanly.
 	reopened, err := New(stressRunner{}, historyPath, "")
 	if err != nil {
 		t.Fatal(err)

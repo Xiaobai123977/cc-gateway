@@ -9,12 +9,11 @@ type Repo struct {
 
 type Workspace struct {
 	Repo
-	ID          string   `json:"task_id"`
-	Path        string   `json:"worktree_path"`
-	Branch      string   `json:"branch"`
-	BaseCommit  string   `json:"base_commit"`
-	RunDir      string   `json:"run_dir"`
-	LinkedPaths []string `json:"symlink_paths,omitempty"`
+	ID         string `json:"task_id"`
+	Path       string `json:"worktree_path"`
+	Branch     string `json:"branch"`
+	BaseCommit string `json:"base_commit"`
+	RunDir     string `json:"run_dir"`
 }
 
 type Change struct {
@@ -25,14 +24,14 @@ type Change struct {
 }
 
 type Diff struct {
-	Files      []Change     `json:"files"`
-	Added      int          `json:"added"`
-	Deleted    int          `json:"deleted"`
-	TreeHash   string       `json:"-"`
-	BaseHead   string       `json:"-"`
-	Ancestor   string       `json:"-"`
-	PathErrors []string     `json:"-"`
-	Conflict   *MergeResult `json:"-"`
+	Files         []Change     `json:"files"`
+	Added         int          `json:"added"`
+	Deleted       int          `json:"deleted"`
+	TreeHash      string       `json:"-"`
+	BaseHead      string       `json:"-"`
+	Ancestor      string       `json:"-"`
+	SnapshotFiles []string     `json:"-"`
+	Conflict      *MergeResult `json:"-"`
 }
 
 type MergeResult struct {
@@ -62,6 +61,6 @@ type MergedFile struct {
 }
 
 type MergedTree struct {
-	Dir, Hash string
-	Commit    string
+	Hash   string
+	Commit string
 }

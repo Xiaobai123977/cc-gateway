@@ -14,7 +14,6 @@ type taskTree struct {
 	root     string
 	repoRoot string
 	git      bool
-	excluded []string
 }
 
 func (m *Manager) gitRepoRoot(ctx context.Context, checkoutRoot string) string {
@@ -33,7 +32,7 @@ func (m *Manager) reviewTree(ctx context.Context, t *task) taskTree {
 		if repoRoot == "" {
 			repoRoot = w.Root
 		}
-		return taskTree{root: w.Path, repoRoot: repoRoot, git: true, excluded: w.LinkedPaths}
+		return taskTree{root: w.Path, repoRoot: repoRoot, git: true}
 	}
 	if root, err := m.git.CheckoutRoot(ctx, t.Workdir); err == nil {
 		return taskTree{root: root, repoRoot: m.gitRepoRoot(ctx, root), git: true}
@@ -43,14 +42,21 @@ func (m *Manager) reviewTree(ctx context.Context, t *task) taskTree {
 
 func (m *Manager) checkReviewTree(ctx context.Context, tree taskTree, want string) error {
 	if tree.git {
-		return m.checkTree(ctx, tree.root, tree.excluded, want)
+		current, err := m.git.SnapshotFingerprint(ctx, tree.root)
+		if err != nil {
+			return err
+		}
+		if current != want {
+			return errors.New("worktree changed after submission; rerun worker submit")
+		}
+		return nil
 	}
 	state, err := scanDirectory(ctx, tree.root)
 	if err != nil {
 		return err
 	}
 	if state.hash != want {
-		return errors.New("task directory changed during verification; rerun checks on the final tree")
+		return errors.New("task directory changed after submission; rerun worker submit")
 	}
 	return nil
 }

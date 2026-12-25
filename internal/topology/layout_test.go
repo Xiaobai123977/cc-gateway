@@ -50,11 +50,15 @@ func TestQuerySchemaExample(t *testing.T) {
 		len(tree.Dependencies) != 1 || len(tree.AuxiliaryPaths) == 0 {
 		t.Fatalf("incomplete schema example: %+v", tree)
 	}
-	if steps, err := tree.ResolveVerifyPlan("main"); err != nil || len(steps) == 0 {
-		t.Fatalf("example verification: %v, %v", steps, err)
+	probes, err := LoadProbeDocumentStrict(root)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if probe := LoadProbeDocument(root).Nodes["main"]; !probe.Valid() {
+	if probe := probes.Nodes["main"]; !probe.Valid() {
 		t.Fatalf("invalid example probe: %+v", probe)
+	}
+	if len(probes.Checks) != 1 || !probes.Checks[0].Valid() || len(probes.Passes) != 1 || !probes.Passes["legacy.txt"].Valid() {
+		t.Fatalf("invalid example checks/passes: %+v", probes)
 	}
 }
 
@@ -91,11 +95,6 @@ func TestDirectoryTopologyIndexAndContract(t *testing.T) {
 	projection := runIndexQuery(t, idx, QueryOptions{NodeID: "a", Depth: 1}, nil, nil)
 	if len(projection.Edges) != 1 || projection.Edges[0].From != "first" || projection.Edges[0].To != "second" {
 		t.Fatalf("projection across shards: %+v", projection)
-	}
-	contract, _, _, err := tree.BuildTaskContext([]string{"a"}, 64)
-	if err != nil || !slices.Equal(contract.TopologyShards, []string{a, nested}) ||
-		!slices.Equal(contract.TopologyPaths, []string{DirJSONFile, DirDepsJSONFile, DirProbeJSONFile, a, nested}) {
-		t.Fatalf("contract shard guidance: %+v, %v", contract, err)
 	}
 	layoutFile(t, root, nested, `{"parent":"a","nodes":[{"id":"second","name":"Edited"}]}`)
 	if next := loadIndexForTest(t, &cache, root); next == idx || next.Node("second").Name != "Edited" {

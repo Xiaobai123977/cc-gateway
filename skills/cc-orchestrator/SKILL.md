@@ -1,26 +1,34 @@
 ---
 name: cc-orchestrator
-description: 通过 cc-gateway 的 MCP 派发 ACP 隔离任务（默认 MiniMax Code），支持按任务指定模型与思考强度，维护 JSON 分片拓扑并验收合入。
+description: 通过 cc-gateway v2.1.0 的 4 工具 MCP（topology / worker / wait / merge）派发 ACP 子代理，维护语言无关 JSON 分片拓扑与 probe.json 仓库台账并极速排队合入。
 ---
 
-# 通过 cc-gateway 编排 ACP 子代理
+# 通过 cc-gateway 编排 ACP 子代理（v2.1.0）
 
-新开或重开会话时，如果五项工具尚未展开，第一条工具调用用 `tool_search` 搜索 `cc-gateway topology worker wait verify merge`。一次展开五项工具，再读取浅层拓扑。
+新开或重开会话时，如果四项工具尚未展开，第一条工具调用用 `tool_search` 搜索 `cc-gateway topology worker wait merge`。一次展开四项工具，再读取浅层拓扑。
 
-主控保持薄上下文，优先依据 `topology`、`wait`、`verify`、`merge` 的返回做决策：源码排查、分片维护、构建与探路尽量交给子代理，避免直接扫业务源码或 `.cc-topology/leaves/*.json`。
+主控保持薄上下文，优先依据 `topology`、`wait`、`merge` 的返回做决策：源码排查、分片维护、测试与探路尽量交给子代理，避免直接扫业务源码或 `.cc-topology/leaves/*.json`。
 
-1. 主控用 `topology(workdir, mode="shallow")` 看一级和二级模块，查归属和债务用 `lookup`、`coverage`、`node`。无拓扑冷启动（Stage 0）时，先调用 `topology(mode="schema")`（无需 `workdir` 或 `task_id`），再派子代理梳理目录并起草骨架。**每个草稿任务的 `prompt` 都必须原样附上返回的完整 `schema` 对象（含 `example`）。** 并行派发时逐份附上。已经发出的草稿任务若漏贴，先用完整 Schema 续跑原任务，再审阅草稿。
-2. 按受影响的一级模块并行派发。只要多个模块能独立修改或绘制，就尽早给每个模块派一个隔离子代理异步工作。共享文件指定单一负责人，有前置依赖的任务按顺序交接。传 `workdir`、`title`、`prompt` 和对应的 `node_ids`；需要按任务调整模型或思考强度时，先用 `worker(list_capabilities: true)` 查询当前 ACP 代理支持的参数，再传入 `model`、`thought_level`、`mode` 或 `config_options`。节点绑定自动隔离。通常省略 `permission_mode` 和 `max_turns`，使用网关的非交互默认配置。
-3. 对同批任务用 `wait` 等待最多 256 个 `task_ids`，每次最长 600 秒，默认在 150 秒返回缓存保活。收到 `status="keepalive"` 时立即用返回的 `task_ids` 再调 `wait`。使用 `peek: true` 可即时查看状态。先处理就绪的任务，再等剩余任务。
-4. 子代理可以在分配的工作树内自由编辑和测试。用本地 `worker topology` 定位源码及拓扑，用 `worker submit` 交差。按诊断处理阻断债务、测试失败和基准冲突。合并候选有问题时，在当前工作树合并或 rebase 最新基准、修复后再次交差。看到 `Submission accepted` 后立即结束本轮，简明汇报结果及值得关注的非阻塞告警。遇到全局设计阻塞时直接说明。
-5. 主控用 `touched_modules`、`diff_stat`、验收状态和读取量审阅结果。按需用 `topology(task_id, mode="node")` 查候选拓扑。只有全局目标、接口或集成要求仍有缺口时，说明原因并续跑原任务。小范围格式或锚点修正可直接处理，随后由子代理重新交差。
-6. 调用 `merge(task_id)` 发布。若结果返回 `verify_plan_changed: true`，顺手复核实际执行的 `verify_steps`。合入后使用返回的提交哈希、首父差异和验收结果交付；如需在基准分支补验，只跑本次改动相关的增量测试或联调冒烟，不重复跑全量存量测试。
+1. **查图与冷启动**：主控用 `topology(workdir, mode="shallow")` 看一二级模块，查归属和文件覆盖率用 `lookup`、`coverage`、`node`、`deps`。无拓扑冷启动时，先调用 `topology(mode="schema")`（无需 `workdir` 或 `task_id`），再派原地子代理（`isolate: false`）梳理目录并起草 `.cc-topology/`。**每个草稿任务的 `prompt` 都必须原样附上返回的完整 `schema` 对象（含 `example`）。**
+2. **并行派发（隔离可选）**：
+   - 老仓库初始化拓扑 / 只读摸底可直接不传 `isolate`（默认 `false`，原地执行）。
+   - 多任务并发改代码时显式开启 `isolate: true`，并传 `nodes: [...]` 作为轻量模块占用标签（允许多个模块共享同一文件）。
+   - 需要调整模型或思考强度时，先用 `worker(list_capabilities: true)` 查询当前 ACP 代理支持的参数，再传入 `model`、`thought_level`、`mode`。
+   - 对已有 `task_id` 发新 `prompt`：**空闲/已结束会自动续跑，运行中会自动打断并重定向**；传 `stop: true` 纯停止。
+3. **批量等待与缓存保活**：对同批任务用 `wait(task_ids=[...])` 一次监控最多 256 个任务，最长 600 秒，默认 150 秒返回 `keepalive`（收到后立即原样重调 `wait`）。当有多个任务完成时，`wait` 会通过 `completed` 数组**一次打包带回全部已完成任务的完整结果**（含 `submission.checks`、`submission.passed_findings`、`diff_stat`、`touched_modules`、`files_read`）。
+4. **子代理独立交差与责任台账**：子代理在工作树内自由编辑并自行跑相关测试，将测试流水账写入 `.cc-topology/probe.json` 的 `checks` 数组，最后运行 `worker submit`。
+   - `worker submit` **只验本分支本次 Diff 与 `probe.json` 台账，与主分支推进完全解耦**（绝不会因兄弟任务先合入而被打回）。
+   - 遇到任何未归属文件、断锚点或缺失清单，执行者**责任二选一**：要么修掉，要么在 `.cc-topology/probe.json` 的 `passes[target_or_path]` 写明非空原因放行。
+5. **极速排队合入**：主控审阅 `completed` 里的 `touched_modules`、`diff_stat`、`checks` 与 `passed_findings`，直接对通过审阅的任务并发或串行调用 `merge(task_id)`。
+   - 网关按仓库自动串行排队，使用原生 `git merge-tree --write-tree` 约 20ms 免检出合并，核对最终合并树 Diff 与 `probe.json` 台账，原子推进主分支，并在锁外自动清理临时 worktree 与分支。
+   - 如需放弃任务，直接调用 `merge(task_id, abandon: true)` 强制丢弃并清理。
 
-## 维护 JSON 分片拓扑
+## 维护 JSON 分片拓扑与台账
 
-- 在 `.cc-topology/topology.json` 写一二级架构骨架、根级验收和外围路径。模块节点用稳定的全局唯一 ID、清晰名称和一句职责说明。
-- 在 `.cc-topology/leaves/*.json` 用 `parent` 指向骨架模块。文件或符号叶子用语义名称。`code_anchors` 使用仓库相对路径，`symbols` 选取阅读入口、核心类型和关键内部边界。节点详情和反查实时计算源码行区间。
-- 真实叶子之间的调用边写在分片中，骨架的 `edges` 保持空数组。双向请求与返回使用 `direction: "roundtrip"`。
-- 用 `auxiliary_paths` 登记外围文件。遇到重复归属、断锚点和不可达文件时，用 `coverage` 分页核对。四象限可用 `quadrant` 选择，也可用 `all` 看全部债务。
-- 在 `.cc-topology/dependencies.json` 记录直接运行前提、消费者和清单路径。用 `mode="deps"` 查询。实测结果按节点 ID 写入 `.cc-topology/probe.json` 的 `nodes`，说明证据和实测边界。
-- `verify.steps` 可声明在骨架根或节点上。子节点继承祖先和根计划，同名步骤优先采用最近定义。`inherit_root: false` 停止向上继承。
+- `.cc-topology/topology.json`：一二级架构骨架与 `auxiliary_paths`（骨架 `edges` 保持空数组，不再配置 `verify`）。
+- `.cc-topology/leaves/*.json`：用 `parent` 指向骨架模块，`code_anchors` 记录相对路径与可选 `symbols`（允许两模块共享同一文件；查询时实时计算源码行区间）。
+- `.cc-topology/dependencies.json`：记录直接运行前提、消费者与清单路径，用 `mode="deps"` 查询。
+- `.cc-topology/probe.json`：随代码提交进 Git 历史的仓库台账，包含三块：
+  - `nodes`：按节点 ID 记录 `probed` / `unprobeable` 实测证据；
+  - `checks`：本次提交跑过的测试流水账（`name`、`status: passed|failed|untested`、`note`）；
+  - `passes`：责任二选一放行说明（键为 `target` 或文件路径，`note` 非空即生效）。

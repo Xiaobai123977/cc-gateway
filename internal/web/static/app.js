@@ -4,19 +4,20 @@ const byId = (id) => document.getElementById(id);
 const overview = byId("overview"), graph = byId("graph"), modules = byId("modules");
 const moduleDetail = byId("module-detail"), debtRows = byId("debt-rows"), taskDetail = byId("task-detail");
 const tabs = [...document.querySelectorAll('[role="tab"]')];
-const filters = [...document.querySelectorAll("[data-quadrant]")];
+const filters = [...document.querySelectorAll("[data-view]")];
 const active = (task) => ["running", "queued"].includes(task.status);
 const states = {
   running: "运行中", queued: "排队中", idle: "已结束", failed: "失败", aborted: "已中断",
-  unmerged: "待合入", submitted: "已交差", gate_passed: "通过", gate_failed: "需修复",
+  unmerged: "待合入", submitted: "已交差", gate_passed: "通过", gate_failed: "需处理",
   merged: "已合入", conflict: "有冲突",
-  passed: "通过", skipped: "跳过", pending: "待运行", warning: "警告",
+  passed: "通过", untested: "未测",
 };
-const debtKinds = {
-  unowned_file: "未归属", unreachable_file: "不可达", overlapping_owner: "重复归属",
-  missing_anchor_file: "锚点文件缺失", missing_anchor_symbol: "锚点符号缺失", missing_dep_manifest: "依赖清单缺失",
+const findingKinds = {
+  unowned_file: "未归属文件",
+  missing_anchor_file: "锚点文件缺失",
+  missing_dep_manifest: "依赖清单缺失",
 };
-let workdir = "", tab = "overview", graphData, selectedModule = "", quadrant = "all";
+let workdir = "", tab = "overview", graphData, selectedModule = "", coverageView = "gaps";
 let offsets = [0], nextOffset = 0, snapshots = [], selectedTask = "", taskRevision = -1;
 const boxes = new Map();
 const requests = new Map();
@@ -98,7 +99,7 @@ byId("repository").addEventListener("submit", (event) => {
   requests.get("module")?.abort();
   requests.get("coverage")?.abort();
   replaceText(moduleDetail, "请选择模块");
-  replaceText(debtRows, "正在读取账本");
+  replaceText(debtRows, "正在读取覆盖率");
   byId("pager").hidden = true;
   byId("debt-total").textContent = "";
   for (const filter of filters) filter.lastElementChild.textContent = "";
@@ -210,37 +211,45 @@ function selectModule(node) {
 function loadCoverage() {
   const offset = offsets.at(-1);
   byId("pager").hidden = true;
-  replaceText(debtRows, "正在读取账本");
-  update("coverage", topologyPath({ mode: "coverage", quadrant: quadrant, offset, limit: 24 }), ({ coverage }) => {
+  replaceText(debtRows, "正在读取覆盖率");
+  update("coverage", topologyPath({ mode: "coverage", offset, limit: 24 }), ({ coverage }) => {
+    const passed = coverage.passed || [];
+    const gaps = coverage.gaps || [];
     for (const filter of filters) {
-      const key = filter.dataset.quadrant;
-      filter.lastElementChild.textContent = key === "all" ? coverage.debt_count : coverage.quadrants[key];
+      const key = filter.dataset.view;
+      filter.lastElementChild.textContent = key === "gaps" ? coverage.total : passed.length;
     }
-    byId("debt-total").textContent = coverage.debt_count + " 项债务";
-    const rows = new Map((coverage.files || []).map((file) => [file.path, []]));
-    for (const debt of coverage.gaps) {
-      if (!rows.has(debt.path)) rows.set(debt.path, []);
-      rows.get(debt.path).push([debtKinds[debt.kind] || debt.kind, debt.message].join(" · "));
-    }
+    byId("debt-total").textContent = [
+      coverage.owned_files + " / " + coverage.total_files + " 已归属",
+      coverage.unowned_files + " 未归属",
+      coverage.total + " 项待处理",
+    ].join(" · ");
+    const list = coverageView === "passed" ? passed : gaps;
     debtRows.replaceChildren();
-    for (const [path, reasons] of rows) {
+    for (const item of list) {
       const row = element("div", null, "debt-row");
-      const file = element("code", path);
+      const file = element("code", item.path);
       const details = element("ul");
-      for (const reason of reasons) details.append(element("li", reason));
-      row.append(file, reasons.length ? details : element("span", "已归属 · 活跃", "muted"));
+      const label = findingKinds[item.kind] || item.kind;
+      details.append(element("li", label + " · " + (item.pass_note ? "已放行: " + item.pass_note : item.message)));
+      row.append(file, details);
       debtRows.append(row);
     }
-    if (!rows.size) replaceText(debtRows, "此筛选没有记录", "empty");
-    nextOffset = coverage.next_offset || 0;
-    byId("pager").hidden = coverage.total === 0;
-    byId("previous").disabled = offsets.length < 2;
-    byId("next").disabled = !nextOffset;
-    byId("page-count").textContent = offset + 1 + "–" + (nextOffset || coverage.total) + " / " + coverage.total;
+    if (!list.length) replaceText(debtRows, coverageView === "passed" ? "暂无放行记录" : "全仓文件归属完整，零缺口", "empty");
+    if (coverageView === "gaps") {
+      nextOffset = coverage.next_offset || 0;
+      byId("pager").hidden = coverage.total === 0;
+      byId("previous").disabled = offsets.length < 2;
+      byId("next").disabled = !nextOffset;
+      byId("page-count").textContent = offset + 1 + "–" + (nextOffset || coverage.total) + " / " + coverage.total;
+    } else {
+      byId("pager").hidden = true;
+    }
   }, (message) => replaceText(debtRows, message, "error"));
 }
+
 filters.forEach((button) => button.addEventListener("click", () => {
-  quadrant = button.dataset.quadrant;
+  coverageView = button.dataset.view;
   for (const filter of filters) filter.setAttribute("aria-pressed", filter === button);
   offsets = [0];
   if (workdir) loadCoverage();
@@ -274,48 +283,25 @@ function renderTasks() {
 }
 
 function renderTaskDetail(data) {
-  const { task, verification, gate_report: report, events } = data;
-  const current = verification || report;
-  const logs = new Map([...taskDetail.querySelectorAll("details[data-log]")].map((item) => [item.dataset.log, item]));
+  const { task, gate_report: report, conflict, events } = data;
   taskDetail.replaceChildren(element("h3", task.title || task.task_id),
     element("p", [states[task.status] || task.status, task.model, task.thought_level, task.mode, task.files_read + " 个读取文件", task.current_tool].filter(Boolean).join(" · "), "detail-line"),
     element("p", task.worktree_path || task.workdir, "detail-line muted"));
-  sectionList(taskDetail, "改动模块", current?.touched_modules || task.touched_modules || []);
+  sectionList(taskDetail, "改动模块", report?.touched_modules || task.touched_modules || []);
   if (task.error_message || task.final_result) taskDetail.append(element("p", task.error_message || task.final_result, "detail-line"));
-  if (current) {
-    taskDetail.append(element("h3", "验收"));
-    sectionList(taskDetail, "阻断项", [...(current.hard_errors || []),
-      ...(current.blocking_debt || []).map((item) => item.path + " · " + item.message)]);
-    for (const [index, step] of (current.verify_steps || []).entries()) {
-      const label = step.name + " · " + (states[step.status] || step.status);
-      if (!current.log_run || ["pending", "skipped"].includes(step.status)) {
-        taskDetail.append(element("p", label, "detail-line"));
-        continue;
-      }
-      const url = "/api/tasks/" + encodeURIComponent(task.task_id) + "/verify-log?" + new URLSearchParams({ run: current.log_run, step: index });
-      const old = logs.get(url);
-      if (old && old.dataset.status === step.status) { taskDetail.append(old); continue; }
-      const details = element("details"), log = element("pre", "", "step-log"), link = element("a", "打开完整日志");
-      details.dataset.log = url;
-      details.dataset.status = step.status;
-      link.href = url;
-      details.append(element("summary", label), link, log);
-      details.addEventListener("toggle", async () => {
-        if (!details.open || log.dataset.loaded) return;
-        log.dataset.loaded = "true";
-        log.textContent = "正在读取日志";
-        try {
-          const response = await fetch(url);
-          if (!response.ok) throw new Error(response.statusText);
-          log.textContent = await response.text();
-        } catch (error) {
-          delete log.dataset.loaded;
-          log.textContent = error.message;
-        }
-      });
-      details.open = old?.open || false;
-      taskDetail.append(details);
-    }
+  if (conflict?.conflicting_files?.length) {
+    sectionList(taskDetail, "合并冲突", conflict.conflicting_files);
+    if (conflict.conflict_summary) taskDetail.append(element("pre", conflict.conflict_summary, "task-events"));
+  }
+  if (report) {
+    sectionList(taskDetail, "阻断项", [
+      ...(report.hard_errors || []),
+      ...(report.findings || []).map((item) => (findingKinds[item.kind] || item.kind) + " · " + item.path + " · " + item.message),
+    ]);
+    sectionList(taskDetail, "责任放行 (probe.json)", (report.passed_findings || []).map((item) =>
+      (findingKinds[item.kind] || item.kind) + " · " + item.path + " · " + item.pass_note));
+    sectionList(taskDetail, "测试流水账 (probe.json)", (report.checks || []).map((check) =>
+      [check.name, states[check.status] || check.status, check.note].filter(Boolean).join(" · ")));
   }
   const eventText = events.filter((event) => event.summary).map((event) => event.summary).join("\n");
   if (eventText) taskDetail.append(element("h3", "近期事件"), element("pre", eventText, "task-events"));

@@ -2,15 +2,12 @@ package manager
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
-	"cc-gateway/internal/gate"
 	"cc-gateway/internal/runner"
 	"cc-gateway/internal/topology"
 )
@@ -31,11 +28,11 @@ func TestWorkerEditsAcrossShardsWithoutHooks(t *testing.T) {
 	}
 	put(t, repo, topology.DirJSONFile, `{"nodes":[{"id":"alpha","name":"Alpha","summary":"Alpha module"},{"id":"beta","name":"Beta","summary":"Beta module"}],"edges":[{"from":"alpha-code","to":"beta-code","direction":"roundtrip"}]}`)
 	put(t, repo, own, `{"parent":"alpha","nodes":[{"id":"alpha-code","name":"Alpha code","summary":"Alpha implementation","code_anchors":[{"path":"a.go"}]}]}`)
-	const otherDoc = `{"parent":"beta","nodes":[{"id":"beta-code","name":"Beta code","summary":"Beta implementation","meta":{"entry":true},"code_anchors":[{"path":"b.go"}]}]}`
+	const otherDoc = `{"parent":"beta","nodes":[{"id":"beta-code","name":"Beta code","summary":"Beta implementation","code_anchors":[{"path":"b.go"}]}]}`
 	put(t, repo, other, otherDoc)
 	gitTest(t, repo, "add", "-A")
 	gitTest(t, repo, "commit", "-m", "sharded topology")
-	task, err := m.Start(ctx, StartRequest{Workdir: repo, Prompt: "Scope fixture", NodeID: "alpha"})
+	task, err := m.Start(ctx, StartRequest{Workdir: repo, Prompt: "Scope fixture", Isolate: true, Nodes: []string{"alpha"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +60,48 @@ func TestWorkerEditsAcrossShardsWithoutHooks(t *testing.T) {
 	}
 }
 
-func TestWorkerSubmissionBlocksNewDebt(t *testing.T) {
+func TestWorkerSubmissionDecoupledFromBaseAdvance(t *testing.T) {
+	t.Parallel()
+	m, executor, ctx := fixture(t, "")
+	m.ConfigureWorker("http://127.0.0.1:8000", "cc-gateway")
+	repo := repoFixture(t, true)
+
+	a := isolated(t, m, ctx, repo, "alpha")
+	ra := nextRun(t, ctx, executor)
+	b := isolated(t, m, ctx, repo, "beta")
+	rb := nextRun(t, ctx, executor)
+
+	// Task A edits a.go, submits, finishes, and merges into main (advancing main!).
+	put(t, a.WorktreePath, "a.go", "package example\nfunc Alpha() int { return 21 }\n")
+	if _, sub, err := m.SubmitWorker(ctx, a.ID, ra.req.WorkerToken); err != nil || sub == nil || !sub.Submitted {
+		t.Fatalf("task A submit: %+v, %v", sub, err)
+	}
+	doneRound(t, m, ctx, a, ra)
+	if out, err := m.Merge(ctx, a.ID, "", MergeOptions{Cleanup: true}); err != nil || out.Status != "merged" {
+		t.Fatalf("task A merge: %+v, %v", out, err)
+	}
+
+	// Task B edits b.go (WITHOUT rebasing onto the advanced main) and submits -> MUST SUCCEED!
+	put(t, b.WorktreePath, "b.go", "package example\nfunc Beta() int { return 22 }\n")
+	put(t, b.WorktreePath, topology.DirProbeJSONFile, `{"checks":[{"name":"go test","status":"passed","note":"beta green"}]}`)
+	report, sub, err := m.SubmitWorker(ctx, b.ID, rb.req.WorkerToken)
+	if err != nil || sub == nil || !sub.Submitted || !report.Passed || len(sub.Checks) != 1 || !sub.ProbeUpdated {
+		t.Fatalf("task B decoupled submit failed after main advanced: report=%+v sub=%+v err=%v", report, sub, err)
+	}
+	doneRound(t, m, ctx, b, rb)
+
+	// Task B now merges cleanly onto the advanced main via 20ms zero-checkout merge-tree!
+	out, err := m.Merge(ctx, b.ID, "", MergeOptions{Cleanup: true})
+	if err != nil || out.Status != "merged" || out.Gate == nil || len(out.Gate.Checks) != 1 {
+		t.Fatalf("task B merge onto advanced main: %+v, %v", out, err)
+	}
+	if !strings.Contains(gitTest(t, repo, "show", "HEAD:a.go"), "return 21") ||
+		!strings.Contains(gitTest(t, repo, "show", "HEAD:b.go"), "return 22") {
+		t.Fatal("merged main missing changes from A or B")
+	}
+}
+
+func TestWorkerSubmissionBlocksUnownedAndAllowsPassLedger(t *testing.T) {
 	t.Parallel()
 	m, executor, ctx := fixture(t, "")
 	m.ConfigureWorker("http://127.0.0.1:8000", "cc-gateway")
@@ -71,251 +109,25 @@ func TestWorkerSubmissionBlocksNewDebt(t *testing.T) {
 	task := isolated(t, m, ctx, repo, "alpha")
 	run := nextRun(t, ctx, executor)
 	put(t, task.WorktreePath, "extra.txt", "unowned content")
-	put(t, task.WorktreePath, "a.go", "package example\nfunc Renamed() int { return 1 }\n")
-	put(t, task.WorktreePath, "dead/file.go", "package dead\nfunc Unused() {}\n")
-	report, submission, err := m.SubmitWorker(ctx, task.ID, run.req.WorkerToken)
-	if err != nil || submission != nil || report.Passed {
-		t.Fatalf("submission: %+v %v %v", report, submission, err)
-	}
-	for _, want := range []struct{ path, kind string }{
-		{"extra.txt", "unowned_file"}, {"a.go", "missing_anchor_symbol"}, {"dead/file.go", "unowned_file"},
-	} {
-		found := false
-		for _, finding := range report.BlockingDebt {
-			found = found || finding.Path == want.path && finding.Kind == want.kind
-		}
-		if !found {
-			t.Errorf("missing %s for %s: %+v", want.kind, want.path, report.BlockingDebt)
-		}
-	}
-	if len(report.BlockingDebt) != 3 || !slices.ContainsFunc(report.Warnings, func(w gate.Warning) bool {
-		return w.Code == "unreachable_file" && w.Target == "dead/file.go"
-	}) {
-		t.Fatalf("unowned dead file: %+v", report)
-	}
-	for _, name := range []string{"extra.txt", "dead/file.go"} {
-		if err := os.Remove(filepath.Join(task.WorktreePath, name)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	put(t, task.WorktreePath, "a.go", "package example\nfunc Alpha() int { return 8 }\n")
-	report, submission, err = m.SubmitWorker(ctx, task.ID, run.req.WorkerToken)
-	if err != nil || submission == nil || !submission.Submitted {
-		t.Fatalf("fixed submission: %+v %v %v", report, submission, err)
-	}
-	doneRound(t, m, ctx, task, run)
-	put(t, task.WorktreePath, "a.go", "package example\nfunc Renamed() int { return 1 }\n")
-	put(t, task.WorktreePath, "dead/file.go", "package dead\nfunc Unused() {}\n")
-	base := gitTest(t, repo, "rev-parse", "HEAD")
-	merged, err := m.Merge(ctx, task.ID, "", MergeOptions{})
-	if err != nil || merged.Commit != "" || merged.Gate == nil || !slices.EqualFunc(
-		merged.Gate.BlockingDebt, []gate.DebtEntry{{Path: "a.go", Kind: "missing_anchor_symbol"}, {Path: "dead/file.go", Kind: "unowned_file"}},
-		func(got, want gate.DebtEntry) bool { return got.Path == want.Path && got.Kind == want.Kind },
-	) || gitTest(t, repo, "rev-parse", "HEAD") != base {
-		t.Fatalf("merge after renewed blocking debt: %+v, %v", merged, err)
-	}
-}
 
-func TestWorkerSubmissionAndMergeAllowAdvisoryDebt(t *testing.T) {
-	t.Parallel()
-	m, executor, ctx := fixture(t, "")
-	m.ConfigureWorker("http://127.0.0.1:8000", "cc-gateway")
-	repo := repoFixture(t, true)
-	task := isolated(t, m, ctx, repo, "alpha")
-	run := nextRun(t, ctx, executor)
-	put(t, task.WorktreePath, "owned.go", "package example\nfunc OwnedUnused() {}\n")
-	put(t, task.WorktreePath, "Panel.vue", "<script setup>\nfunction render() {}\n</script>\n")
-	put(t, task.WorktreePath, "ui.js", "export const {render} = {render() {}};\n")
-	tree, err := topology.Load(task.WorktreePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tree.Nodes[0].Children = []topology.Node{{
-		ID: "alpha-files", Name: "Additional files", Kind: "file",
-		Anchors: []topology.Anchor{
-			{Path: "owned.go", Symbols: []string{"OwnedUnused"}},
-			{Path: "Panel.vue", Symbols: []string{"render"}},
-			{Path: "ui.js", Symbols: []string{"render"}},
-		},
-	}}
-	writeStage3Topology(t, task.WorktreePath, tree)
 	report, submission, err := m.SubmitWorker(ctx, task.ID, run.req.WorkerToken)
-	if err != nil || submission == nil || !submission.Submitted {
-		t.Fatalf("submit: %+v, %+v, %v", report, submission, err)
+	if err != nil || submission != nil || report.Passed || len(report.Findings) != 1 || report.Findings[0].Kind != "unowned_file" {
+		t.Fatalf("expected unowned_file block: report=%+v sub=%+v err=%v", report, submission, err)
 	}
-	checkWarnings := func(report gate.Report) {
-		t.Helper()
-		if !report.Passed || len(report.BlockingDebt) != 0 ||
-			!slices.ContainsFunc(report.Warnings, func(w gate.Warning) bool {
-				return w.Code == "unreachable_file" && w.Target == "owned.go"
-			}) ||
-			!slices.ContainsFunc(report.Warnings, func(w gate.Warning) bool {
-				return w.Code == "missing_anchor_symbol" && w.Target == "ui.js"
-			}) ||
-			slices.ContainsFunc(report.Warnings, func(w gate.Warning) bool { return w.Target == "Panel.vue" }) {
-			t.Fatalf("advisory diagnostics: %+v", report)
-		}
+
+	// Responsibility choice: explain why extra.txt is unowned in .cc-topology/probe.json passes!
+	put(t, task.WorktreePath, topology.DirProbeJSONFile, `{"checks":[{"name":"smoke","status":"passed","note":"verified"}],"passes":{"extra.txt":{"kind":"unowned_file","note":"Temporary migration note"}}}`)
+	report, submission, err = m.SubmitWorker(ctx, task.ID, run.req.WorkerToken)
+	if err != nil || submission == nil || !submission.Submitted || !report.Passed ||
+		len(submission.PassedFindings) != 1 || submission.PassedFindings[0].PassNote != "Temporary migration note" ||
+		len(submission.Checks) != 1 {
+		t.Fatalf("expected pass ledger to unblock submit: report=%+v sub=%+v err=%v", report, submission, err)
 	}
-	checkWarnings(report)
 	doneRound(t, m, ctx, task, run)
 	merged, err := m.Merge(ctx, task.ID, "", MergeOptions{Cleanup: true})
-	if err != nil || merged.Commit == "" || merged.Gate == nil {
-		t.Fatalf("merge: %+v, %v", merged, err)
+	if err != nil || merged.Status != "merged" || merged.Gate == nil || len(merged.Gate.PassedFindings) != 1 {
+		t.Fatalf("expected pass ledger to unblock merge: %+v, %v", merged, err)
 	}
-	checkWarnings(*merged.Gate)
-	result, err := m.QueryTopology(ctx, topology.QueryOptions{Workdir: repo, Mode: "coverage", Quadrant: "dead_owned"})
-	if err != nil || result.Coverage == nil ||
-		!slices.ContainsFunc(result.Coverage.Files, func(f gate.FileReachability) bool { return f.Path == "owned.go" }) ||
-		!slices.ContainsFunc(result.Coverage.Gaps, func(d gate.DebtEntry) bool {
-			return d.Path == "owned.go" && d.Kind == "unreachable_file"
-		}) {
-		t.Fatalf("dead_owned coverage: %+v, %v", result.Coverage, err)
-	}
-}
-
-func TestTopologyOnlySubmissionAndMergeSkipVerification(t *testing.T) {
-	for _, mode := range []string{"unchanged base", "advanced base"} {
-		t.Run(mode, func(t *testing.T) {
-			t.Parallel()
-			m, executor, ctx := fixture(t, "")
-			m.ConfigureWorker("http://127.0.0.1:8000", "cc-gateway")
-			repo := repoFixture(t, true)
-			count := filepath.Join(t.TempDir(), "count")
-			setStage3Plan(t, repo, "count", count)
-			task := isolated(t, m, ctx, repo, "alpha")
-			run := nextRun(t, ctx, executor)
-			syncTopology(t, task.WorktreePath, "Returns the fixture value")
-			if mode == "advanced base" {
-				// Both branches make the same code change, so it disappears from the final diff.
-				const code = "package example\nfunc Alpha() int { return 2 }\n"
-				put(t, task.WorktreePath, "a.go", code)
-				put(t, repo, "a.go", code)
-				gitTest(t, repo, "commit", "-am", "advance base with equivalent code")
-			}
-			base := gitTest(t, repo, "rev-parse", "HEAD")
-			report, submission, err := m.SubmitWorker(ctx, task.ID, run.req.WorkerToken)
-			if err != nil || submission == nil || !submission.Submitted || report.VerifyStatus != "skipped" {
-				t.Fatalf("topology-only submission: %+v, %+v, %v", report, submission, err)
-			}
-			doneRound(t, m, ctx, task, run)
-			merged, err := m.Merge(ctx, task.ID, "", MergeOptions{Cleanup: true})
-			if err != nil || merged.Status != "merged" || merged.Gate == nil || merged.Gate.VerifyStatus != "skipped" ||
-				gitTest(t, repo, "diff", "--name-only", base, "HEAD") != topology.DirJSONFile {
-				t.Fatalf("topology-only merge: %+v, %v", merged, err)
-			}
-			if _, err := os.Stat(count); !os.IsNotExist(err) {
-				t.Fatalf("declared check ran on topology-only change: %v", err)
-			}
-		})
-	}
-}
-
-func TestWorkerSubmissionValidatesAdvancedBase(t *testing.T) {
-	for _, mode := range []string{"conflict", "combined", "anchor"} {
-		t.Run(mode, func(t *testing.T) {
-			t.Parallel()
-			m, executor, ctx := fixture(t, "")
-			m.ConfigureWorker("http://127.0.0.1:8000", "cc-gateway")
-			repo := repoFixture(t, true)
-			if mode == "combined" {
-				setStage3Plan(t, repo, "combined", "-")
-			} else if mode == "anchor" {
-				put(t, repo, "b.go", "package example\nfunc Beta() int { return 1 }\nfunc Extra() {}\n")
-				gitTest(t, repo, "commit", "-am", "add unanchored declaration")
-			}
-			a := isolated(t, m, ctx, repo, "alpha")
-			ra := nextRun(t, ctx, executor)
-			b := isolated(t, m, ctx, repo, "beta")
-			rb := nextRun(t, ctx, executor)
-			switch mode {
-			case "conflict", "combined":
-				put(t, a.WorktreePath, "a.go", "package example\nfunc Alpha() int { return 21 }\n")
-				if mode == "conflict" {
-					put(t, b.WorktreePath, "a.go", "package example\nfunc Alpha() int { return 22 }\n")
-				} else {
-					put(t, b.WorktreePath, "b.go", "package example\nfunc Beta() int { return 22 }\n")
-				}
-			case "anchor":
-				tree, err := topology.Load(a.WorktreePath)
-				if err != nil {
-					t.Fatal(err)
-				}
-				tree.Nodes[1].Anchors[0].Symbols = append(tree.Nodes[1].Anchors[0].Symbols, "Extra")
-				writeStage3Topology(t, a.WorktreePath, tree)
-				put(t, b.WorktreePath, "b.go", "package example\nfunc Beta() int { return 22 }\n")
-			}
-			if report, submission, err := m.SubmitWorker(ctx, b.ID, rb.req.WorkerToken); err != nil || submission == nil || !submission.Submitted {
-				t.Fatalf("pre-advance submit: %+v %v %v", report, submission, err)
-			}
-			doneRound(t, m, ctx, a, ra)
-			if out, err := m.Merge(ctx, a.ID, "", MergeOptions{}); err != nil || out.Status != "merged" {
-				t.Fatalf("advance base: %+v %v", out, err)
-			}
-			base := gitTest(t, repo, "rev-parse", "HEAD")
-			report, submission, err := m.SubmitWorker(ctx, b.ID, rb.req.WorkerToken)
-			if err != nil || submission != nil || report.Passed {
-				t.Fatalf("advanced submit: %+v %v %v", report, submission, err)
-			}
-			check := func(report gate.Report) bool {
-				if mode == "conflict" {
-					return len(report.HardErrors) > 0 && strings.Contains(strings.Join(report.HardErrors, " "), "Git merge conflict")
-				}
-				if mode == "anchor" {
-					return len(report.BlockingDebt) == 1 && report.BlockingDebt[0].Kind == "missing_anchor_symbol" &&
-						strings.Contains(report.BlockingDebt[0].Message, "Extra")
-				}
-				return report.VerifyStatus == "failed" && len(report.VerifySteps) == 1 &&
-					strings.Contains(report.VerifySteps[0].FailureDigest, "conflicting values in combined tree")
-			}
-			if !check(report) || !strings.Contains(strings.Join(report.HardErrors, " "), "Integrate the latest base") {
-				t.Fatalf("missing worker diagnostic: %+v", report)
-			}
-			doneRound(t, m, ctx, b, rb)
-			out, err := m.Merge(ctx, b.ID, "", MergeOptions{})
-			if err != nil || out.Gate == nil || !check(*out.Gate) || out.Commit != "" || gitTest(t, repo, "rev-parse", "HEAD") != base {
-				t.Fatalf("merge of rejected combined tree: %+v %v", out, err)
-			}
-			if mode == "combined" {
-				if _, err := m.Continue(b.ID, "Integrate the base and resolve the failing check", nil); err != nil {
-					t.Fatal(err)
-				}
-				resumed := nextRun(t, ctx, executor)
-				gitTest(t, b.WorktreePath, "rebase", "main")
-				put(t, b.WorktreePath, "b.go", "package example\nfunc Beta() int { return 23 }\n")
-				report, submission, err := m.SubmitWorker(ctx, b.ID, resumed.req.WorkerToken)
-				if err != nil || submission == nil || !submission.Submitted || report.VerifyStatus != "passed" {
-					t.Fatalf("submission after rebase: %+v %v %v", report, submission, err)
-				}
-				doneRound(t, m, ctx, b, resumed)
-			}
-		})
-	}
-}
-
-func writeStage3Topology(t *testing.T, dir string, tree *topology.Topology) {
-	t.Helper()
-	data, err := json.MarshalIndent(tree, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	put(t, dir, topology.DirJSONFile, string(data)+"\n")
-}
-
-func setStage3Plan(t *testing.T, repo, mode, path string) {
-	t.Helper()
-	tree, err := topology.Load(repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	tree.Verify = &topology.VerifySpec{Steps: []topology.VerifyStep{
-		{Name: mode, Argv: []string{exe, "-test.run=^TestGateCommand$", "--", mode, path}},
-	}}
-	writeStage3Topology(t, repo, tree)
-	gitTest(t, repo, "commit", "-am", "declare verification")
 }
 
 func TestWorkerHistoryAndRoundCredentials(t *testing.T) {
@@ -328,7 +140,7 @@ func TestWorkerHistoryAndRoundCredentials(t *testing.T) {
 	}
 	m.ConfigureWorker("http://127.0.0.1:8000", bin)
 	repo := repoFixture(t, true)
-	task, err := m.Start(ctx, StartRequest{Workdir: repo, Prompt: "Bound text", NodeID: "alpha"})
+	task, err := m.Start(ctx, StartRequest{Workdir: repo, Prompt: "Bound text", Isolate: true, Nodes: []string{"alpha"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -341,7 +153,8 @@ func TestWorkerHistoryAndRoundCredentials(t *testing.T) {
 	checkProtocol := func(prompt string) {
 		t.Helper()
 		if strings.Contains(prompt, bin) || !strings.Contains(prompt, `"$CC_GATEWAY_BIN" worker`) ||
-			!strings.Contains(prompt, `& $env:CC_GATEWAY_BIN worker`) || !strings.Contains(prompt, "worker submit") {
+			!strings.Contains(prompt, `& $env:CC_GATEWAY_BIN worker`) || !strings.Contains(prompt, "worker submit") ||
+			!strings.Contains(prompt, "probe.json") {
 			t.Fatalf("worker prompt: %s", prompt)
 		}
 	}
@@ -403,7 +216,7 @@ func TestNonIsolatedSubmissionBecomesStaleAfterEdit(t *testing.T) {
 	snapshot := startTask(t, m, dir)
 	run := nextRun(t, ctx, executor)
 	put(t, dir, "main.go", "package fixture\n")
-	put(t, dir, topology.DirJSONFile, `{"nodes":[{"id":"main","name":"Main","summary":"Fixture","meta":{"entry":true},"code_anchors":[{"path":"main.go"}]}]}`)
+	put(t, dir, topology.DirJSONFile, `{"nodes":[{"id":"main","name":"Main","summary":"Fixture","code_anchors":[{"path":"main.go"}]}]}`)
 	if _, submitted, err := m.SubmitWorker(ctx, snapshot.ID, run.req.WorkerToken); err != nil || submitted == nil || !submitted.Submitted {
 		t.Fatalf("expected plain directory submission: %+v, %v", submitted, err)
 	}
@@ -466,7 +279,6 @@ func TestWorkerTopologySeesSiblingOccupancy(t *testing.T) {
 	c := isolated(t, m, ctx, repo2, "beta")
 	rc := nextRun(t, ctx, executor)
 
-	// Worker A in repo1 must see BOTH its own node (alpha) and sibling B's node (beta) as occupied.
 	view, err := m.QueryWorkerTopology(ctx, a.ID, ra.req.WorkerToken, topology.QueryOptions{Mode: "shallow"})
 	if err != nil {
 		t.Fatal(err)
@@ -479,7 +291,6 @@ func TestWorkerTopologySeesSiblingOccupancy(t *testing.T) {
 		t.Fatalf("worker A did not see sibling occupancy: %+v", occupied)
 	}
 
-	// Main-agent query by TaskID should also see sibling occupancy.
 	byTask, err := m.QueryTopology(ctx, topology.QueryOptions{TaskID: a.ID, Mode: "shallow"})
 	if err != nil {
 		t.Fatal(err)
@@ -490,7 +301,6 @@ func TestWorkerTopologySeesSiblingOccupancy(t *testing.T) {
 		}
 	}
 
-	// Once B finishes in repo1, A should see beta become unoccupied even though C occupies beta in repo2.
 	doneRound(t, m, ctx, b, rb)
 	afterB, err := m.QueryWorkerTopology(ctx, a.ID, ra.req.WorkerToken, topology.QueryOptions{Mode: "shallow"})
 	if err != nil {

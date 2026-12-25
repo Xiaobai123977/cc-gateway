@@ -9,38 +9,34 @@ import (
 	"slices"
 	"time"
 
+	"cc-gateway/internal/gate"
 	"cc-gateway/internal/manager"
 	"cc-gateway/internal/runner"
 	"cc-gateway/internal/textutil"
+	"cc-gateway/internal/topology"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-var Version = "2.0.4"
+var Version = "2.1.0"
 
 const DefaultCacheKeepalive = 150 * time.Second
 const maxWaitSeconds = 600
 const protocolHeartbeat = 18 * time.Second
 
 type WorkerArgs struct {
-	ID               string            `json:"task_id,omitempty"`
-	Workdir          string            `json:"workdir,omitempty"`
-	Prompt           string            `json:"prompt,omitempty"`
-	Title            string            `json:"title,omitempty"`
-	Model            string            `json:"model,omitempty" jsonschema:"Optional ACP model ID (or unique model name) for this task or resumed round."`
-	ThoughtLevel     string            `json:"thought_level,omitempty" jsonschema:"Optional ACP reasoning/thinking effort (e.g. low, medium, high, xhigh, max)."`
-	Mode             string            `json:"mode,omitempty" jsonschema:"Optional ACP session mode (e.g. default, plan)."`
-	PermissionMode   string            `json:"permission_mode,omitempty" jsonschema:"New tasks default to bypassPermissions. Set auto for automatic permission checks. Interactive default is unsupported."`
-	ConfigOptions    map[string]string `json:"config_options,omitempty" jsonschema:"Optional arbitrary ACP session/set_config_option key-value overrides."`
-	MaxTurns         *int              `json:"max_turns,omitempty"`
-	SystemPrompt     string            `json:"system_prompt,omitempty"`
-	Isolate          bool              `json:"isolate,omitempty"`
-	BaseBranch       string            `json:"base_branch,omitempty"`
-	SymlinkPaths     []string          `json:"symlink_paths,omitempty"`
-	NodeID           string            `json:"node_id,omitempty"`
-	NodeIDs          []string          `json:"node_ids,omitempty"`
-	Interrupt        bool              `json:"interrupt,omitempty"`
-	RedirectPrompt   string            `json:"redirect_prompt,omitempty"`
-	ListCapabilities bool              `json:"list_capabilities,omitempty" jsonschema:"Query the active ACP agent's available models, thought levels, modes, and config options without starting a task."`
+	ID               string   `json:"task_id,omitempty" jsonschema:"Existing task_id to resume or interrupt-and-redirect with a new prompt, or omit/new to start a new task."`
+	Workdir          string   `json:"workdir,omitempty"`
+	Prompt           string   `json:"prompt,omitempty"`
+	Title            string   `json:"title,omitempty"`
+	Isolate          bool     `json:"isolate,omitempty" jsonschema:"Create an isolated Git worktree for parallel code edits. Omit or false to run directly in workdir."`
+	BaseBranch       string   `json:"base_branch,omitempty"`
+	Nodes            []string `json:"nodes,omitempty" jsonschema:"Optional topology node IDs to mark as occupied while this task runs."`
+	Model            string   `json:"model,omitempty" jsonschema:"Optional ACP model ID (or unique model name) for this task or resumed round."`
+	ThoughtLevel     string   `json:"thought_level,omitempty" jsonschema:"Optional ACP reasoning/thinking effort (e.g. low, medium, high, xhigh, max)."`
+	Mode             string   `json:"mode,omitempty" jsonschema:"Optional ACP session mode (e.g. default, plan)."`
+	MaxTurns         *int     `json:"max_turns,omitempty"`
+	Stop             bool     `json:"stop,omitempty" jsonschema:"Stop an active task_id without starting a new round."`
+	ListCapabilities bool     `json:"list_capabilities,omitempty" jsonschema:"Query the active ACP agent's available models, thought levels, and modes without starting a task."`
 }
 
 type workerResult struct {
@@ -52,18 +48,17 @@ type workerResult struct {
 	Model               string               `json:"model,omitempty"`
 	ThoughtLevel        string               `json:"thought_level,omitempty"`
 	Mode                string               `json:"mode,omitempty"`
-	NodeIDs             []string             `json:"node_ids,omitempty"`
+	Nodes               []string             `json:"nodes,omitempty"`
 	Concurrent          bool                 `json:"concurrent_workdir_warning,omitempty"`
 	ConcurrentNode      bool                 `json:"concurrent_node_warning,omitempty"`
 	ConcurrentNodeTasks []string             `json:"concurrent_node_task_ids,omitempty"`
-	ContextWarning      string               `json:"context_warning,omitempty"`
 	Capabilities        *runner.Capabilities `json:"capabilities,omitempty"`
 }
 
 func worker(ctx context.Context, tasks *manager.Manager, args WorkerArgs) (workerResult, error) {
 	if args.ListCapabilities {
-		if args.ID != "" || args.Prompt != "" || args.Interrupt || args.RedirectPrompt != "" {
-			return workerResult{}, errors.New("list_capabilities cannot be combined with task_id, prompt, interrupt, or redirect_prompt")
+		if args.ID != "" || args.Prompt != "" || args.Stop {
+			return workerResult{}, errors.New("list_capabilities cannot be combined with task_id, prompt, or stop")
 		}
 		caps, err := tasks.Capabilities(ctx, args.Workdir)
 		if err != nil {
@@ -75,70 +70,61 @@ func worker(ctx context.Context, tasks *manager.Manager, args WorkerArgs) (worke
 	var err error
 	switch {
 	case args.ID == "" || args.ID == "new":
-		if args.Interrupt || args.RedirectPrompt != "" {
-			return workerResult{}, errors.New("interrupt and redirect_prompt require an existing task_id")
+		if args.Stop {
+			return workerResult{}, errors.New("stop requires an existing task_id")
 		}
 		task, err = tasks.Start(ctx, manager.StartRequest{
 			Workdir: args.Workdir, Prompt: args.Prompt, Title: args.Title,
 			Model: args.Model, ThoughtLevel: args.ThoughtLevel, Mode: args.Mode,
-			PermissionMode: args.PermissionMode, ConfigOptions: args.ConfigOptions,
-			MaxTurns: args.MaxTurns, SystemPrompt: args.SystemPrompt,
-			Isolate: args.Isolate, BaseBranch: args.BaseBranch, SymlinkPaths: args.SymlinkPaths,
-			NodeID: args.NodeID, NodeIDs: args.NodeIDs,
+			MaxTurns: args.MaxTurns, Isolate: args.Isolate, BaseBranch: args.BaseBranch, Nodes: args.Nodes,
 		})
-	case args.Interrupt:
+	case args.Stop:
 		if args.Prompt != "" {
-			return workerResult{}, errors.New("use redirect_prompt with interrupt: true")
+			return workerResult{}, errors.New("stop cannot be combined with prompt; send prompt without stop to redirect an active task")
 		}
-		task, err = tasks.Interrupt(ctx, args.ID, args.RedirectPrompt)
+		task, err = tasks.Interrupt(ctx, args.ID, "")
 	default:
-		if args.RedirectPrompt != "" {
-			return workerResult{}, errors.New("redirect_prompt requires interrupt: true")
-		}
-		task, err = tasks.ContinueWithOptions(args.ID, manager.ContinueRequest{
+		task, err = tasks.Dispatch(ctx, args.ID, manager.ContinueRequest{
 			Prompt: args.Prompt, Model: args.Model, ThoughtLevel: args.ThoughtLevel,
-			Mode: args.Mode, ConfigOptions: args.ConfigOptions, MaxTurns: args.MaxTurns,
+			Mode: args.Mode, MaxTurns: args.MaxTurns,
 		})
 	}
-	out := workerResult{
+	return workerResult{
 		ID: task.ID, Status: task.Status, Workdir: task.Workdir, WorktreePath: task.WorktreePath,
 		Branch: task.Branch, Model: task.Model, ThoughtLevel: task.ThoughtLevel, Mode: task.Mode,
-		NodeIDs: task.NodeIDs, Concurrent: task.Concurrent, ConcurrentNode: task.ConcurrentNode,
+		Nodes: task.Nodes, Concurrent: task.Concurrent, ConcurrentNode: task.ConcurrentNode,
 		ConcurrentNodeTasks: task.ConcurrentNodeTasks,
-	}
-	if task.ContextTrimmed {
-		out.ContextWarning = "Topology context was trimmed. Use topology with this task_id to inspect the contract."
-	}
-	return out, err
+	}, err
 }
 
 type waitArgs struct {
 	ID   string   `json:"task_id,omitempty"`
-	IDs  []string `json:"task_ids,omitempty" jsonschema:"Up to 256 task IDs"`
+	IDs  []string `json:"task_ids,omitempty" jsonschema:"Up to 256 task IDs; returns all completed tasks in one batch."`
 	Peek bool     `json:"peek,omitempty" jsonschema:"Return current task status immediately without waiting. Omit for normal waiting."`
 }
 
 type waitResult struct {
-	ID                string             `json:"task_id"`
-	Status            manager.Status     `json:"status"`
-	TimedOut          bool               `json:"timed_out"`
-	Phase             string             `json:"phase,omitempty"`
-	CurrentTool       string             `json:"current_tool,omitempty"`
-	RecentActions     []string           `json:"recent_actions,omitempty"`
-	OtherTasks        []manager.WaitTask `json:"other_tasks,omitempty"`
-	WorktreePath      string             `json:"worktree_path,omitempty"`
-	Model             string             `json:"model,omitempty"`
-	ThoughtLevel      string             `json:"thought_level,omitempty"`
-	Mode              string             `json:"mode,omitempty"`
-	DiffStat          string             `json:"diff_stat,omitempty"`
-	Submitted         *bool              `json:"submitted,omitempty"`
-	TouchedModules    []string           `json:"touched_modules,omitempty"`
-	ProbeUpdated      *bool              `json:"probe_updated,omitempty"`
-	ResolvedDebtCount *int               `json:"resolved_debt_count,omitempty"`
-	TreeHash          string             `json:"tree_hash,omitempty"`
-	FilesRead         int                `json:"files_read"`
-	VerifyStatus      string             `json:"verify_status,omitempty"`
-	Summary           string             `json:"summary,omitempty"`
+	ID             string                `json:"task_id"`
+	Status         manager.Status        `json:"status"`
+	TimedOut       bool                  `json:"timed_out"`
+	Phase          string                `json:"phase,omitempty"`
+	CurrentTool    string                `json:"current_tool,omitempty"`
+	RecentActions  []string              `json:"recent_actions,omitempty"`
+	Completed      []waitResult          `json:"completed,omitempty"`
+	OtherTasks     []manager.WaitTask    `json:"other_tasks,omitempty"`
+	WorktreePath   string                `json:"worktree_path,omitempty"`
+	Model          string                `json:"model,omitempty"`
+	ThoughtLevel   string                `json:"thought_level,omitempty"`
+	Mode           string                `json:"mode,omitempty"`
+	DiffStat       string                `json:"diff_stat,omitempty"`
+	Submitted      *bool                 `json:"submitted,omitempty"`
+	TouchedModules []string              `json:"touched_modules,omitempty"`
+	ProbeUpdated   *bool                 `json:"probe_updated,omitempty"`
+	Checks         []topology.CheckEntry `json:"checks,omitempty"`
+	PassedFindings []gate.Finding        `json:"passed_findings,omitempty"`
+	TreeHash       string                `json:"tree_hash,omitempty"`
+	FilesRead      int                   `json:"files_read"`
+	Summary        string                `json:"summary,omitempty"`
 }
 
 const cacheKeepaliveNext = "Cache keep-alive only. Do not analyze or run any other tool; immediately call wait again with these task_ids."
@@ -148,6 +134,40 @@ type keepaliveResult struct {
 	RunningCount int      `json:"running_count"`
 	TaskIDs      []string `json:"task_ids"`
 	Next         string   `json:"next"`
+}
+
+func buildWaitResult(result manager.WaitResult, peek bool) waitResult {
+	out := waitResult{
+		ID: result.ID, Status: result.Status, TimedOut: result.TimedOut,
+		FilesRead: result.FilesRead, Model: result.Model, ThoughtLevel: result.ThoughtLevel, Mode: result.Mode,
+	}
+	if result.TimedOut || peek {
+		out.Phase, out.CurrentTool = result.Phase, textutil.Clip(result.CurrentTool, 120)
+		for _, action := range result.RecentActions {
+			out.RecentActions = append(out.RecentActions, textutil.Clip(action, 120))
+		}
+	}
+	if result.TimedOut {
+		return out
+	}
+	out.WorktreePath = result.WorktreePath
+	if result.Error != "" {
+		out.Summary = textutil.Clip(result.Error, 500)
+	}
+	if result.WorktreePath != "" || result.Submission != nil {
+		submitted := result.Submitted
+		out.Submitted = &submitted
+		if s := result.Submission; s != nil {
+			out.TreeHash, out.DiffStat = s.TreeHash, s.DiffStat
+			out.TouchedModules, out.ProbeUpdated = s.TouchedModules, &s.ProbeUpdated
+			out.Checks = slices.Clone(s.Checks)
+			out.PassedFindings = findingPreview(s.PassedFindings)
+		}
+	}
+	if out.Summary == "" && (out.Submitted == nil || !*out.Submitted || result.Status == manager.Failed) {
+		out.Summary = textutil.Clip(result.FinalResult, 800)
+	}
+	return out
 }
 
 func wait(ctx context.Context, tasks *manager.Manager, req *sdk.CallToolRequest, args waitArgs, heartbeat, cacheKeepalive time.Duration) (any, error) {
@@ -194,38 +214,19 @@ func wait(ctx context.Context, tasks *manager.Manager, req *sdk.CallToolRequest,
 	if err != nil {
 		return nil, err
 	}
-	// Wait checks for completed rounds before delivering a timeout.
 	if result.TimedOut && keepaliveFirst {
 		return keepaliveResult{"keepalive", len(ids), ids, cacheKeepaliveNext}, nil
 	}
-	out := waitResult{ID: result.ID, Status: result.Status, TimedOut: result.TimedOut, OtherTasks: result.OtherTasks,
-		FilesRead: result.FilesRead, Model: result.Model, ThoughtLevel: result.ThoughtLevel, Mode: result.Mode}
+	out := buildWaitResult(result, args.Peek)
+	out.OtherTasks = slices.Clone(result.OtherTasks)
 	for i := range out.OtherTasks {
 		out.OtherTasks[i].CurrentTool = textutil.Clip(out.OtherTasks[i].CurrentTool, 120)
 	}
-	if result.TimedOut || args.Peek {
-		out.Phase, out.CurrentTool = result.Phase, textutil.Clip(result.CurrentTool, 120)
-		for _, action := range result.RecentActions {
-			out.RecentActions = append(out.RecentActions, textutil.Clip(action, 120))
+	if len(result.Completed) > 0 {
+		out.Completed = make([]waitResult, len(result.Completed))
+		for i, item := range result.Completed {
+			out.Completed[i] = buildWaitResult(item, false)
 		}
-	}
-	if result.TimedOut {
-		return out, nil
-	}
-	out.WorktreePath = result.WorktreePath
-	if result.Error != "" {
-		out.Summary = textutil.Clip(result.Error, 500)
-	}
-	if result.WorktreePath != "" || result.Submission != nil {
-		submitted := result.Submitted
-		out.Submitted = &submitted
-		if s := result.Submission; s != nil {
-			out.VerifyStatus, out.TreeHash, out.DiffStat = s.VerifyStatus, s.TreeHash, s.DiffStat
-			out.TouchedModules, out.ProbeUpdated, out.ResolvedDebtCount = s.TouchedModules, &s.ProbeUpdated, &s.ResolvedDebtCount
-		}
-	}
-	if out.Summary == "" && (out.Submitted == nil || !*out.Submitted || result.Status == manager.Failed) {
-		out.Summary = textutil.Clip(result.FinalResult, 800)
 	}
 	return out, nil
 }
@@ -239,10 +240,10 @@ func registerHTTP(mux *http.ServeMux, server *sdk.Server) {
 	mux.Handle("/mcp", sdk.NewStreamableHTTPHandler(get, &sdk.StreamableHTTPOptions{SessionTimeout: time.Hour, MaxRequestBodyBytes: 2 << 20}))
 }
 
-// newToolServer orders the gateway tools after the SDK's name-sorted lookup.
+// newToolServer orders the 4 gateway tools after the SDK's name-sorted lookup.
 func newToolServer() *sdk.Server {
 	s := sdk.NewServer(&sdk.Implementation{Name: "cc-gateway", Version: Version}, nil)
-	order := []string{"topology", "worker", "wait", "verify", "merge"}
+	order := []string{"topology", "worker", "wait", "merge"}
 	s.AddReceivingMiddleware(func(next sdk.MethodHandler) sdk.MethodHandler {
 		return func(ctx context.Context, method string, req sdk.Request) (sdk.Result, error) {
 			result, err := next(ctx, method, req)
@@ -263,10 +264,10 @@ func newToolServer() *sdk.Server {
 func newServer(tasks *manager.Manager, heartbeat, cacheKeepalive time.Duration) *sdk.Server {
 	s := newToolServer()
 	registerTopology(s, tasks)
-	add(s, "worker", "cc-gateway: Start or resume an ACP worker task (with optional model, thought_level, mode, or config_options), interrupt/redirect an active round, or query agent capabilities via list_capabilities: true.", func(ctx context.Context, _ *sdk.CallToolRequest, in WorkerArgs) (workerResult, error) {
+	add(s, "worker", "cc-gateway: Start an ACP worker (optional isolate, nodes, model, thought_level, mode), send a new prompt to resume an idle task or auto-interrupt-and-redirect a running task, stop: true to stop, or list_capabilities: true to query agent options.", func(ctx context.Context, _ *sdk.CallToolRequest, in WorkerArgs) (workerResult, error) {
 		return worker(ctx, tasks, in)
 	})
-	add(s, "wait", "cc-gateway: Wait for a finished task and its submission for up to 600s, with automatic keepalive after 150s by default. On keepalive, immediately call wait again with the returned task_ids. Use peek: true only to inspect current status immediately.", func(ctx context.Context, req *sdk.CallToolRequest, in waitArgs) (any, error) {
+	add(s, "wait", "cc-gateway: Wait for finished tasks (up to 256 task_ids, returning all completed tasks in one batch) for up to 600s, with automatic 150s cache keepalive. On keepalive, immediately call wait again with the returned task_ids. Use peek: true only for immediate status.", func(ctx context.Context, req *sdk.CallToolRequest, in waitArgs) (any, error) {
 		return wait(ctx, tasks, req, in, heartbeat, cacheKeepalive)
 	})
 	registerReview(s, tasks)

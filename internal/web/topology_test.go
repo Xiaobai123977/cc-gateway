@@ -27,10 +27,10 @@ func TestDashboardTopologyAndCoverage(t *testing.T) {
 		}
 	}
 	write(topology.DirJSONFile, `{"nodes":[
-		{"id":"app","name":"App","children":[{"id":"entry","name":"Entry","summary":"Runs the program","meta":{"entry":true},"constraints":["Stable interface"],"children":[{"id":"source","name":"Main source","kind":"symbol","meta":{"entry":true},"code_anchors":[{"path":"entry.go","symbols":["Run"]}]}]}]},
+		{"id":"app","name":"App","children":[{"id":"entry","name":"Entry","summary":"Runs the program","constraints":["Stable interface"],"children":[{"id":"source","name":"Main source","kind":"symbol","code_anchors":[{"path":"entry.go","symbols":["Run"]}]}]}]},
 		{"id":"other","name":"Other","code_anchors":[{"path":"dead.go"},{"path":"missing.go"}]}
 	],"edges":[{"from":"source","to":"other"}]}`)
-	write(topology.DirProbeJSONFile, `{"nodes":{"entry":{"status":"probed","note":"Runs the fixture"},"source":{"status":"unprobeable","note":"Needs a physical device"},"missing":{"status":"probed","note":"Unknown node"}}}`)
+	write(topology.DirProbeJSONFile, `{"nodes":{"entry":{"status":"probed","note":"Runs the fixture"},"source":{"status":"unprobeable","note":"Needs a physical device"},"missing":{"status":"probed","note":"Unknown node"}},"passes":{"notes.txt":{"kind":"unowned_file","note":"Intentional notes"}}}`)
 	write(topology.DirDepsJSONFile, `{"dependencies":[{"id":"git","kind":"cli","name":"Git","consumers":["entry"]}]}`)
 	write("entry.go", "package fixture\n\nfunc Run() {}\n")
 	write("dead.go", "package fixture\n\nfunc Obsolete() {}\n")
@@ -77,34 +77,25 @@ func TestDashboardTopologyAndCoverage(t *testing.T) {
 	if len(detail.Matches) != 1 || detail.Matches[0].MatchedLines != [2]int{3, 3} {
 		t.Fatalf("lookup: %+v", detail.Matches)
 	}
-	for quadrant, want := range map[string]string{"dead_unowned": "orphan.go", "dead_owned": "dead.go", "unowned_active": "notes.txt", "healthy": "entry.go"} {
-		var result manager.TopologyQueryResult
-		get("&mode=coverage&limit=1&quadrant="+quadrant, http.StatusOK, &result)
-		page := result.Coverage
-		if page == nil || len(page.Files) != 1 || page.Files[0].Path != want || page.Files[0].Quadrant != quadrant {
-			t.Fatalf("%s: %+v", quadrant, page)
-		}
-		if quadrant == "dead_unowned" {
-			if page.Total != 2 || page.NextOffset != 1 || page.Quadrants[quadrant] != 2 {
-				t.Fatalf("first page: %+v", page)
-			}
-			var next manager.TopologyQueryResult
-			get("&mode=coverage&limit=1&offset=1&quadrant=dead_unowned", http.StatusOK, &next)
-			if next.Coverage == nil || len(next.Coverage.Files) != 1 || next.Coverage.Files[0].Path != "orphan2.go" || next.Coverage.NextOffset != 0 {
-				t.Fatalf("second page: %+v", next.Coverage)
-			}
-		}
+	var cov manager.TopologyQueryResult
+	get("&mode=coverage&limit=2&offset=0", http.StatusOK, &cov)
+	if cov.Coverage == nil || cov.Coverage.TotalFiles != 5 || cov.Coverage.OwnedFiles != 2 || cov.Coverage.UnownedFiles != 3 ||
+		cov.Coverage.Total != 3 || len(cov.Coverage.Gaps) != 2 || cov.Coverage.NextOffset != 2 || len(cov.Coverage.Passed) != 1 {
+		t.Fatalf("coverage first page: %+v", cov.Coverage)
 	}
-	var debt manager.TopologyQueryResult
-	get("&mode=coverage&quadrant=all", http.StatusOK, &debt)
-	found := false
-	for _, gap := range debt.Coverage.Gaps {
-		found = found || gap.Kind == "missing_anchor_file" && strings.Contains(gap.Path, "missing.go")
+	var next manager.TopologyQueryResult
+	get("&mode=coverage&limit=2&offset=2", http.StatusOK, &next)
+	if next.Coverage == nil || len(next.Coverage.Gaps) != 1 || next.Coverage.NextOffset != 0 {
+		t.Fatalf("coverage second page: %+v", next.Coverage)
 	}
-	if !found {
-		t.Fatalf("missing unclassified anchor debt: %+v", debt.Coverage)
+	foundMissing := false
+	for _, gap := range append(cov.Coverage.Gaps, next.Coverage.Gaps...) {
+		foundMissing = foundMissing || (gap.Kind == "missing_anchor_file" && strings.Contains(gap.Path, "missing.go"))
 	}
-	for _, query := range []string{"&mode=coverage&quadrant=unknown", "&mode=node&node_id=absent", "&mode=coverage&limit=x"} {
+	if !foundMissing {
+		t.Fatalf("missing anchor finding absent: %+v / %+v", cov.Coverage.Gaps, next.Coverage.Gaps)
+	}
+	for _, query := range []string{"&mode=node&node_id=absent", "&mode=coverage&limit=x"} {
 		get(query, http.StatusBadRequest, nil)
 	}
 }

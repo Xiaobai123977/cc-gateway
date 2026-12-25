@@ -3,32 +3,31 @@
   "nodes": [
     {
       "id": "drift-gate-gate-coverage",
-      "name": "统一债务账本",
+      "name": "语言无关文件归属覆盖率扫描",
       "kind": "symbol",
       "code_anchors": [
         {
           "path": "internal/gate/debt.go",
           "symbols": [
-            "DebtReport",
-            "DebtEntry",
-            "DebtDelta",
-            "FileReachability",
-            "ScanDebt",
-            "ScanCommitDebt",
-            "Report.applyDebt"
+            "ScanCoverage",
+            "buildMatcher",
+            "matchPass",
+            "isProductionFile"
           ]
         }
       ]
     },
     {
       "id": "drift-gate-gate-paths",
-      "name": "gate/paths.go 路径绑定匹配",
+      "name": "gate/paths.go 前缀分桶路径绑定匹配",
       "kind": "symbol",
       "code_anchors": [
         {
           "path": "internal/gate/paths.go",
           "symbols": [
-            "pathBindings"
+            "pathBindings",
+            "pathBindings.matching",
+            "pathBindings.matches"
           ]
         }
       ]
@@ -45,68 +44,16 @@
           ]
         }
       ]
-    },
-    {
-      "id": "drift-gate-source-scan",
-      "name": "只读树适配",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/gate/scan.go",
-          "symbols": [
-            "readTree",
-            "diskTree"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "drift-gate-reachability",
-      "name": "静态引用与可达性",
-      "kind": "symbol",
-      "code_anchors": [
-        {
-          "path": "internal/gate/reachability.go",
-          "symbols": [
-            "referenceGraph",
-            "referenceGraph.reachable",
-            "linkGoFiles",
-            "textReferences"
-          ]
-        }
-      ]
     }
   ],
   "edges": [
-    {
-      "id": "drift-gate-gate-coverage->drift-gate-source-scan@data",
-      "from": "drift-gate-gate-coverage",
-      "to": "drift-gate-source-scan",
-      "layer": "data",
-      "direction": "roundtrip",
-      "label": "检查文件类型"
-    },
     {
       "id": "drift-gate-gate-coverage->drift-gate-gate-paths@data",
       "from": "drift-gate-gate-coverage",
       "to": "drift-gate-gate-paths",
       "layer": "data",
       "direction": "roundtrip",
-      "label": "按精确路径和通配锚点匹配文件"
-    },
-    {
-      "from": "drift-gate-gate-coverage",
-      "to": "drift-gate-reachability",
-      "layer": "data",
-      "direction": "oneway",
-      "label": "构建静态引用图"
-    },
-    {
-      "from": "drift-gate-gate-coverage",
-      "to": "topology-engine-topo-source",
-      "layer": "data",
-      "direction": "oneway",
-      "label": "查验逻辑符号"
+      "label": "按精确路径和前缀分桶通配锚点匹配文件"
     }
   ]
 }

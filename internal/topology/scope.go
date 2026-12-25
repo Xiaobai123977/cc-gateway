@@ -7,18 +7,6 @@ import (
 	"strings"
 )
 
-func (t *Topology) taskShards(ids []string) []string {
-	var shards []string
-	for _, id := range ids {
-		shards = append(shards, t.SubtreeShards(id)...)
-		if file := t.SourceFile(id); IsShardFile(file) {
-			shards = append(shards, file)
-		}
-	}
-	slices.Sort(shards)
-	return slices.Compact(shards)
-}
-
 func IsTestPath(name string) bool {
 	base := strings.ToLower(path.Base(name))
 	switch path.Ext(base) {

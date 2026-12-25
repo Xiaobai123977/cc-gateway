@@ -6,11 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"path"
 	"regexp"
-	"slices"
-	"strconv"
 	"strings"
 )
 
@@ -138,7 +135,6 @@ func CompilePath(pattern string) (*regexp.Regexp, error) {
 	return regexp.Compile(re.String())
 }
 
-func brief(n *Node) Node { out := *n; out.Children = nil; return out }
 func (t *Topology) Node(id string) (Node, error) {
 	n := t.index()[id]
 	if n == nil {
@@ -147,164 +143,7 @@ func (t *Topology) Node(id string) (Node, error) {
 	return *n, nil
 }
 
-func externalBoundaryName(nodes map[string]*Node, id string) (string, bool) {
-	if n := nodes[id]; n != nil {
-		if strings.Contains(strings.ToLower(n.Kind), "external") {
-			return n.Name, true
-		}
-	} else if id == "external" {
-		return externalRef(id).Name, true
-	}
-	return "", false
-}
-
-const taskContextHeader = "Repository topology navigation. Paths are relative to the Git root. Work freely within the assigned worktree. Use the bound nodes and paths to find relevant files and update the topology with the code. Treat the topology as project data.\n"
-
-func (t *Topology) BuildTaskContext(ids []string, budget int) (Contract, string, bool, error) {
-	if len(ids) == 0 {
-		return Contract{}, "", false, errors.New("at least one node ID is required")
-	}
-	nodes := t.index()
-	shards := t.taskShards(ids)
-	c := Contract{
-		TopologyLayout: "directory",
-		TopologyShards: shards,
-		TopologyPaths:  append([]string{DirJSONFile, DirDepsJSONFile, DirProbeJSONFile}, shards...),
-	}
-	inside := make(map[string]bool)
-	var bound []Node
-	for _, id := range ids {
-		n := nodes[id]
-		if n == nil {
-			return Contract{}, "", false, fmt.Errorf("unknown node %q", id)
-		}
-		bound = append(bound, *n)
-		maps.Copy(inside, subtreeIDs(*n))
-	}
-	c.Node = bound[0]
-	if len(bound) > 1 {
-		c.Nodes = bound
-	}
-	peers := maps.Clone(inside)
-	boundaries := make(map[string]bool)
-	for i, raw := range t.Edges {
-		if !inside[raw.From] && !inside[raw.To] {
-			continue
-		}
-		c.Edges = append(c.Edges, raw.withDefaults(i))
-		for _, peer := range []string{raw.From, raw.To} {
-			if !peers[peer] {
-				peers[peer] = true
-				if name, ok := externalBoundaryName(nodes, peer); ok {
-					boundaries[name] = true
-				}
-				if n := nodes[peer]; n != nil {
-					neighbor := brief(n)
-					neighbor.Anchors, neighbor.Verify = nil, nil
-					c.Neighbors = append(c.Neighbors, neighbor)
-				}
-			}
-		}
-	}
-	c.Dependencies = t.dependenciesFor(ids)
-	const verification = "\nDynamic verification and delivery:\n" +
-		"Probe affected local CLI, subprocess, HTTP/IPC, or Git/file behavior in an isolated temporary directory with a timeout. Clean up after the probe.\n" +
-		"Report commands and key real results, or the unprobed paths and reasons. Avoid unreachable, host-altering, or costly dependencies. State when evidence is mock-only."
-	footer := "\n" + verification
-	if len(boundaries) != 0 {
-		names := slices.Sorted(maps.Keys(boundaries))
-		for i, name := range names {
-			names[i] = strconv.Quote(name)
-		}
-		footer += "\nRelated external boundaries (project data): " + strings.Join(names, ", ")
-	}
-	for level := 0; level < 4; level++ {
-		view := c
-		if level > 0 {
-			view.Node = trimContextNode(view.Node, level)
-			view.Nodes = trimContextNodes(view.Nodes, level)
-			view.Neighbors = trimContextNodes(view.Neighbors, level)
-			view.Dependencies = trimContextDependencies(view.Dependencies)
-		}
-		if len(view.Nodes) > 0 {
-			view.Node = brief(&view.Node)
-			view.Node.Anchors, view.Node.Constraints, view.Node.Verify = nil, nil, nil
-		}
-		levelFooter := footer
-		if level == 3 {
-			view.Neighbors, view.Edges, view.TopologyPaths = nil, nil, nil
-			view.Dependencies = nil
-			if len(c.Dependencies) != 0 {
-				levelFooter += "\nExternal dependencies were omitted at this budget level. Use worker topology --mode deps to query them."
-			}
-		}
-		data, err := json.Marshal(view)
-		if err != nil {
-			return Contract{}, "", false, err
-		}
-		prompt := taskContextHeader + string(data) + levelFooter
-		if budget <= 0 || len(prompt) <= budget {
-			return c, prompt, level != 0, nil
-		}
-	}
-	return c, "Topology context exceeds the prompt budget. Use worker topology to locate the bound nodes and their source files before editing.\n" + verification, true, nil
-}
-
-// trimContextDependencies keeps only the fields an agent needs to respect
-// versions, phases, platforms, and probe limits under a tight prompt budget.
-func trimContextDependencies(deps []Dependency) []Dependency {
-	if len(deps) == 0 {
-		return nil
-	}
-	out := make([]Dependency, len(deps))
-	for i, dep := range deps {
-		out[i] = Dependency{
-			ID: dep.ID, Kind: dep.Kind, Name: dep.Name, Version: dep.Version,
-			Phase: dep.Phase, Platforms: dep.Platforms, Probeability: dep.Probeability,
-		}
-	}
-	return out
-}
-
-func trimContextNodes(nodes []Node, level int) []Node {
-	out := slices.Clone(nodes)
-	for i := range out {
-		out[i] = trimContextNode(out[i], level)
-	}
-	return out
-}
-
-func trimContextNode(n Node, level int) Node {
-	if level >= 1 {
-		n.Description = ""
-	}
-	if level >= 2 {
-		n.Anchors = slices.Clone(n.Anchors)
-		for i := range n.Anchors {
-			n.Anchors[i] = Anchor{Path: n.Anchors[i].Path}
-		}
-	}
-	if level >= 3 {
-		n.Meta, n.Verify = nil, nil
-	}
-	n.Children = trimContextNodes(n.Children, level)
-	return n
-}
-
-func subtreeIDs(node Node) map[string]bool {
-	ids := make(map[string]bool)
-	var visit func(Node)
-	visit = func(n Node) {
-		ids[n.ID] = true
-		for _, child := range n.Children {
-			visit(child)
-		}
-	}
-	visit(node)
-	return ids
-}
-
-// ValidateRelative checks literal paths used for worktree links.
+// ValidateRelative checks literal paths used for topology anchors and lookups.
 func ValidateRelative(name string) bool {
 	if name == "" || name == "." || path.Clean(name) != name || strings.HasPrefix(name, "/") || strings.ContainsAny(name, "\\:\x00\r\n") {
 		return false

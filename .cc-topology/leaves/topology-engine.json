@@ -3,7 +3,7 @@
   "nodes": [
     {
       "id": "topology-engine-topo-model",
-      "name": "model.go / topology.go 图模型",
+      "name": "model.go / topology.go 图与台账模型",
       "kind": "symbol",
       "code_anchors": [
         {
@@ -13,8 +13,9 @@
             "Node",
             "Edge",
             "Anchor",
-            "Contract",
             "ProbeSpec",
+            "CheckEntry",
+            "PassEntry",
             "NodeRef",
             "LeafShard",
             "DependencyDocument",
@@ -61,13 +62,15 @@
     },
     {
       "id": "topology-engine-topo-dependencies",
-      "name": "dependencies.go 依赖模型、校验与选择",
+      "name": "dependencies.go 依赖模型、校验与排序",
       "kind": "symbol",
       "code_anchors": [
         {
           "path": "internal/topology/dependencies.go",
           "symbols": [
-            "Topology.dependenciesFor"
+            "Dependency.validate",
+            "Topology.validateDependencies",
+            "Topology.allDependencies"
           ]
         }
       ]
@@ -89,14 +92,6 @@
       "direction": "oneway",
       "label": "按节点子树与类别过滤依赖",
       "id": "topology-engine-topo-index-query->topology-engine-topo-dependencies@data"
-    },
-    {
-      "from": "topology-engine-topo-contract",
-      "to": "topology-engine-topo-dependencies",
-      "layer": "data",
-      "direction": "oneway",
-      "label": "注入绑定节点继承与全局依赖",
-      "id": "topology-engine-topo-contract->topology-engine-topo-dependencies@data"
     }
   ]
 }

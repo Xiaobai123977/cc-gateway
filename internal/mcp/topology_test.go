@@ -53,13 +53,13 @@ func TestMCPTopologyToolAndWorkerCLI(t *testing.T) {
 	}
 	defer client.Close()
 	tools, err := client.ListTools(ctx, nil)
-	if err != nil || len(tools.Tools) != 5 || tools.Tools[0].Name != "topology" ||
+	if err != nil || len(tools.Tools) != 4 || tools.Tools[0].Name != "topology" ||
 		!strings.Contains(tools.Tools[0].Description, "dependencies") {
 		t.Fatalf("deps must extend the existing topology tool: %+v, %v", tools, err)
 	}
 	schema, err := json.Marshal(tools.Tools[0].InputSchema)
-	if err != nil || !bytes.Contains(schema, []byte(`"kind"`)) || !bytes.Contains(schema, []byte("deps")) {
-		t.Fatalf("topology schema lacks deps fields: %s, %v", schema, err)
+	if err != nil || !bytes.Contains(schema, []byte(`"kind"`)) || !bytes.Contains(schema, []byte("deps")) || bytes.Contains(schema, []byte(`"quadrant"`)) {
+		t.Fatalf("topology schema mismatch: %s, %v", schema, err)
 	}
 	dependencyIDs := func(deps []topology.Dependency) []string {
 		ids := make([]string, len(deps))
@@ -194,17 +194,11 @@ func TestMCPTopologyToolAndWorkerCLI(t *testing.T) {
 	for offset := range 2 {
 		var out manager.TopologyQueryResult
 		data := query(map[string]any{"mode": "coverage", "limit": 1, "offset": offset}, &out)
-		if out.Mode != "coverage" || out.Coverage == nil || out.Coverage.UnownedFiles != 1 ||
-			out.Coverage.Total != 1 || out.Coverage.Offset != offset || len(out.Coverage.Gaps) != 1-offset ||
-			out.Coverage.NextOffset != 0 {
+		if out.Mode != "coverage" || out.Coverage == nil || out.Coverage.TotalFiles != 3 || out.Coverage.OwnedFiles != 2 ||
+			out.Coverage.UnownedFiles != 1 || out.Coverage.Total != 1 || out.Coverage.Offset != offset ||
+			len(out.Coverage.Gaps) != 1-offset || out.Coverage.NextOffset != 0 {
 			t.Fatalf("coverage page %d: %s", offset, data)
 		}
-	}
-	var filtered manager.TopologyQueryResult
-	query(map[string]any{"mode": "coverage", "quadrant": "unowned_active", "limit": 1}, &filtered)
-	if filtered.Coverage == nil || len(filtered.Coverage.Files) != 1 || filtered.Coverage.Files[0].Path != "notes.txt" ||
-		len(filtered.Coverage.Gaps) != 1 || filtered.Coverage.Gaps[0].Kind != "unowned_file" {
-		t.Fatalf("filtered coverage: %+v", filtered.Coverage)
 	}
 	// Cross-mode optional parameters are ignored instead of rejected.
 	for _, args := range []map[string]any{
@@ -218,7 +212,7 @@ func TestMCPTopologyToolAndWorkerCLI(t *testing.T) {
 		}
 	}
 	for _, args := range []map[string]any{
-		{"workdir": dir, "mode": "coverage", "quadrant": "unknown"}, {}, {"workdir": dir, "task_id": "ignored"}, {"workdir": dir, "mode": "invalid"},
+		{}, {"workdir": dir, "task_id": "ignored"}, {"workdir": dir, "mode": "invalid"},
 		{"workdir": dir, "mode": "deps", "kind": "bogus"},
 	} {
 		out, err := client.CallTool(ctx, &sdk.CallToolParams{Name: "topology", Arguments: args})

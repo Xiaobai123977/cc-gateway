@@ -3,7 +3,7 @@ package manager
 import (
 	"context"
 	"encoding/json"
-	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,10 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"cc-gateway/internal/gate"
 	"cc-gateway/internal/runner"
 	"cc-gateway/internal/topology"
-	"cc-gateway/internal/worktree"
 )
 
 func gitTest(t *testing.T, dir string, args ...string) string {
@@ -40,6 +38,20 @@ func put(t *testing.T, dir, name, value string) {
 	}
 }
 
+func syncTopology(t *testing.T, dir, summary string) {
+	t.Helper()
+	tree, err := topology.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree.Nodes[0].Summary = summary
+	data, err := json.MarshalIndent(tree, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, dir, topology.DirJSONFile, string(data)+"\n")
+}
+
 func repoFixture(t *testing.T, bound bool) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -51,8 +63,8 @@ func repoFixture(t *testing.T, bound bool) string {
 	put(t, dir, "b.go", "package example\n\nfunc Beta() int { return 1 }\n")
 	if bound {
 		tree := topology.Topology{Nodes: []topology.Node{
-			{ID: "alpha", Name: "Alpha", Kind: "worker", Meta: map[string]any{"entry": true}, Description: "First function", Summary: "Returns a value", Anchors: []topology.Anchor{{Path: "a.go", Symbols: []string{"Alpha"}}}},
-			{ID: "beta", Name: "Beta", Kind: "worker", Meta: map[string]any{"entry": true}, Description: "Second function", Summary: "Returns a value", Anchors: []topology.Anchor{{Path: "b.go", Symbols: []string{"Beta"}}}},
+			{ID: "alpha", Name: "Alpha", Kind: "worker", Summary: "Returns a value", Anchors: []topology.Anchor{{Path: "a.go", Symbols: []string{"Alpha"}}}},
+			{ID: "beta", Name: "Beta", Kind: "worker", Summary: "Returns a value", Anchors: []topology.Anchor{{Path: "b.go", Symbols: []string{"Beta"}}}},
 		}, Edges: []topology.Edge{{From: "alpha", To: "beta", Direction: "roundtrip"}}}
 		data, err := json.MarshalIndent(tree, "", "  ")
 		if err != nil {
@@ -67,7 +79,11 @@ func repoFixture(t *testing.T, bound bool) string {
 
 func isolated(t *testing.T, m *Manager, ctx context.Context, dir, id string) Snapshot {
 	t.Helper()
-	task, err := m.Start(ctx, StartRequest{Workdir: dir, Prompt: "Bound text", Isolate: id == "", NodeID: id})
+	var nodes []string
+	if id != "" {
+		nodes = []string{id}
+	}
+	task, err := m.Start(ctx, StartRequest{Workdir: dir, Prompt: "Bound text", Isolate: true, Nodes: nodes})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,48 +113,68 @@ func doneRound(t *testing.T, m *Manager, ctx context.Context, task Snapshot, run
 	}
 }
 
-func TestParallelTopologyBranchesMerge(t *testing.T) {
+func TestConcurrentSerializedMergeFourTasksZeroRetries(t *testing.T) {
 	t.Parallel()
 	m, executor, ctx := fixture(t, "")
-	dir := repoFixture(t, true)
-	a := isolated(t, m, ctx, dir, "alpha")
-	ra := nextRun(t, ctx, executor)
-	if ra.req.Workdir != a.WorktreePath || !strings.Contains(ra.req.SystemPrompt, "Work freely within the assigned worktree") ||
-		!strings.Contains(ra.req.SystemPrompt, `"path":"a.go"`) {
-		t.Fatalf("runner not bound: %+v", ra.req)
+	dir := t.TempDir()
+	gitTest(t, dir, "init", "-b", "main")
+	gitTest(t, dir, "config", "user.name", "Gateway Test")
+	gitTest(t, dir, "config", "user.email", "gateway@example.invalid")
+	gitTest(t, dir, "config", "core.autocrlf", "false")
+	const count = 4
+	nodes := make([]topology.Node, count)
+	for i := range count {
+		file := fmt.Sprintf("mod%d.go", i)
+		put(t, dir, file, fmt.Sprintf("package example\nfunc Mod%d() int { return 0 }\n", i))
+		nodes[i] = topology.Node{
+			ID:      fmt.Sprintf("mod-%d", i),
+			Name:    fmt.Sprintf("Mod %d", i),
+			Anchors: []topology.Anchor{{Path: file}},
+		}
 	}
-	b := isolated(t, m, ctx, dir, "beta")
-	rb := nextRun(t, ctx, executor)
-	view, err := m.QueryTopology(ctx, topology.QueryOptions{Workdir: dir})
-	if err != nil || len(view.Nodes) != 2 || !view.Nodes[0].Occupied || !view.Nodes[1].Occupied {
-		t.Fatalf("occupancy: %+v %v", view, err)
+	topoBytes, err := json.MarshalIndent(topology.Topology{Nodes: nodes}, "", "  ")
+	if err != nil {
+		t.Fatal(err)
 	}
-	put(t, a.WorktreePath, "a.go", "package example\n\nfunc Alpha() int { return 2 }\n")
-	put(t, b.WorktreePath, "b.go", "package example\n\nfunc Beta() int { return 3 }\n")
-	doneRound(t, m, ctx, a, ra)
-	doneRound(t, m, ctx, b, rb)
-	var results [2]ReviewMerge
-	var errs [2]error
+	put(t, dir, topology.DirJSONFile, string(topoBytes)+"\n")
+	gitTest(t, dir, "add", "-A")
+	gitTest(t, dir, "commit", "-m", "base")
+
+	tasks := make([]Snapshot, count)
+	runs := make([]*mockRun, count)
+	for i := range count {
+		tasks[i] = isolated(t, m, ctx, dir, fmt.Sprintf("mod-%d", i))
+		runs[i] = nextRun(t, ctx, executor)
+		put(t, tasks[i].WorktreePath, fmt.Sprintf("mod%d.go", i), fmt.Sprintf("package example\nfunc Mod%d() int { return %d }\n", i, i+1))
+		doneRound(t, m, ctx, tasks[i], runs[i])
+	}
+
+	// Concurrently invoke Merge on all 4 tasks with ZERO retries: per-repo queue + 20ms merge-tree must succeed for ALL 4!
+	results := make([]ReviewMerge, count)
+	errs := make([]error, count)
 	var wg sync.WaitGroup
-	for i, id := range []string{a.ID, b.ID} {
+	for i := range count {
 		wg.Go(func() {
-			results[i], errs[i] = m.Merge(ctx, id, "", MergeOptions{Cleanup: true})
-			if errors.Is(errs[i], worktree.ErrMergeChanged) {
-				results[i], errs[i] = m.Merge(ctx, id, "", MergeOptions{Cleanup: true})
-			}
+			results[i], errs[i] = m.Merge(ctx, tasks[i].ID, "", MergeOptions{Cleanup: true})
 		})
 	}
 	wg.Wait()
-	for i, r := range results {
-		if errs[i] != nil || r.Status != "merged" || !r.Cleaned || r.Commit == "" {
-			t.Fatalf("merge: %+v %v", r, errs[i])
+	for i := range count {
+		if errs[i] != nil || results[i].Status != "merged" || !results[i].Cleaned || results[i].Commit == "" {
+			t.Fatalf("concurrent merge %d failed without retry: %+v, err=%v", i, results[i], errs[i])
 		}
 	}
 	if got := gitTest(t, dir, "status", "--porcelain"); got != "" {
 		t.Fatalf("base dirty: %s", got)
 	}
-	if got := gitTest(t, dir, "rev-list", "--count", "--merges", "HEAD"); got != "2" {
-		t.Fatalf("merge count %s", got)
+	if got := gitTest(t, dir, "rev-list", "--count", "--merges", "HEAD"); got != fmt.Sprint(count) {
+		t.Fatalf("merge count = %s, want %d", got, count)
+	}
+	for i := range count {
+		content := gitTest(t, dir, "show", fmt.Sprintf("HEAD:mod%d.go", i))
+		if !strings.Contains(content, fmt.Sprintf("return %d", i+1)) {
+			t.Fatalf("mod%d.go lost after concurrent merge: %s", i, content)
+		}
 	}
 }
 
@@ -153,93 +189,12 @@ func TestConcurrentNodeStartNotBlocked(t *testing.T) {
 	if !b.ConcurrentNode || !slices.Equal(b.ConcurrentNodeTasks, []string{a.ID}) || a.WorktreePath == b.WorktreePath {
 		t.Fatalf("same-node peers: %+v, %+v", a, b)
 	}
+	view, err := m.QueryTopology(ctx, topology.QueryOptions{Workdir: dir})
+	if err != nil || len(view.Nodes) != 2 || !view.Nodes[0].Occupied || view.Nodes[1].Occupied {
+		t.Fatalf("occupancy: %+v %v", view, err)
+	}
 	doneRound(t, m, ctx, a, ra)
 	doneRound(t, m, ctx, b, rb)
-}
-
-func TestMergeVerificationRunsConcurrentlyAndRejectsStaleCandidate(t *testing.T) {
-	t.Parallel()
-	m, executor, ctx := fixture(t, "")
-	repo := repoFixture(t, true)
-	tree, err := topology.Load(repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	barriers := [2]string{filepath.Join(t.TempDir(), "alpha"), filepath.Join(t.TempDir(), "beta")}
-	for i, node := range tree.Nodes {
-		tree.Nodes[i].Verify = &topology.VerifySpec{Steps: []topology.VerifyStep{{
-			Name: node.ID, Argv: []string{exe, "-test.run=^TestGateCommand$", "--", "barrier", barriers[i]},
-		}}}
-	}
-	writeStage3Topology(t, repo, tree)
-	gitTest(t, repo, "commit", "-am", "declare concurrent checks")
-	a := isolated(t, m, ctx, repo, "alpha")
-	ra := nextRun(t, ctx, executor)
-	b := isolated(t, m, ctx, repo, "beta")
-	rb := nextRun(t, ctx, executor)
-	put(t, a.WorktreePath, "a.go", "package example\nfunc Alpha() int { return 31 }\n")
-	put(t, b.WorktreePath, "b.go", "package example\nfunc Beta() int { return 32 }\n")
-	doneRound(t, m, ctx, a, ra)
-	doneRound(t, m, ctx, b, rb)
-	type result struct {
-		out ReviewMerge
-		err error
-	}
-	merge := func(id string) <-chan result {
-		done := make(chan result, 1)
-		go func() {
-			out, err := m.Merge(ctx, id, "", MergeOptions{})
-			done <- result{out, err}
-		}()
-		return done
-	}
-	waitForStart := func(path string) {
-		t.Helper()
-		deadline := time.Now().Add(10 * time.Second)
-		for time.Now().Before(deadline) {
-			if _, err := os.Stat(path + ".ready"); err == nil {
-				return
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
-		t.Fatalf("verification never reached %s", path)
-	}
-	receive := func(done <-chan result) result {
-		t.Helper()
-		select {
-		case r := <-done:
-			return r
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
-			return result{}
-		}
-	}
-	aDone := merge(a.ID)
-	defer func() { _ = os.WriteFile(barriers[0]+".release", nil, 0600) }()
-	waitForStart(barriers[0])
-	bDone := merge(b.ID)
-	defer func() { _ = os.WriteFile(barriers[1]+".release", nil, 0600) }()
-	waitForStart(barriers[1])
-	put(t, filepath.Dir(barriers[1]), filepath.Base(barriers[1])+".release", "")
-	first := receive(bDone)
-	if first.err != nil || first.out.Status != "merged" {
-		t.Fatalf("B failed while A was testing: %+v", first)
-	}
-	put(t, filepath.Dir(barriers[0]), filepath.Base(barriers[0])+".release", "")
-	stale := receive(aDone)
-	if !errors.Is(stale.err, worktree.ErrMergeChanged) || gitTest(t, repo, "rev-parse", "HEAD") != first.out.Commit {
-		t.Fatalf("stale A changed base: %+v", stale)
-	}
-	retried, err := m.Merge(ctx, a.ID, "", MergeOptions{})
-	if err != nil || retried.Status != "merged" || retried.Gate.Cached ||
-		!strings.Contains(gitTest(t, repo, "show", "HEAD:a.go"), "return 31") ||
-		!strings.Contains(gitTest(t, repo, "show", "HEAD:b.go"), "return 32") {
-		t.Fatalf("retry: %+v %v", retried, err)
-	}
 }
 
 func TestNativeGitConflictSurfacesCodeAndTopology(t *testing.T) {
@@ -260,25 +215,9 @@ func TestNativeGitConflictSurfacesCodeAndTopology(t *testing.T) {
 	if err != nil || first.Status != "merged" {
 		t.Fatalf("first: %+v %v", first, err)
 	}
-	preview, err := m.Verify(ctx, b.ID, VerifyOptions{})
-	view, inspectErr := m.Inspect(b.ID, 0)
-	if inspectErr != nil {
-		t.Fatal(inspectErr)
-	}
-	if err != nil || view.Conflict == nil || !slices.Equal(view.Conflict.ConflictingFiles, []string{topology.DirJSONFile, "a.go"}) ||
-		!strings.Contains(view.Conflict.ConflictSummary, "<<<<<<<") ||
-		!strings.Contains(view.Conflict.ConflictSummary, "Returns eight") ||
-		!strings.Contains(view.Conflict.ConflictSummary, "return 8") {
-		t.Fatalf("preview: %+v %v", view.Conflict, err)
-	}
-	for _, name := range view.Conflict.ConflictingFiles {
-		if !slices.ContainsFunc(preview.Warnings, func(w gate.Warning) bool { return w.Code == "git_merge_conflict" && w.Target == name }) {
-			t.Fatalf("missing conflict warning: %s", name)
-		}
-	}
 	second, err := m.Merge(ctx, b.ID, "", MergeOptions{Cleanup: true})
-	if err != nil || second.Status != "conflict" || !slices.Equal(second.ConflictingFiles, view.Conflict.ConflictingFiles) ||
-		!strings.Contains(second.ConflictSummary, "return 8") {
+	if err != nil || second.Status != "conflict" || !slices.Equal(second.ConflictingFiles, []string{topology.DirJSONFile, "a.go"}) ||
+		!strings.Contains(second.ConflictSummary, "CONFLICT") {
 		t.Fatalf("conflict: %+v %v", second, err)
 	}
 	if status := gitTest(t, dir, "status", "--porcelain"); status != "" {
@@ -295,9 +234,9 @@ func TestNativeGitConflictSurfacesCodeAndTopology(t *testing.T) {
 	}
 }
 
-func TestAntiDriftWorkflow(t *testing.T) {
+func TestAntiDriftWorkflowAndResponsibilityPasses(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []string{"scope", "signature", "schema", "anchor", "topology-sync"} {
+	for _, tc := range []string{"scope", "scope-with-pass", "schema", "anchor", "topology-sync"} {
 		t.Run(tc, func(t *testing.T) {
 			t.Parallel()
 			m, executor, ctx := fixture(t, "")
@@ -308,6 +247,9 @@ func TestAntiDriftWorkflow(t *testing.T) {
 			switch tc {
 			case "scope":
 				put(t, task.WorktreePath, "outside.txt", "new untracked content\n")
+			case "scope-with-pass":
+				put(t, task.WorktreePath, "outside.txt", "new untracked content\n")
+				put(t, task.WorktreePath, topology.DirProbeJSONFile, `{"checks":[{"name":"unit","status":"passed","note":"ok"}],"passes":{"outside.txt":{"kind":"unowned_file","note":"Intentional scratch output"}}}`)
 			case "schema":
 				put(t, task.WorktreePath, topology.DirJSONFile, `{"nodes":[`)
 			case "anchor":
@@ -322,16 +264,16 @@ func TestAntiDriftWorkflow(t *testing.T) {
 				put(t, task.WorktreePath, topology.DirJSONFile, strings.Replace(string(data), "Returns a value", "Returns the supplied number", 1))
 			}
 			doneRound(t, m, ctx, task, r)
-			if staged := gitTest(t, task.WorktreePath, "diff", "--cached", "--name-only"); staged != "" {
-				t.Fatalf("preview staged %s", staged)
-			}
 			merge, err := m.Merge(ctx, task.ID, "", MergeOptions{Cleanup: true})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if tc == "topology-sync" || tc == "signature" {
+			if tc == "topology-sync" || tc == "scope-with-pass" {
 				if merge.Status != "merged" || merge.Gate == nil {
-					t.Fatalf("owned change blocked merge: %+v", merge)
+					t.Fatalf("expected merge to succeed: %+v", merge)
+				}
+				if tc == "scope-with-pass" && (len(merge.Gate.PassedFindings) != 1 || len(merge.Gate.Checks) != 1) {
+					t.Fatalf("expected passed finding and check in merge report: %+v", merge.Gate)
 				}
 				return
 			}
@@ -340,7 +282,7 @@ func TestAntiDriftWorkflow(t *testing.T) {
 			}
 			switch tc {
 			case "scope":
-				if len(merge.Gate.BlockingDebt) != 1 || merge.Gate.BlockingDebt[0].Path != "outside.txt" {
+				if len(merge.Gate.Findings) != 1 || merge.Gate.Findings[0].Path != "outside.txt" {
 					t.Fatalf("scope: %+v", merge.Gate)
 				}
 			case "schema":
@@ -348,7 +290,7 @@ func TestAntiDriftWorkflow(t *testing.T) {
 					t.Fatalf("schema: %+v", merge.Gate)
 				}
 			case "anchor":
-				if len(merge.Gate.BlockingDebt) != 1 || merge.Gate.BlockingDebt[0].Kind != "missing_anchor_file" {
+				if len(merge.Gate.Findings) != 1 || merge.Gate.Findings[0].Kind != "missing_anchor_file" {
 					t.Fatalf("anchor: %+v", merge.Gate)
 				}
 			}
@@ -356,7 +298,7 @@ func TestAntiDriftWorkflow(t *testing.T) {
 	}
 }
 
-func TestBroadAnchorAndExactSymbolCanOverlap(t *testing.T) {
+func TestSharedFileAcrossModulesMergesCleanly(t *testing.T) {
 	t.Parallel()
 	m, executor, ctx := fixture(t, "")
 	dir := repoFixture(t, true)
@@ -364,23 +306,21 @@ func TestBroadAnchorAndExactSymbolCanOverlap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tree.Nodes[0].Anchors = append(tree.Nodes[0].Anchors, topology.Anchor{Path: "*.go"}, tree.Nodes[0].Anchors[0])
-	tree.Nodes[1].Kind = "store"
-	tree.Nodes[1].Anchors = nil
+	// Both alpha and beta claim b.go — allowed in v2.1.0!
+	tree.Nodes[0].Anchors = append(tree.Nodes[0].Anchors, topology.Anchor{Path: "b.go"})
 	data, err := json.Marshal(tree)
 	if err != nil {
 		t.Fatal(err)
 	}
 	put(t, dir, topology.DirJSONFile, string(data))
-	gitTest(t, dir, "commit", "-am", "declare store")
+	gitTest(t, dir, "commit", "-am", "shared file ownership")
 	task := isolated(t, m, ctx, dir, "alpha")
 	r := nextRun(t, ctx, executor)
 	put(t, task.WorktreePath, "b.go", "package example\n\nfunc Beta() int { return 9 }\n")
-	syncTopology(t, task.WorktreePath, "Returns the updated values")
 	doneRound(t, m, ctx, task, r)
 	merge, err := m.Merge(ctx, task.ID, "", MergeOptions{Cleanup: true})
-	if err != nil || merge.Status != "merged" || merge.Gate == nil {
-		t.Fatalf("overlapping anchors: %+v %v", merge, err)
+	if err != nil || merge.Status != "merged" || merge.Gate == nil || !slices.Equal(merge.Gate.TouchedModules, []string{"alpha", "beta"}) {
+		t.Fatalf("shared file merge: %+v %v", merge, err)
 	}
 }
 
@@ -447,7 +387,6 @@ func TestCommittedTopologyDependencies(t *testing.T) {
 	if len(tree.Dependencies) != 1 || tree.Dependencies[0].ID != "go" {
 		t.Fatalf("committed dependencies: %+v", tree.Dependencies)
 	}
-	// Uncommitted working-tree edits must not leak into a historical read.
 	put(t, dir, topology.DirDepsJSONFile, `{"dependencies":[{"id":"go","kind":"runtime","name":"go","version":"1.25.0"},{"id":"git","kind":"cli","name":"git"}]}`)
 	if got := read(first); got != tree || len(got.Dependencies) != 1 {
 		t.Fatalf("historical read used the working tree: %+v", got.Dependencies)

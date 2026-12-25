@@ -27,7 +27,6 @@ func registerTopology(mux *http.ServeMux, tasks *manager.Manager) {
 		opts := topology.QueryOptions{
 			Mode: mode, Workdir: query.Get("workdir"), NodeID: query.Get("node_id"),
 			Kind: query.Get("kind"), Query: query.Get("q"), Path: query.Get("path"), Symbol: query.Get("symbol"),
-			Quadrant: query.Get("quadrant"),
 		}
 		for _, option := range []struct {
 			name   string

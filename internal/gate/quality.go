@@ -1,24 +1,18 @@
 package gate
 
 import (
-	"errors"
-
 	"cc-gateway/internal/topology"
 )
 
-func (r *Report) checkTopology(candidate, original *topology.Topology, err error) {
+func (r *Report) checkTopology(candidate, original *topology.Topology) {
 	hard := func(message string) {
 		r.TopologyErrors = append(r.TopologyErrors, message)
 		r.HardErrors = append(r.HardErrors, message)
 	}
-	if errors.Is(err, topology.ErrMissing) {
+	if candidate == nil {
 		if original != nil {
 			hard("topology_removed: the candidate removes the repository topology")
 		}
-		return
-	}
-	if err != nil {
-		hard(err.Error())
 		return
 	}
 	r.Diagnostics = topology.Diagnose(candidate)

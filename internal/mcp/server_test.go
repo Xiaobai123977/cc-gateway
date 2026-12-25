@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,7 +17,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"cc-gateway/internal/gate"
 	"cc-gateway/internal/manager"
 	"cc-gateway/internal/runner"
 	"cc-gateway/internal/topology"
@@ -48,7 +46,10 @@ func (mockAgent) Probe(_ context.Context, _ string) (runner.Capabilities, error)
 	}, nil
 }
 
-func TestStreamableHTTP(t *testing.T) {
+func TestStreamableHTTPFourTools(t *testing.T) {
+	if Version != "2.1.0" {
+		t.Fatalf("Version = %q, want 2.1.0", Version)
+	}
 	tasks, err := manager.New(mockAgent{}, "", "")
 	if err != nil {
 		t.Fatal(err)
@@ -66,23 +67,40 @@ func TestStreamableHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer client.Close()
-	if got := client.InitializeResult().ServerInfo.Version; got != Version {
-		t.Fatalf("server version = %q, want %q", got, Version)
+	if got := client.InitializeResult().ServerInfo.Version; got != "2.1.0" {
+		t.Fatalf("server version = %q, want 2.1.0", got)
 	}
 	var previous []byte
 	for range 2 {
 		tools, err := client.ListTools(ctx, nil)
-		if err != nil || len(tools.Tools) != 5 || tools.NextCursor != "" {
-			t.Fatalf("tools: %+v, %v", tools, err)
+		if err != nil || len(tools.Tools) != 4 || tools.NextCursor != "" {
+			t.Fatalf("expected exactly 4 tools, got: %+v, %v", tools, err)
 		}
-		for i, name := range []string{"topology", "worker", "wait", "verify", "merge"} {
+		for i, name := range []string{"topology", "worker", "wait", "merge"} {
 			if tool := tools.Tools[i]; tool.Name != name || !strings.Contains(tool.Description, "cc-gateway") {
 				t.Fatalf("tool %d: %+v", i, tool)
+			}
+		}
+		workerSchema, _ := json.Marshal(tools.Tools[1].InputSchema)
+		for _, removed := range []string{`"interrupt"`, `"redirect_prompt"`, `"permission_mode"`, `"system_prompt"`, `"config_options"`, `"symlink_paths"`, `"node_id"`, `"node_ids"`} {
+			if bytes.Contains(workerSchema, []byte(removed)) {
+				t.Fatalf("worker schema still contains removed field %s: %s", removed, workerSchema)
+			}
+		}
+		for _, kept := range []string{`"isolate"`, `"nodes"`, `"stop"`, `"list_capabilities"`} {
+			if !bytes.Contains(workerSchema, []byte(kept)) {
+				t.Fatalf("worker schema missing %s: %s", kept, workerSchema)
 			}
 		}
 		waitSchema, err := json.Marshal(tools.Tools[2].InputSchema)
 		if err != nil || !bytes.Contains(waitSchema, []byte(`"peek"`)) || bytes.Contains(waitSchema, []byte(`"timeout_sec"`)) {
 			t.Fatalf("wait input: %s, %v", waitSchema, err)
+		}
+		mergeSchema, _ := json.Marshal(tools.Tools[3].InputSchema)
+		for _, removed := range []string{`"cleanup"`, `"force"`} {
+			if bytes.Contains(mergeSchema, []byte(removed)) {
+				t.Fatalf("merge schema still contains removed field %s: %s", removed, mergeSchema)
+			}
 		}
 		data, err := json.Marshal(tools)
 		if err != nil || previous != nil && !bytes.Equal(previous, data) {
@@ -136,8 +154,10 @@ func TestStreamableHTTP(t *testing.T) {
 	}
 	var peer workerResult
 	decode(call("worker", map[string]any{"workdir": t.TempDir(), "prompt": "peer"}), &peer)
+	// Wait for peer to finish too, then verify batch wait returns BOTH in completed!
+	decode(call("wait", map[string]any{"task_id": peer.ID}), &wait)
 	decode(call("wait", map[string]any{"task_ids": []string{peer.ID, start.ID}}), &wait)
-	if wait.ID != start.ID || len(wait.OtherTasks) != 1 || wait.OtherTasks[0].ID != peer.ID {
+	if wait.ID != start.ID || len(wait.Completed) != 2 || len(wait.OtherTasks) != 1 || wait.OtherTasks[0].ID != peer.ID {
 		t.Fatalf("batch wait: %+v", wait)
 	}
 	var resumed workerResult
@@ -145,7 +165,7 @@ func TestStreamableHTTP(t *testing.T) {
 	if resumed.ID != start.ID || resumed.Status != manager.Running {
 		t.Fatalf("continue: %+v", resumed)
 	}
-	errorResult := call("worker", map[string]any{"task_id": "missing", "interrupt": true})
+	errorResult := call("worker", map[string]any{"task_id": "missing", "stop": true})
 	body, _ := json.Marshal(errorResult.StructuredContent)
 	if !errorResult.IsError || string(body) != `{"error":"task not found"}` {
 		t.Fatalf("tool error: %s", body)
@@ -181,25 +201,6 @@ func (w heldWorker) Run(ctx context.Context, req runner.Request, emit func(runne
 	}
 }
 
-func TestMCPVerifyCommand(t *testing.T) {
-	count := os.Getenv("CCG_MCP_TEST_COUNT")
-	if count == "" {
-		return
-	}
-	f, err := os.OpenFile(count, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	if _, err := f.WriteString("run\n"); err != nil {
-		t.Fatal(err)
-	}
-	data, err := os.ReadFile("external.md")
-	if err != nil || string(data) == "break\n" {
-		t.Fatal("fixture check failed near", filepath.Join(os.Getenv("CCG_MCP_TEST_DATA"), "verify-logs", "private.log"), err)
-	}
-}
-
 func TestLocalPRThroughMCP(t *testing.T) {
 	dir := t.TempDir()
 	git := func(root string, args ...string) string {
@@ -228,20 +229,9 @@ func TestLocalPRThroughMCP(t *testing.T) {
 	put(dir, "alpha/a.go", "package alpha\n")
 	put(dir, "beta/b.go", "package beta\n")
 	put(dir, "external.md", "base\n")
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	count := filepath.Join(t.TempDir(), "runs")
-	dataDir := filepath.Join(t.TempDir(), "cc-gateway-data")
-	t.Setenv("CCG_MCP_TEST_COUNT", count)
-	t.Setenv("CCG_MCP_TEST_DATA", dataDir)
-	step := topology.VerifyStep{Name: "shared check", Argv: []string{exe, "-test.run=^TestMCPVerifyCommand$"}}
 	tree := topology.Topology{Nodes: []topology.Node{
-		{ID: "alpha", Name: "Alpha", Summary: "Reads fixtures", Meta: map[string]any{"entry": true}, Description: strings.Repeat("Long description. ", 4000),
-			Anchors: []topology.Anchor{{Path: "alpha/a.go"}}, Verify: &topology.VerifySpec{Steps: []topology.VerifyStep{step}}},
-		{ID: "beta", Name: "Beta", Summary: "Writes fixtures", Meta: map[string]any{"entry": true},
-			Anchors: []topology.Anchor{{Path: "beta/b.go"}, {Path: "beta/extra*.md"}}, Verify: &topology.VerifySpec{Steps: []topology.VerifyStep{step}}},
+		{ID: "alpha", Name: "Alpha", Summary: "Reads fixtures", Anchors: []topology.Anchor{{Path: "alpha/a.go"}}},
+		{ID: "beta", Name: "Beta", Summary: "Writes fixtures", Anchors: []topology.Anchor{{Path: "beta/b.go"}, {Path: "beta/extra*.md"}}},
 		{ID: "docs", Name: "Docs", Summary: "Documents fixtures", Anchors: []topology.Anchor{{Path: "external.md"}}},
 	}, Edges: []topology.Edge{
 		{From: "alpha", To: "beta", Direction: "roundtrip", Layer: "data"},
@@ -257,7 +247,7 @@ func TestLocalPRThroughMCP(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 55*time.Second)
 	defer cancel()
 	executor := heldWorker{requests: make(chan runner.Request, 1), finish: make(chan error)}
-	tasks, err := manager.New(executor, "", dataDir)
+	tasks, err := manager.New(executor, "", t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,6 +257,10 @@ func TestLocalPRThroughMCP(t *testing.T) {
 	workerapi.Register(mux, tasks)
 	server := httptest.NewServer(mux)
 	defer server.Close()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
 	tasks.ConfigureWorker(server.URL, exe)
 	client, err := sdk.NewClient(&sdk.Implementation{Name: "test", Version: "1"}, nil).Connect(ctx,
 		&sdk.StreamableClientTransport{Endpoint: server.URL + "/mcp"}, nil)
@@ -291,14 +285,14 @@ func TestLocalPRThroughMCP(t *testing.T) {
 	}
 	var start workerResult
 	call("worker", map[string]any{"task_id": "new", "workdir": dir, "prompt": "fixture",
-		"node_id": "alpha", "node_ids": []string{"beta", "alpha"}}, &start)
+		"isolate": true, "nodes": []string{"alpha", "beta", "alpha"}}, &start)
 	defer func() {
 		if _, err := os.Stat(start.WorktreePath); err == nil {
 			_, _ = tasks.Interrupt(ctx, start.ID, "")
 			_ = tasks.Cleanup(ctx, start.ID, true)
 		}
 	}()
-	if start.WorktreePath == "" || !slices.Equal(start.NodeIDs, []string{"alpha", "beta"}) || start.ContextWarning == "" {
+	if start.WorktreePath == "" || !slices.Equal(start.Nodes, []string{"alpha", "beta"}) {
 		t.Fatalf("start: %+v", start)
 	}
 	var req runner.Request
@@ -307,19 +301,8 @@ func TestLocalPRThroughMCP(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
-	if req.WorkerToken == "" || req.WorkerID != start.ID || len(req.SystemPrompt) > 64<<10 ||
-		!strings.Contains(req.SystemPrompt, "alpha/a.go") || !strings.Contains(req.SystemPrompt, "beta/b.go") ||
-		strings.Contains(req.SystemPrompt, "Long description. ") || strings.Contains(req.SystemPrompt, exe) {
-		t.Fatalf("generated worker prompt length=%d", len(req.SystemPrompt))
-	}
-	if _, err := os.Stat(filepath.Join(start.WorktreePath, ".claude")); !os.IsNotExist(err) {
-		t.Fatalf("unexpected .claude directory: %v", err)
-	}
-	if data, err := os.ReadFile(filepath.Join(dir, ".git", "info", "exclude")); err != nil || strings.Contains(string(data), ".cc-gateway-worker") {
-		t.Fatalf("unexpected Git excludes: %q, %v", data, err)
-	}
-	if status := git(start.WorktreePath, "status", "--porcelain", "--untracked-files=all"); status != "" {
-		t.Fatalf("worker settings polluted status: %s", status)
+	if req.WorkerToken == "" || req.WorkerID != start.ID || strings.Contains(req.SystemPrompt, exe) || !strings.Contains(req.SystemPrompt, "probe.json") {
+		t.Fatalf("unexpected worker request: %+v", req)
 	}
 	workerCall := func(op string, input any, want int) workerapi.WorkerResponse {
 		t.Helper()
@@ -348,6 +331,8 @@ func TestLocalPRThroughMCP(t *testing.T) {
 	for i := range 52 {
 		put(start.WorktreePath, fmt.Sprintf("beta/extra-fixture-%02d.md", i), "new fixture\n")
 	}
+	put(start.WorktreePath, "external.md", "updated\n")
+	put(start.WorktreePath, "scratch.txt", "unowned\n")
 	put(start.WorktreePath, topology.DirJSONFile, strings.Replace(string(config), "Writes fixtures", "Writes updated fixtures", 1))
 	var candidate struct {
 		Node struct{ Summary string }
@@ -356,30 +341,15 @@ func TestLocalPRThroughMCP(t *testing.T) {
 	if candidate.Node.Summary != "Writes updated fixtures" {
 		t.Fatalf("topology did not read the candidate worktree: %+v", candidate)
 	}
-	put(start.WorktreePath, "external.md", "break\n")
+	// Blocked by unowned scratch.txt first.
 	failed := workerCall("submit", struct{}{}, http.StatusOK)
-	if failed.Submission != nil || failed.VerifyStatus != "failed" || len(failed.Warnings) != 1 {
-		t.Fatalf("failed submission: %+v", failed)
+	if failed.Submission != nil || len(failed.Findings) != 1 || failed.Findings[0].Path != "scratch.txt" {
+		t.Fatalf("expected unowned finding: %+v", failed)
 	}
-	if !slices.ContainsFunc(failed.Warnings, func(w gate.Warning) bool {
-		detail := strings.Join(w.Evidence, "\n")
-		return w.Code == "verify_failed" && strings.Contains(w.Message, "shared check") &&
-			strings.Contains(detail, "Command:") && strings.Contains(detail, "fixture check failed")
-	}) {
-		t.Fatalf("missing redacted inline diagnostics: %+v", failed.Warnings)
-	}
-	log, err := tasks.OpenVerifyLog(start.ID, "", 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	data, err := io.ReadAll(log)
-	_ = log.Close()
-	if err != nil || !bytes.Contains(data, []byte(filepath.Join(dataDir, "verify-logs"))) {
-		t.Fatalf("original log: %q, %v", data, err)
-	}
-	put(start.WorktreePath, "external.md", "updated\n")
+	// Pass via probe.json ledger + record test check.
+	put(start.WorktreePath, topology.DirProbeJSONFile, `{"checks":[{"name":"go test","status":"passed","note":"ok"}],"passes":{"scratch.txt":{"kind":"unowned_file","note":"Temporary artifact"}}}`)
 	submit := workerCall("submit", struct{}{}, http.StatusOK)
-	if submit.Submission == nil || !submit.Submission.Submitted || len(submit.Warnings) != 0 {
+	if submit.Submission == nil || !submit.Submission.Submitted || len(submit.Findings) != 0 || len(submit.PassedFindings) != 1 || len(submit.Checks) != 1 {
 		t.Fatalf("submission: %+v", submit)
 	}
 	id := map[string]any{"task_id": start.ID}
@@ -395,47 +365,19 @@ func TestLocalPRThroughMCP(t *testing.T) {
 	var ready waitResult
 	call("wait", id, &ready)
 	if ready.Status != manager.Idle || ready.Submitted == nil || !*ready.Submitted ||
-		ready.Summary != "" ||
-		ready.VerifyStatus != "passed" || !slices.Equal(ready.TouchedModules, []string{"beta", "docs"}) ||
+		ready.Summary != "" || len(ready.Checks) != 1 || len(ready.PassedFindings) != 1 ||
+		!slices.Equal(ready.TouchedModules, []string{"beta", "docs"}) ||
 		len(ready.DiffStat) > 1024 || !utf8.ValidString(ready.DiffStat) || !strings.Contains(ready.DiffStat, "external.md") {
 		t.Fatalf("wait: %+v", ready)
-	}
-	var verified verifyResult
-	call("verify", id, &verified)
-	if !verified.Cached || len(verified.Steps) != 1 || verified.VerifyStatus != "passed" ||
-		len(verified.Warnings) != 0 {
-		t.Fatalf("verify: %+v", verified)
-	}
-	defaultPlan := verified.PlanHash
-	call("verify", map[string]any{"task_id": start.ID, "verify_steps": []topology.VerifyStep{
-		{Name: "additional check", Argv: []string{exe, "-test.run=^$"}},
-	}}, &verified)
-	if verified.Cached || verified.PlanHash == defaultPlan || verified.VerifyStatus != "passed" {
-		t.Fatalf("additional plan: %+v", verified)
 	}
 	var merged mergeResult
 	body := call("merge", id, &merged)
 	if merged.Status != "merged" || !merged.Cleaned || git(dir, "rev-parse", "HEAD") != merged.Commit ||
-		git(dir, "status", "--porcelain") != "" {
+		git(dir, "status", "--porcelain") != "" || len(merged.Checks) != 1 || len(merged.PassedFindings) != 1 {
 		t.Fatalf("merge: %+v", merged)
 	}
-	if merged.ReusedVerify == nil ||
-		len(merged.ReusedVerify.Steps) != 1 || !merged.ReusedVerify.Steps[0].Passed {
-		t.Fatalf("merge evidence: reused=%+v", merged.ReusedVerify)
-	}
-	if merged.FilesChanged == nil || len(*merged.FilesChanged) != 50 || merged.FilesChangedTotal != 56 || !merged.FilesChangedTruncated {
+	if merged.FilesChanged == nil || len(*merged.FilesChanged) != 50 || merged.FilesChangedTotal != 58 || !merged.FilesChangedTruncated {
 		t.Fatalf("merge file summary: %s", body)
-	}
-	for _, field := range []string{`"contract"`, `"patch"`, `"gate_report"`, `"incremental_verify"`} {
-		if bytes.Contains(body, []byte(field)) {
-			t.Fatalf("merge result leaked field %s: %s", field, body)
-		}
-	}
-	if data, err := os.ReadFile(count); err != nil || string(data) != "run\nrun\n" {
-		t.Fatalf("verification ran more than once per snapshot: %q, %v", data, err)
-	}
-	if output := git(dir, "ls-tree", "-r", "--name-only", "HEAD"); strings.Contains(output, ".cc-gateway-worker.json") {
-		t.Fatalf("worker settings were merged: %s", output)
 	}
 }
 
@@ -497,9 +439,6 @@ func TestNonIsolatedTaskWorkerProtocolAndFullAnchorGate(t *testing.T) {
 		!strings.Contains(request.SystemPrompt, "worker submit") {
 		t.Fatalf("non-isolated worker protocol: %+v %+v", started, request)
 	}
-	if _, err := os.Stat(filepath.Join(dir, ".claude")); !os.IsNotExist(err) {
-		t.Fatalf("non-isolated settings polluted repository: %v", err)
-	}
 	workerCall := func(operation string, input any, want int) workerapi.WorkerResponse {
 		t.Helper()
 		body, err := json.Marshal(input)
@@ -524,7 +463,7 @@ func TestNonIsolatedTaskWorkerProtocolAndFullAnchorGate(t *testing.T) {
 	}
 	for name, text := range map[string]string{
 		"fixture.go":         "package fixture\n",
-		topology.DirJSONFile: `{"nodes":[{"id":"main","name":"Main","summary":"Documents the fixture","meta":{"entry":true},"code_anchors":[{"path":"fixture.go"},{"path":"missing.go","symbols":["Deferred"]}]}]}`,
+		topology.DirJSONFile: `{"nodes":[{"id":"main","name":"Main","summary":"Documents the fixture","code_anchors":[{"path":"fixture.go"},{"path":"missing.go"}]}]}`,
 	} {
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0700); err != nil {
 			t.Fatal(err)
@@ -534,15 +473,15 @@ func TestNonIsolatedTaskWorkerProtocolAndFullAnchorGate(t *testing.T) {
 		}
 	}
 	before := workerCall("submit", struct{}{}, http.StatusOK)
-	if before.Submission != nil || len(before.HardErrors) != 0 || len(before.BlockingDebt) != 1 ||
-		before.BlockingDebt[0].Path != "missing.go" || before.BlockingDebt[0].Kind != "missing_anchor_file" {
+	if before.Submission != nil || len(before.HardErrors) != 0 || len(before.Findings) != 1 ||
+		before.Findings[0].Path != "missing.go" || before.Findings[0].Kind != "missing_anchor_file" {
 		t.Fatalf("initial submit did not check anchors: %+v", before)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "missing.go"), []byte("package fixture\nfunc Deferred() {}\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "missing.go"), []byte("package fixture\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	submitted := workerCall("submit", struct{}{}, http.StatusOK)
-	if submitted.Submission == nil || !submitted.Submission.Submitted || len(submitted.Warnings) != 0 {
+	if submitted.Submission == nil || !submitted.Submission.Submitted || len(submitted.Findings) != 0 {
 		t.Fatalf("fixed submit: %+v", submitted)
 	}
 	select {
@@ -558,14 +497,6 @@ func TestNonIsolatedTaskWorkerProtocolAndFullAnchorGate(t *testing.T) {
 	call("wait", map[string]any{"task_id": started.ID}, false, &ready)
 	if ready.Submitted == nil || !*ready.Submitted {
 		t.Fatalf("non-isolated MCP wait lost submission: %+v", ready)
-	}
-	var verified verifyResult
-	call("verify", map[string]any{"task_id": started.ID}, false, &verified)
-	if verified.OpenWarningCount != 0 || len(verified.HardErrors) != 0 || len(verified.BlockingDebt) != 0 {
-		t.Fatalf("fixed verification: %+v", verified)
-	}
-	if _, err := os.Stat(filepath.Join(dir, topology.DirProbeJSONFile)); !os.IsNotExist(err) {
-		t.Fatalf("approval wrote a probe file: %v", err)
 	}
 }
 
@@ -748,7 +679,7 @@ func TestWaitCacheKeepalive(t *testing.T) {
 	}
 	data, _ := json.Marshal(result.StructuredContent)
 	var done waitResult
-	if err := json.Unmarshal(data, &done); err != nil || done.Status != manager.Aborted || done.TimedOut || done.ID != ids[0] {
+	if err := json.Unmarshal(data, &done); err != nil || done.Status != manager.Aborted || done.TimedOut || done.ID != ids[0] || len(done.Completed) != 2 {
 		t.Fatalf("entry with completed tasks: %s, %v", data, err)
 	}
 }

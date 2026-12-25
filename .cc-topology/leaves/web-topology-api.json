@@ -3,7 +3,7 @@
   "nodes": [
     {
       "id": "web-topology-api-web-topology-http",
-      "name": "全景、模块详情与账本路由",
+      "name": "全景、模块详情与覆盖率路由",
       "kind": "symbol",
       "code_anchors": [
         {
@@ -28,7 +28,7 @@
       "to": "topology-query-topo-query-coverage",
       "layer": "data",
       "direction": "roundtrip",
-      "label": "按四象限分页"
+      "label": "分页查询文件归属覆盖率"
     }
   ]
 }

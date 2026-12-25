@@ -147,22 +147,6 @@ func (idx *Index) Depth(id string) int {
 	return 0
 }
 
-func (idx *Index) resolveVerifyPlan(ordinal int) ([]VerifyStep, error) {
-	if ordinal < 0 || ordinal >= len(idx.nodes) || idx.tree == nil {
-		return nil, nil
-	}
-	var path []*VerifySpec
-	for cur := ordinal; cur >= 0; cur = idx.nodes[cur].parent {
-		path = append(path, idx.nodes[cur].node.Verify)
-	}
-	path = append(path, idx.tree.Verify)
-	steps, err := resolveVerifySpecs(path)
-	if err != nil {
-		return nil, err
-	}
-	return CombineVerifyPlans(steps)
-}
-
 func (idx *Index) indexDependencies() {
 	for index := range idx.tree.Dependencies {
 		dep := &idx.tree.Dependencies[index]

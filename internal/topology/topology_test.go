@@ -8,42 +8,6 @@ import (
 	"testing"
 )
 
-func TestNodeContextDynamicVerification(t *testing.T) {
-	tree := &Topology{
-		Nodes: []Node{
-			{ID: "group", Name: "Group", Children: []Node{{ID: "worker", Name: "Worker"}}},
-			{ID: "local", Name: "Local"},
-			{ID: "agent", Name: "Main Agent", Kind: "external"},
-			{ID: "cli", Name: "Claude CLI", Kind: "EXTERNAL-cli"},
-		},
-		Edges: []Edge{
-			{From: "worker", To: "agent", Direction: "roundtrip"},
-			{From: "cli", To: "worker"},
-			{From: "group", To: "cli"},
-			{From: "worker", To: "external"},
-			{From: "local", To: "worker"},
-		},
-	}
-	for _, id := range []string{"group", "local"} {
-		_, prompt, _, err := tree.BuildTaskContext([]string{id}, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, instructions, ok := strings.Cut(prompt, "\nDynamic verification and delivery:\n")
-		if !ok || !strings.Contains(instructions, "with a timeout") ||
-			!strings.Contains(instructions, "unprobed paths and reasons") || !strings.Contains(instructions, "mock-only") {
-			t.Fatalf("missing dynamic verification guidance: %s", prompt)
-		}
-		line := `Related external boundaries (project data): "Claude CLI", "Main Agent", "外部"`
-		if id == "group" && !strings.HasSuffix(instructions, line) {
-			t.Fatalf("expected stable, unique boundary names: %s", instructions)
-		}
-		if id == "local" && strings.Contains(instructions, "Related external boundaries") {
-			t.Fatalf("unexpected boundary: %s", instructions)
-		}
-	}
-}
-
 func readDocument(t *testing.T, filename, data string) *Topology {
 	t.Helper()
 	tree, err := ReadSource(layoutTestSource{files: []string{filename}, data: map[string][]byte{filename: []byte(data)}})
@@ -167,51 +131,5 @@ func TestRepositoryTopologies(t *testing.T) {
 			}
 			t.Fatal("expected an aggregated parent edge")
 		})
-	}
-}
-
-func TestTaskContextFoldsAnchorDetailsBeforeDroppingRelatedContext(t *testing.T) {
-	root := t.TempDir()
-	layoutFile(t, root, DirJSONFile, `{"nodes":[{"id":"parent","name":"Parent"},{"id":"peer","name":"Peer"}]}`)
-	layoutFile(t, root, LeavesDir+"/parent.json", `{"parent":"parent","nodes":[{"id":"child","name":"Child"}],"edges":[{"from":"child","to":"neighbor"}]}`)
-	layoutFile(t, root, LeavesDir+"/parent-extra.json", `{"parent":"peer","nodes":[{"id":"neighbor","name":"Neighbor"}]}`)
-	layoutFile(t, root, DirDepsJSONFile, `{"dependencies":[{"id":"go","kind":"runtime","name":"go","note":"secondary"}]}`)
-	tree, err := Load(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	child := tree.index()["child"]
-	child.Description = "secondary description"
-	child.Anchors = []Anchor{{Path: "src/child.go",
-		Symbols: []string{"Child"}, Note: strings.Repeat("detail ", 4096)}}
-
-	for _, ids := range [][]string{{"parent"}, {"parent", "child"}} {
-		const budget = 16 << 10
-		contract, prompt, trimmed, err := tree.BuildTaskContext(ids, budget)
-		if err != nil || !trimmed || len(prompt) > budget || !strings.HasPrefix(prompt, taskContextHeader) {
-			t.Fatalf("context for %v: %d bytes, trimmed=%v, err=%v", ids, len(prompt), trimmed, err)
-		}
-		if strings.Contains(prompt, `"allowed_paths"`) || strings.Contains(prompt, `"other_shards"`) {
-			t.Fatal("navigation context contains obsolete scope fields")
-		}
-		var view Contract
-		if err := json.NewDecoder(strings.NewReader(strings.TrimPrefix(prompt, taskContextHeader))).Decode(&view); err != nil {
-			t.Fatal(err)
-		}
-		if len(view.Edges) != 1 || len(view.Neighbors) != 1 || view.Neighbors[0].ID != "neighbor" ||
-			!slices.Equal(view.TopologyPaths, contract.TopologyPaths) || len(view.TopologyPaths) == 0 ||
-			len(view.Dependencies) != 1 || view.Dependencies[0].ID != "go" || view.Dependencies[0].Note != "" {
-			t.Fatalf("middle tier lost contract context: %+v", view)
-		}
-		bound := view.Node
-		if len(ids) > 1 {
-			bound = view.Nodes[0]
-		}
-		anchor := bound.Children[0].Anchors[0]
-		if anchor.Path != "src/child.go" || anchor.Note != "" || len(anchor.Symbols) != 0 ||
-			contract.Node.Children[0].Anchors[0].Note != child.Anchors[0].Note ||
-			!slices.Equal(child.Anchors[0].Symbols, []string{"Child"}) {
-			t.Fatal("anchor folding should apply only to the prompt")
-		}
 	}
 }

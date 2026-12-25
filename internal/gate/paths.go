@@ -10,7 +10,8 @@ import (
 
 type pathBindings[T any] struct {
 	exact map[string][]T
-	globs map[string]*globBinding[T]
+	globs map[string][]*globBinding[T]
+	byPat map[string]*globBinding[T]
 }
 
 type globBinding[T any] struct {
@@ -19,15 +20,38 @@ type globBinding[T any] struct {
 }
 
 func newPathBindings[T any]() pathBindings[T] {
-	return pathBindings[T]{exact: make(map[string][]T), globs: make(map[string]*globBinding[T])}
+	return pathBindings[T]{
+		exact: make(map[string][]T),
+		globs: make(map[string][]*globBinding[T]),
+		byPat: make(map[string]*globBinding[T]),
+	}
+}
+
+func isGlobPattern(name string) bool {
+	return strings.ContainsAny(name, "*?") || strings.HasSuffix(name, "/")
+}
+
+func globPrefix(name string) string {
+	prefix := name
+	if wildcard := strings.IndexAny(prefix, "*?"); wildcard >= 0 {
+		prefix = prefix[:wildcard]
+	}
+	return prefix[:strings.LastIndexByte(prefix, '/')+1]
 }
 
 func (paths pathBindings[T]) add(name string, value T) bool {
-	if values, exists := paths.exact[name]; exists {
-		paths.exact[name] = append(values, value)
+	if !isGlobPattern(name) {
+		if _, exists := paths.exact[name]; exists {
+			paths.exact[name] = append(paths.exact[name], value)
+			return true
+		}
+		if _, err := topology.CompilePath(name); err != nil {
+			return false
+		}
+		paths.exact[name] = []T{value}
 		return true
 	}
-	if glob := paths.globs[name]; glob != nil {
+	if glob := paths.byPat[name]; glob != nil {
 		glob.values = append(glob.values, value)
 		return true
 	}
@@ -35,20 +59,50 @@ func (paths pathBindings[T]) add(name string, value T) bool {
 	if err != nil {
 		return false
 	}
-	if strings.ContainsAny(name, "*?") || strings.HasSuffix(name, "/") {
-		paths.globs[name] = &globBinding[T]{pattern, []T{value}}
-	} else {
-		paths.exact[name] = []T{value}
-	}
+	glob := &globBinding[T]{pattern: pattern, values: []T{value}}
+	paths.byPat[name] = glob
+	prefix := globPrefix(name)
+	paths.globs[prefix] = append(paths.globs[prefix], glob)
 	return true
 }
 
 func (paths pathBindings[T]) matching(name string) []T {
 	values := slices.Clip(paths.exact[name])
-	for _, glob := range paths.globs {
-		if glob.pattern.MatchString(name) {
-			values = append(values, glob.values...)
+	visit := func(prefix string) {
+		for _, glob := range paths.globs[prefix] {
+			if glob.pattern.MatchString(name) {
+				values = append(values, glob.values...)
+			}
+		}
+	}
+	visit("")
+	for i := 0; i < len(name); i++ {
+		if name[i] == '/' {
+			visit(name[:i+1])
 		}
 	}
 	return values
+}
+
+func (paths pathBindings[T]) matches(name string) bool {
+	if len(paths.exact[name]) > 0 {
+		return true
+	}
+	check := func(prefix string) bool {
+		for _, glob := range paths.globs[prefix] {
+			if glob.pattern.MatchString(name) {
+				return true
+			}
+		}
+		return false
+	}
+	if check("") {
+		return true
+	}
+	for i := 0; i < len(name); i++ {
+		if name[i] == '/' && check(name[:i+1]) {
+			return true
+		}
+	}
+	return false
 }

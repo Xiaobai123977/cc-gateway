@@ -11,7 +11,6 @@ const (
 type Topology struct {
 	Nodes          []Node       `json:"nodes"`
 	Edges          []Edge       `json:"edges,omitempty"`
-	Verify         *VerifySpec  `json:"verify,omitempty"`
 	AuxiliaryPaths []string     `json:"auxiliary_paths,omitempty"`
 	Dependencies   []Dependency `json:"-"`
 	sourceFiles    []string
@@ -55,7 +54,6 @@ type Node struct {
 	Constraints []string       `json:"constraints,omitempty"`
 	Meta        map[string]any `json:"meta,omitempty"`
 	Anchors     []Anchor       `json:"code_anchors,omitempty"`
-	Verify      *VerifySpec    `json:"verify,omitempty"`
 	Children    []Node         `json:"children,omitempty"`
 }
 
@@ -66,6 +64,25 @@ type ProbeSpec struct {
 
 func (p *ProbeSpec) Valid() bool {
 	return p != nil && (p.Status == "probed" || p.Status == "unprobeable") && !blank(p.Note)
+}
+
+type CheckEntry struct {
+	Name   string `json:"name"`
+	Status string `json:"status"` // "passed" | "failed" | "untested"
+	Note   string `json:"note,omitempty"`
+}
+
+func (c CheckEntry) Valid() bool {
+	return !blank(c.Name) && (c.Status == "passed" || c.Status == "failed" || c.Status == "untested")
+}
+
+type PassEntry struct {
+	Kind string `json:"kind,omitempty"`
+	Note string `json:"note"`
+}
+
+func (p *PassEntry) Valid() bool {
+	return p != nil && !blank(p.Note)
 }
 
 type Edge struct {
@@ -94,15 +111,4 @@ type NodeRef struct {
 
 func externalRef(id string) NodeRef {
 	return NodeRef{ID: id, Name: "外部", Kind: "external"}
-}
-
-type Contract struct {
-	Node           Node         `json:"node"`
-	Nodes          []Node       `json:"nodes,omitempty"`
-	Neighbors      []Node       `json:"neighbors,omitempty"`
-	Edges          []Edge       `json:"edges,omitempty"`
-	TopologyShards []string     `json:"topology_shards,omitempty"`
-	TopologyLayout string       `json:"topology_layout,omitempty"`
-	TopologyPaths  []string     `json:"topology_paths,omitempty"`
-	Dependencies   []Dependency `json:"dependencies,omitempty"`
 }

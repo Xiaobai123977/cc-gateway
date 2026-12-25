@@ -40,7 +40,7 @@
     },
     {
       "id": "git-worktree-worktree-diff",
-      "name": "diff.go 快照与路径校验",
+      "name": "diff.go 临时索引快照与差异统计",
       "kind": "symbol",
       "code_anchors": [
         {
@@ -58,13 +58,14 @@
     },
     {
       "id": "git-worktree-worktree-merge",
-      "name": "merge.go 提交、合入与首父统计",
+      "name": "merge.go 免检出 merge-tree 合并与 CAS 发布",
       "kind": "symbol",
       "code_anchors": [
         {
           "path": "internal/worktree/merge.go",
           "symbols": [
             "Workspace.Check",
+            "Git.WorktreeTree",
             "Git.CommitSnapshot",
             "Git.PrepareMerge",
             "Git.PublishMerge",
@@ -82,6 +83,7 @@
           "path": "internal/worktree/commit_tree.go",
           "symbols": [
             "CommitTree",
+            "CommitTree.RegularFiles",
             "CommitTree.ReadFile",
             "Git.OpenCommitTree"
           ]
@@ -103,7 +105,7 @@
       "to": "git-state",
       "layer": "control",
       "direction": "roundtrip",
-      "label": "读写 Git 对象与引用"
+      "label": "免检出 merge-tree 与原子更新引用"
     },
     {
       "id": "git-worktree-worktree-merge->git-worktree-worktree-diff@control",
@@ -111,7 +113,7 @@
       "to": "git-worktree-worktree-diff",
       "layer": "control",
       "direction": "roundtrip",
-      "label": "使用快照暂存与共享路径排除规则"
+      "label": "使用快照暂存"
     },
     {
       "from": "git-worktree-worktree-create",

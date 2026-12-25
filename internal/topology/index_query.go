@@ -16,27 +16,25 @@ const (
 )
 
 type QueryOptions struct {
-	Workdir  string   `json:"workdir,omitempty"`
-	TaskID   string   `json:"task_id,omitempty"`
-	Mode     string   `json:"mode,omitempty"`
-	NodeID   string   `json:"node_id,omitempty"`
-	NodeIDs  []string `json:"node_ids,omitempty"`
-	Depth    int      `json:"depth,omitempty"`
-	Path     string   `json:"path,omitempty"`
-	Line     int      `json:"line,omitempty"`
-	Symbol   string   `json:"symbol,omitempty"`
-	Query    string   `json:"query,omitempty"`
-	Quadrant string   `json:"quadrant,omitempty"`
-	Kind     string   `json:"kind,omitempty"`
-	Limit    int      `json:"limit,omitempty"`
-	Offset   int      `json:"offset,omitempty"`
+	Workdir string   `json:"workdir,omitempty"`
+	TaskID  string   `json:"task_id,omitempty"`
+	Mode    string   `json:"mode,omitempty"`
+	NodeID  string   `json:"node_id,omitempty"`
+	NodeIDs []string `json:"node_ids,omitempty"`
+	Depth   int      `json:"depth,omitempty"`
+	Path    string   `json:"path,omitempty"`
+	Line    int      `json:"line,omitempty"`
+	Symbol  string   `json:"symbol,omitempty"`
+	Query   string   `json:"query,omitempty"`
+	Kind    string   `json:"kind,omitempty"`
+	Limit   int      `json:"limit,omitempty"`
+	Offset  int      `json:"offset,omitempty"`
 }
 
 func (opts QueryOptions) Normalized() (QueryOptions, error) {
 	opts.Mode = strings.ToLower(strings.TrimSpace(opts.Mode))
 	opts.Symbol = strings.TrimSpace(opts.Symbol)
 	opts.Query = strings.TrimSpace(opts.Query)
-	opts.Quadrant = strings.ToLower(strings.TrimSpace(opts.Quadrant))
 	opts.Kind = strings.ToLower(strings.TrimSpace(opts.Kind))
 	if opts.Mode == "" {
 		opts.Mode = "shallow"
@@ -65,7 +63,7 @@ func (opts QueryOptions) Normalized() (QueryOptions, error) {
 		if opts.Depth < 1 || opts.Depth > 3 {
 			return QueryOptions{}, errors.New("depth must be between 1 and 3")
 		}
-		opts.NodeIDs, opts.Path, opts.Line, opts.Symbol, opts.Query, opts.Quadrant, opts.Kind = nil, "", 0, "", "", "", ""
+		opts.NodeIDs, opts.Path, opts.Line, opts.Symbol, opts.Query, opts.Kind = nil, "", 0, "", "", ""
 	case "node":
 		if opts.NodeID != "" && blank(opts.NodeID) {
 			return QueryOptions{}, errors.New("node_id must not be blank")
@@ -105,10 +103,10 @@ func (opts QueryOptions) Normalized() (QueryOptions, error) {
 		if opts.NodeID == "" {
 			return QueryOptions{}, errors.New("node mode requires node_id or node_ids")
 		}
-		opts.Path, opts.Line, opts.Symbol, opts.Query, opts.Quadrant, opts.Kind = "", 0, "", "", "", ""
+		opts.Path, opts.Line, opts.Symbol, opts.Query, opts.Kind = "", 0, "", "", ""
 	case "schema":
-		opts.NodeID, opts.NodeIDs, opts.Depth, opts.Path, opts.Line, opts.Symbol, opts.Query, opts.Quadrant, opts.Kind, opts.Offset =
-			"", nil, 1, "", 0, "", "", "", "", 0
+		opts.NodeID, opts.NodeIDs, opts.Depth, opts.Path, opts.Line, opts.Symbol, opts.Query, opts.Kind, opts.Offset =
+			"", nil, 1, "", 0, "", "", "", 0
 	case "lookup":
 		selectors := 0
 		for _, value := range []string{opts.Path, opts.Symbol, opts.Query} {
@@ -125,15 +123,8 @@ func (opts QueryOptions) Normalized() (QueryOptions, error) {
 		if len(opts.Query) > 512 {
 			return QueryOptions{}, errors.New("query must be at most 512 bytes")
 		}
-		opts.NodeID, opts.NodeIDs, opts.Depth, opts.Quadrant, opts.Kind = "", nil, 1, "", ""
+		opts.NodeID, opts.NodeIDs, opts.Depth, opts.Kind = "", nil, 1, ""
 	case "coverage":
-		switch opts.Quadrant {
-		case "", "all":
-			opts.Quadrant = "all"
-		case "dead_unowned", "dead_owned", "unowned_active", "healthy":
-		default:
-			return QueryOptions{}, errors.New("invalid coverage quadrant")
-		}
 		opts.NodeID, opts.NodeIDs, opts.Depth, opts.Path, opts.Line, opts.Symbol, opts.Query, opts.Kind = "", nil, 1, "", 0, "", "", ""
 	case "deps":
 		if opts.NodeID != "" && blank(opts.NodeID) {
@@ -146,7 +137,7 @@ func (opts QueryOptions) Normalized() (QueryOptions, error) {
 		if len(opts.Query) > 512 {
 			return QueryOptions{}, errors.New("query must be at most 512 bytes")
 		}
-		opts.NodeIDs, opts.Depth, opts.Path, opts.Line, opts.Symbol, opts.Quadrant = nil, 1, "", 0, "", ""
+		opts.NodeIDs, opts.Depth, opts.Path, opts.Line, opts.Symbol = nil, 1, "", 0, ""
 	default:
 		return QueryOptions{}, errors.New("mode must be shallow, node, lookup, coverage, deps, or schema")
 	}
@@ -197,9 +188,6 @@ type QueryNode struct {
 	NodeSummary
 	Constraints           []string         `json:"constraints,omitempty"`
 	Anchors               []QueryAnchor    `json:"code_anchors,omitempty"`
-	Verify                *VerifySpec      `json:"verify,omitempty"`
-	EffectiveVerify       []VerifyStep     `json:"effective_verify,omitempty"`
-	VerifyInherited       bool             `json:"verify_inherited,omitempty"`
 	Probe                 *ProbeSpec       `json:"probe,omitempty"`
 	Ancestors             []NodeRef        `json:"ancestors"`
 	RelatedEdges          []QueryEdge      `json:"related_edges"`
@@ -499,22 +487,6 @@ func (idx *Index) queryNode(ordinal, limit int, occupied func(string) bool, load
 			detail.Truncated = true
 		}
 	}
-	detail.Verify = compactQueryVerify(node.Verify, limit, &detail.Truncated)
-	if plan, err := idx.resolveVerifyPlan(ordinal); err == nil && len(plan) > 0 {
-		detail.VerifyInherited = true
-		if node.Verify != nil {
-			for _, local := range node.Verify.Steps {
-				if slices.ContainsFunc(plan, func(step VerifyStep) bool { return local.Name == step.Name }) {
-					detail.VerifyInherited = false
-					break
-				}
-			}
-		}
-		for i := range plan {
-			plan[i].TimeoutSec, plan[i].WorkdirRel = nil, ""
-		}
-		detail.EffectiveVerify = compactQueryVerify(&VerifySpec{Steps: plan}, MaxVerifySteps, &detail.Truncated).Steps
-	}
 	probe := probes.Nodes[node.ID]
 	if probe.Valid() {
 		detail.Probe = &ProbeSpec{Status: probe.Status, Note: textutil.Clip(probe.Note, 256)}
@@ -612,29 +584,6 @@ func compactQueryAnchor(anchor Anchor, preferred, sourcePath string, load func(s
 		}
 	}
 	return out
-}
-
-func compactQueryVerify(spec *VerifySpec, limit int, truncated *bool) *VerifySpec {
-	if spec == nil {
-		return nil
-	}
-	out := &VerifySpec{InheritRoot: cloneQueryPointer(spec.InheritRoot), Steps: []VerifyStep{}}
-	count := min(limit, MaxVerifySteps, len(spec.Steps))
-	*truncated = *truncated || count < len(spec.Steps)
-	for _, step := range spec.Steps[:count] {
-		step.Argv = slices.Clone(step.Argv)
-		step.TimeoutSec, step.Required = cloneQueryPointer(step.TimeoutSec), cloneQueryPointer(step.Required)
-		out.Steps = append(out.Steps, step)
-	}
-	return out
-}
-
-func cloneQueryPointer[Value any](pointer *Value) *Value {
-	if pointer == nil {
-		return nil
-	}
-	value := *pointer
-	return &value
 }
 
 func compactQueryEdge(raw Edge, number int) QueryEdge {

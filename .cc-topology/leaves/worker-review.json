@@ -17,7 +17,7 @@
     },
     {
       "id": "worker-review-worker-submit",
-      "name": "manager/worker.go 轮次认证与交差",
+      "name": "manager/worker.go 主分支解耦交差与台账核对",
       "kind": "symbol",
       "code_anchors": [
         {
@@ -37,29 +37,22 @@
       "from": "worker-review-worker-submit",
       "to": "task-history-history-persist",
       "layer": "data",
-      "label": "保存交差结果和验收回执"
+      "label": "保存交差结果与台账摘要"
     },
     {
-      "id": "worker-review-worker-submit->pr-manager-pr-verify@control",
+      "id": "worker-review-worker-submit->drift-gate-gate-review@control",
       "from": "worker-review-worker-submit",
-      "to": "pr-manager-pr-verify",
+      "to": "drift-gate-gate-review",
       "layer": "control",
       "direction": "roundtrip",
-      "label": "提交工作树或普通任务快照进行验收"
-    },
-    {
-      "from": "worker-review-worker-submit",
-      "to": "pr-manager-pr-merge",
-      "layer": "control",
-      "direction": "roundtrip",
-      "label": "在最新基准上质检合并候选树"
+      "label": "仅校验本分支 Diff 与 probe.json 台账"
     },
     {
       "from": "worker-review-worker-submit",
       "to": "git-worktree-worktree-diff",
       "layer": "data",
       "direction": "roundtrip",
-      "label": "生成有界的交差差异摘要"
+      "label": "获取本分支 Diff、快照文件列表与有界差异摘要"
     }
   ]
 }

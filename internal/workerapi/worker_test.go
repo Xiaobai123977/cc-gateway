@@ -114,12 +114,12 @@ func TestWorkerTopologyEndpoint(t *testing.T) {
 	}
 	submit := request("submit", `{}`, local, "", "Bearer "+token)
 	var preview WorkerResponse
-	if err := json.Unmarshal(submit.Body.Bytes(), &preview); err != nil || submit.Code != http.StatusOK || len(preview.BlockingDebt) != gate.WarningPreviewLimit || preview.FindingCount != gapCount || preview.Submission != nil {
+	if err := json.Unmarshal(submit.Body.Bytes(), &preview); err != nil || submit.Code != http.StatusOK || len(preview.Findings) != gate.WarningPreviewLimit || preview.FindingCount != gapCount || preview.Submission != nil {
 		t.Fatalf("submit: HTTP %d, %s, %v", submit.Code, submit.Body, err)
 	}
 	inspection, err := tasks.Inspect(task.ID, 0)
-	if err != nil || inspection.Gate == nil || len(inspection.Gate.BlockingDebt) != gapCount {
-		t.Fatalf("stored report lost warnings: %+v, %v", inspection.Gate, err)
+	if err != nil || inspection.Gate == nil || len(inspection.Gate.Findings) != gapCount {
+		t.Fatalf("stored report lost findings: %+v, %v", inspection.Gate, err)
 	}
 	if _, err := tasks.Interrupt(ctx, task.ID, ""); err != nil {
 		t.Fatal(err)

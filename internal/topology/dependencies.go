@@ -136,61 +136,6 @@ func sortedDependencies(deps []Dependency) []Dependency {
 	return out
 }
 
-// dependenciesFor merges dependencies consumed by the bound subtrees,
-// dependencies inherited from ancestor containers, and global runtime
-// dependencies that declare no consumers.
-func (t *Topology) dependenciesFor(ids []string) []Dependency {
-	if t == nil || len(t.Dependencies) == 0 || len(ids) == 0 {
-		return nil
-	}
-	nodes := t.index()
-	parents := make(map[string]string, len(nodes))
-	var link func([]Node, string)
-	link = func(list []Node, parent string) {
-		for i := range list {
-			node := &list[i]
-			if parent != "" {
-				parents[node.ID] = parent
-			}
-			link(node.Children, node.ID)
-		}
-	}
-	link(t.Nodes, "")
-	inside, ancestors := make(map[string]bool), make(map[string]bool)
-	for _, id := range ids {
-		node := nodes[id]
-		if node == nil {
-			continue
-		}
-		var visit func(*Node)
-		visit = func(current *Node) {
-			inside[current.ID] = true
-			for i := range current.Children {
-				visit(&current.Children[i])
-			}
-		}
-		visit(node)
-		for parent := parents[id]; parent != ""; parent = parents[parent] {
-			ancestors[parent] = true
-		}
-	}
-	var selected []Dependency
-	for index := range t.Dependencies {
-		dep := &t.Dependencies[index]
-		take := dep.Kind == "runtime" && len(dep.Consumers) == 0
-		for _, consumer := range dep.Consumers {
-			if take {
-				break
-			}
-			take = inside[consumer] || ancestors[consumer]
-		}
-		if take {
-			selected = append(selected, *dep)
-		}
-	}
-	return sortedDependencies(selected)
-}
-
 func (t *Topology) allDependencies() []Dependency {
 	if t == nil {
 		return nil

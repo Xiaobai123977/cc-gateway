@@ -6,7 +6,7 @@
     },
     "windows-tray": {
       "status": "unprobeable",
-      "note": "托盘右键退出和默认浏览器唤起需要交互式 Windows 桌面，原有无头浏览器与回环测试未覆盖这些交互。"
+      "note": "托盘右键退出和默认浏览器唤起需要交互式 Windows 桌面，无头测试未覆盖交互式托盘点击。"
     },
     "portable-data": {
       "status": "probed",
@@ -14,11 +14,11 @@
     },
     "mcp": {
       "status": "probed",
-      "note": "Windows 临时回环网关通过 Streamable HTTP 握手，tools/list 依次返回 topology、worker、wait、verify、merge。"
+      "note": "Streamable HTTP 握手返回 v2.1.0，tools/list 固定依次返回 topology、worker、wait、merge 四工具，支持批量返回 completed 列表。"
     },
     "worker-cli": {
       "status": "probed",
-      "note": "临时 Git 仓库通过回环接口验证交差前后均无网关生成的 .claude 文件及 Git 排除规则，CLI 输出有界的债务与测试诊断。"
+      "note": "临时 Git 仓库通过回环接口验证 worker topology 与 worker submit，输出 Diff 诊断、责任放行项与测试流水账摘要。"
     },
     "web-server": {
       "status": "probed",
@@ -26,11 +26,11 @@
     },
     "web-task-board": {
       "status": "probed",
-      "note": "回环 SSE 测试覆盖 tasks 快照，四象限分页与模块详情由 HTTP 集成测试覆盖。"
+      "note": "回环 SSE 测试覆盖 tasks 快照，文件归属覆盖率、probe.json 放行台账与模块详情由 HTTP 集成测试覆盖。"
     },
     "web-topology-api": {
       "status": "probed",
-      "note": "HTTP 测试验证两层全景、归属文件计数、实测和依赖展示、符号定位以及四象限分页。"
+      "note": "HTTP 测试验证两层全景、归属文件计数、实测和依赖展示、符号定位以及语言无关的文件覆盖率分页。"
     },
     "acp-runner": {
       "status": "probed",
@@ -38,27 +38,39 @@
     },
     "task-history": {
       "status": "probed",
-      "note": "临时 Git 仓库验证历史回放、续跑时旧令牌失效，以及工作树变化后撤销过期交差状态。"
+      "note": "临时 Git 仓库验证异步历史写盘、回放、续跑时旧令牌失效，以及工作树变化后撤销过期交差状态。"
     },
     "pr-manager": {
       "status": "probed",
-      "note": "临时 Git 仓库验证同一基准和最终树复用回执，基准再次变化会触发复验，最终树债务或测试失败会阻止分支推进。"
+      "note": "临时 Git 仓库验证 4 任务并发 Merge 自动排队零 ErrMergeChanged、免检出 git merge-tree --write-tree 合并、最终树 Diff 核对与锁外清理。"
     },
     "worker-review": {
       "status": "probed",
-      "note": "临时 Git 仓库通过 MCP 与回环接口验证交差、待审批与合入流程。测试在实际 Git 工作树执行，子任务执行器使用测试替身。"
+      "note": "临时 Git 仓库验证主分支推进后子代理 worker submit 彻底解耦放行，以及 probe.json passes 责任二选一与 checks 流水账。"
     },
     "topology-query": {
       "status": "probed",
-      "note": "通过 MCP 验证两级架构、节点详情、实时方法行区间和四象限分页。task_id 查询读取候选工作树，Worker CLI 通过回环接口使用同一查询。"
+      "note": "通过 MCP 与 Worker CLI 验证两级架构、节点详情、实时方法行区间、同仓兄弟占用检测与纯文件覆盖率分页。"
     },
     "drift-gate": {
       "status": "probed",
-      "note": "自举拓扑验收检查结构、文件归属、真实符号和静态引用可达性。回归用例覆盖 Go 版本子目录和分离方法声明。"
+      "note": "自举拓扑覆盖率零缺口，回归用例覆盖共享文件多模块归属、聚焦 Diff 审查与 probe.json passes/checks 校验。"
     },
     "access": {
       "status": "probed",
-      "note": "本地回环服务覆盖 MCP 五工具、两层仓库全景、四象限查询和 SSE 任务流。"
+      "note": "本地回环服务覆盖 MCP 四工具、两层仓库全景、文件覆盖率查询和 SSE 任务流。"
     }
-  }
+  },
+  "checks": [
+    {
+      "name": "go vet & linux cross-vet",
+      "status": "passed",
+      "note": "Windows amd64 & Linux amd64 go vet ./..."
+    },
+    {
+      "name": "go test -count=1 ./...",
+      "status": "passed",
+      "note": "Full suite including 4-way concurrent Merge, decoupled SubmitWorker, responsibility passes, 4-tool MCP, and self-hosted topology zero-debt"
+    }
+  ]
 }

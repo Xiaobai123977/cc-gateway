@@ -13,13 +13,13 @@ import (
 )
 
 type WorkerResponse struct {
-	Error        string              `json:"error,omitempty"`
-	Submission   *manager.Submission `json:"submission,omitempty"`
-	VerifyStatus string              `json:"verify_status,omitempty"`
-	HardErrors   []string            `json:"hard_errors,omitempty"`
-	BlockingDebt []gate.DebtEntry    `json:"blocking_debt,omitempty"`
-	Warnings     []gate.Warning      `json:"warnings,omitempty"`
-	FindingCount int                 `json:"finding_count,omitempty"`
+	Error          string                `json:"error,omitempty"`
+	Submission     *manager.Submission   `json:"submission,omitempty"`
+	HardErrors     []string              `json:"hard_errors,omitempty"`
+	Findings       []gate.Finding        `json:"findings,omitempty"`
+	PassedFindings []gate.Finding        `json:"passed_findings,omitempty"`
+	Checks         []topology.CheckEntry `json:"checks,omitempty"`
+	FindingCount   int                   `json:"finding_count,omitempty"`
 }
 
 func Register(mux *http.ServeMux, tasks *manager.Manager) {
@@ -54,14 +54,13 @@ func Register(mux *http.ServeMux, tasks *manager.Manager) {
 			} else {
 				var report gate.Report
 				report, out.Submission, err = tasks.SubmitWorker(r.Context(), id, token)
-				out.VerifyStatus = report.VerifyStatus
-				out.FindingCount = len(report.HardErrors) + len(report.BlockingDebt) + len(report.Warnings)
+				out.FindingCount = len(report.HardErrors) + len(report.Findings)
 				left := gate.WarningPreviewLimit
 				out.HardErrors = report.HardErrors[:min(left, len(report.HardErrors))]
 				left -= len(out.HardErrors)
-				out.BlockingDebt = report.BlockingDebt[:min(left, len(report.BlockingDebt))]
-				left -= len(out.BlockingDebt)
-				out.Warnings = report.Warnings[:min(left, len(report.Warnings))]
+				out.Findings = report.Findings[:min(left, len(report.Findings))]
+				out.PassedFindings = report.PassedFindings[:min(gate.WarningPreviewLimit, len(report.PassedFindings))]
+				out.Checks = report.Checks
 			}
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Cache-Control", "no-store")

@@ -1,18 +1,4 @@
 {
-  "verify": {
-    "steps": [
-      {
-        "name": "全量测试",
-        "argv": [
-          "go",
-          "test",
-          "-count=1",
-          "./..."
-        ],
-        "timeout_sec": 120
-      }
-    ]
-  },
   "auxiliary_paths": [
     "go.mod",
     "go.sum",
@@ -61,19 +47,6 @@
           "name": "Claude 执行器",
           "kind": "service",
           "summary": "管理子进程会话并解析流式输出。",
-          "verify": {
-            "steps": [
-              {
-                "name": "执行器测试",
-                "argv": [
-                  "go",
-                  "test",
-                  "./internal/runner/..."
-                ],
-                "timeout_sec": 120
-              }
-            ]
-          },
           "children": [
             {
               "id": "cli-runner",
