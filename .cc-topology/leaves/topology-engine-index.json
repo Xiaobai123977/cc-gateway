@@ -79,18 +79,6 @@
             "IndexCache",
             "IndexCache.Load"
           ]
-        },
-        {
-          "path": "internal/topology/index_file_unix.go",
-          "symbols": [
-            "openIndexFile"
-          ]
-        },
-        {
-          "path": "internal/topology/index_file_other.go",
-          "symbols": [
-            "openIndexFile"
-          ]
         }
       ]
     }

@@ -176,17 +176,7 @@ func (g *Git) PrepareMerge(ctx context.Context, w Workspace, base, taskTree, mes
 }
 
 func (g *Git) PublishMerge(ctx context.Context, w Workspace, c MergeCandidate) (MergeResult, error) {
-	files, total, err := mergedFiles(ctx, w.Root, c.base, c.Commit)
-	if err != nil {
-		return MergeResult{}, err
-	}
-	snapshot, err := g.SnapshotFingerprint(ctx, w.Path, w.LinkedPaths)
-	if err != nil {
-		return MergeResult{}, err
-	}
-	if snapshot != c.taskTree {
-		return MergeResult{}, ErrMergeChanged
-	}
+	files, total := mergedFiles(ctx, w.Root, c.base, c.Commit)
 	unlock := g.Lock(w.Repo)
 	defer unlock()
 	current, err := g.ResolveCommit(ctx, w.Repo, baseRef(w.Repo))
@@ -229,30 +219,6 @@ func (g *Git) PublishMerge(ctx context.Context, w Workspace, c MergeCandidate) (
 		}
 	}
 	return MergeResult{Status: "merged", Commit: c.Commit, Files: files, FilesTotal: total}, nil
-}
-
-// CheckCandidatePaths checks link targets in the combined checkout. Changes
-// from either side can alter where a tracked link resolves.
-func (g *Git) CheckCandidatePaths(ctx context.Context, candidate MergedTree) ([]string, error) {
-	raw, err := run(ctx, candidate.Dir, "", "ls-files", "--stage", "-z")
-	if err != nil {
-		return nil, err
-	}
-	var findings []string
-	for _, entry := range fields(raw) {
-		meta, path, _ := strings.Cut(entry, "\t")
-		if !strings.HasPrefix(meta, "120000 ") {
-			continue
-		}
-		target, err := run(ctx, candidate.Dir, "", "show", ":"+path)
-		if err != nil {
-			return nil, err
-		}
-		if !validLinkTarget(candidate.Dir, path, target) {
-			findings = append(findings, fmt.Sprintf("symlink %q escapes the combined worktree", path))
-		}
-	}
-	return findings, nil
 }
 
 // Hold the ref transaction's CAS locks while synchronizing a checked-out base.
@@ -380,49 +346,36 @@ func mergeCandidate(ctx context.Context, w Workspace, base, target, message stri
 
 const mergeFileLimit = 50
 
-func mergedFiles(ctx context.Context, dir, from, to string) ([]MergedFile, int, error) {
-	diff := func(option string) ([]string, error) {
-		raw, err := run(ctx, dir, "", "diff", "--no-ext-diff", "--no-textconv", "--find-renames=50%", option, "-z", from, to, "--")
-		return fields(raw), err
-	}
-	status, err := diff("--name-status")
+func mergedFiles(ctx context.Context, dir, from, to string) ([]MergedFile, int) {
+	raw, err := run(ctx, dir, "", "diff", "--no-ext-diff", "--no-textconv", "--find-renames=50%", "--numstat", "-z", from, to, "--")
 	if err != nil {
-		return nil, 0, err
+		return nil, 0
 	}
-	numstat, err := diff("--numstat")
-	if err != nil {
-		return nil, 0, err
-	}
-	files := make([]MergedFile, 0, min(len(status)/2, mergeFileLimit))
+	records := fields(raw)
+	files := make([]MergedFile, 0, min(len(records), mergeFileLimit))
 	total := 0
-	for len(status) > 0 && len(numstat) > 0 {
-		parts := strings.SplitN(numstat[0], "\t", 3)
-		if len(parts) != 3 || len(status) < 2 || status[0] == "" {
-			return nil, 0, errors.New("invalid Git merge statistics")
+	for len(records) > 0 {
+		parts := strings.SplitN(records[0], "\t", 3)
+		records = records[1:]
+		if len(parts) != 3 {
+			continue
 		}
-		kind, path := status[0][:1], status[1]
-		status, numstat = status[2:], numstat[1:]
-		if parts[2] == "" {
-			if len(status) < 1 || len(numstat) < 2 || path != numstat[0] {
-				return nil, 0, errors.New("invalid Git merge rename statistics")
+		path, status := parts[2], ""
+		if path == "" {
+			if len(records) < 2 {
+				break
 			}
-			path, parts[2] = status[0], numstat[1]
-			status, numstat = status[1:], numstat[2:]
-		}
-		if path != parts[2] {
-			return nil, 0, errors.New("Git merge statistics disagree on changed paths")
+			path, status = records[1], "R"
+			records = records[2:]
 		}
 		if len(files) < mergeFileLimit {
 			add, _ := strconv.Atoi(parts[0])
 			del, _ := strconv.Atoi(parts[1])
-			files = append(files, MergedFile{Path: path, Status: kind, Added: add, Deleted: del})
+			files = append(files, MergedFile{Path: path, Status: status, Added: add, Deleted: del})
 		}
 		total++
 	}
-	if len(status) != 0 || len(numstat) != 0 {
-		return nil, 0, errors.New("Git merge statistics disagree on file count")
-	}
-	return files, total, nil
+	return files, total
 }
 
 func cleanCheckout(ctx context.Context, dir string) error {

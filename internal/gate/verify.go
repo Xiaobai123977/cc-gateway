@@ -34,50 +34,10 @@ func PlanHash(plan []topology.VerifyStep) string {
 	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 
-func VerificationEnvironment() string {
-	keys := []string{"PATH", "GOROOT", "GOPATH", "GOBIN", "GOOS", "GOARCH", "CGO_ENABLED", "GOFLAGS",
-		"NODE_ENV", "VIRTUAL_ENV", "CARGO_HOME", "RUSTUP_HOME"}
-	values := make(map[string]string, len(keys))
-	for _, key := range keys {
-		if value, present := os.LookupEnv(key); present {
-			values[key] = value
-		}
-	}
-	data, _ := json.Marshal(values)
-	return fmt.Sprintf("%x", sha256.Sum256(data))
-}
-
-func (r *Report) SetStaticChecks() {
-	if len(r.StaticChecks) == 0 {
-		r.StaticChecks = []Check{
-			{Name: "file_scope"}, {Name: "topology_schema"}, {Name: "code_anchors"},
-		}
-	}
-	for i := range r.StaticChecks {
-		r.StaticChecks[i].Status = "passed"
-	}
-	if len(r.HardErrors) > 0 && len(r.TopologyErrors) == 0 {
-		r.StaticChecks[0].Status = "failed"
-	}
-	if len(r.TopologyErrors) != 0 {
-		r.StaticChecks[1].Status = "warning"
-		if len(r.HardErrors) != 0 {
-			r.StaticChecks[1].Status = "failed"
-		}
-	}
-	if len(r.BlockingDebt) != 0 {
-		r.StaticChecks[2].Status = "warning"
-	}
-	if r.StaticChecks[2].DurationMS == nil {
-		r.StaticChecks[2].Status = "skipped"
-	}
-}
-
 // RunVerification completes the dynamic stage and publishes immutable
 // progress snapshots. Hard errors prevent commands from starting.
 func RunVerification(ctx context.Context, report Report, plan []topology.VerifyStep, root, logRoot, base string, prior *Receipt, publish func(Report)) (Report, error) {
 	report.PlanHash, report.CheckedAt = PlanHash(plan), time.Now().UTC()
-	report.VerifyEnv = VerificationEnvironment()
 	report.VerifyStatus = "skipped"
 	report.VerifySteps = make([]StepResult, len(plan))
 	for i, step := range plan {
@@ -87,7 +47,7 @@ func RunVerification(ctx context.Context, report Report, plan []topology.VerifyS
 		return report, nil
 	}
 	if prior != nil && prior.Passed && report.TreeHash != "" && prior.TreeHash == report.TreeHash &&
-		prior.BaseHead == base && prior.PlanHash == report.PlanHash && prior.Env == report.VerifyEnv {
+		prior.BaseHead == base && prior.PlanHash == report.PlanHash {
 		report.Cached = true
 		if len(plan) > 0 {
 			report.VerifyStatus = "passed"
@@ -203,18 +163,10 @@ func executeStep(ctx context.Context, step topology.VerifyStep, root, logPath st
 }
 
 func stepDirectory(root, rel string) (string, error) {
-	root, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		return "", err
+	if rel != "" && rel != "." && !topology.ValidateRelative(rel) {
+		return "", errors.New("verification workdir must stay within the workspace")
 	}
-	dir, err := filepath.EvalSymlinks(filepath.Join(root, filepath.FromSlash(rel)))
-	if err != nil {
-		return "", err
-	}
-	inside, err := filepath.Rel(root, dir)
-	if err != nil || inside == ".." || strings.HasPrefix(inside, ".."+string(os.PathSeparator)) {
-		return "", errors.New("verification workdir resolves outside the workspace")
-	}
+	dir := filepath.Join(root, filepath.FromSlash(rel))
 	info, err := os.Stat(dir)
 	if err != nil {
 		return "", err

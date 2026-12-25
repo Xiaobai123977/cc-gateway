@@ -17,40 +17,21 @@ type readTree interface {
 type diskTree struct{ *os.Root }
 
 func (t diskTree) Lstat(name string) (fs.FileInfo, error) {
-	for end, char := range name {
-		if char != '/' {
-			continue
-		}
-		info, err := t.Root.Lstat(name[:end])
-		if err != nil {
-			return nil, err
-		}
-		if !info.IsDir() {
-			return nil, fmt.Errorf("%s has a non-directory ancestor", name)
-		}
-	}
 	return t.Root.Lstat(name)
 }
 
 func (t diskTree) ReadFile(name string) ([]byte, error) {
-	before, err := t.Lstat(name)
-	if err != nil {
-		return nil, err
-	}
-	if !before.Mode().IsRegular() || before.Size() > topology.SizeLimit {
-		return nil, fmt.Errorf("%s must be a regular file of at most %d MiB", name, topology.SizeLimit>>20)
-	}
 	file, err := t.Open(name)
 	if err != nil {
 		return nil, err
 	}
 	defer file.Close()
-	info, err := file.Stat()
+	data, err := io.ReadAll(io.LimitReader(file, topology.SizeLimit+1))
 	if err != nil {
 		return nil, err
 	}
-	if !os.SameFile(before, info) {
-		return nil, fmt.Errorf("%s changed before it could be read", name)
+	if len(data) > topology.SizeLimit {
+		return nil, fmt.Errorf("%s exceeds the %d MiB scan limit", name, topology.SizeLimit>>20)
 	}
-	return io.ReadAll(io.LimitReader(file, topology.SizeLimit+1))
+	return data, nil
 }

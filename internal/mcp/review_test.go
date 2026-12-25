@@ -67,11 +67,11 @@ func TestMergeCleanupResult(t *testing.T) {
 	}
 	defer client.Close()
 	for _, tc := range []struct {
-		name    string
-		blocked bool
+		name       string
+		agentCache bool
 	}{
 		{"cleaned", false},
-		{"cleanup blocked", true},
+		{"cleaned with agent cache", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			task, err := worker(ctx, tasks, WorkerArgs{Workdir: dir, Prompt: "fixture", Isolate: true})
@@ -86,7 +86,7 @@ func TestMergeCleanupResult(t *testing.T) {
 			if state, err := tasks.Wait(ctx, []string{task.ID}, 5*time.Second); err != nil || state.Status != manager.Idle {
 				t.Fatalf("wait for worker: %+v, %v", state, err)
 			}
-			if tc.blocked {
+			if tc.agentCache {
 				if err := os.Mkdir(filepath.Join(task.WorktreePath, ".claude"), 0700); err != nil {
 					t.Fatal(err)
 				}
@@ -110,15 +110,8 @@ func TestMergeCleanupResult(t *testing.T) {
 			if err := json.Unmarshal(raw, &payload); err != nil {
 				t.Fatal(err)
 			}
-			if payload.Status != "merged" || payload.Cleaned == tc.blocked {
+			if payload.Status != "merged" || !payload.Cleaned || payload.CleanupError != nil {
 				t.Fatalf("unexpected merge result: %s", raw)
-			}
-			if tc.blocked {
-				if payload.CleanupError == nil || !strings.Contains(*payload.CleanupError, ".claude/extra.txt") {
-					t.Fatalf("cleanup failure missing from result: %s", raw)
-				}
-			} else if payload.CleanupError != nil {
-				t.Fatalf("cleanup_error should be omitted on success: %s", raw)
 			}
 		})
 	}

@@ -2,6 +2,7 @@ package topology
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -123,20 +124,28 @@ func dependencyIDsFromViews(views []DependencyView) []string {
 
 func TestDependencyQueryValidation(test *testing.T) {
 	for name, opts := range map[string]QueryOptions{
-		"unknown kind":       {Mode: "deps", Kind: "binary"},
+		"unknown kind":      {Mode: "deps", Kind: "binary"},
+		"long query":        {Mode: "deps", Query: strings.Repeat("x", 513)},
+		"long lookup query": {Mode: "lookup", Query: strings.Repeat("x", 513)},
+	} {
+		test.Run(name, func(test *testing.T) {
+			if _, err := opts.Normalized(); err == nil {
+				test.Fatalf("accepted invalid options: %+v", opts)
+			}
+		})
+	}
+	for name, crossMode := range map[string]QueryOptions{
 		"kind outside deps":  {Kind: "library"},
 		"depth":              {Mode: "deps", Depth: 2},
 		"path":               {Mode: "deps", Path: "go.mod"},
 		"symbol":             {Mode: "deps", Symbol: "Topology"},
 		"line":               {Mode: "deps", Line: 1},
-		"long query":         {Mode: "deps", Query: strings.Repeat("x", 513)},
-		"long lookup query":  {Mode: "lookup", Query: strings.Repeat("x", 513)},
 		"shallow selector":   {Query: "x"},
 		"coverage with node": {Mode: "coverage", NodeID: "a"},
 	} {
-		test.Run(name, func(test *testing.T) {
-			if _, err := opts.Normalized(); err == nil {
-				test.Fatalf("accepted invalid options: %+v", opts)
+		test.Run("ignore/"+name, func(test *testing.T) {
+			if _, err := crossMode.Normalized(); err != nil {
+				test.Fatalf("rejected cross-mode optional field: %+v, %v", crossMode, err)
 			}
 		})
 	}
@@ -272,23 +281,19 @@ func TestBuildTaskContextDependenciesBudgetLevels(test *testing.T) {
 	}
 }
 
-func TestDependencyQueryBudget(test *testing.T) {
-	deps := make([]Dependency, 0, maxQueryLimit)
-	for i := 0; i < maxQueryLimit; i++ {
+func TestDependencyQueryPagination(test *testing.T) {
+	deps := make([]Dependency, 0, maxQueryLimit+5)
+	for i := 0; i < maxQueryLimit+5; i++ {
 		deps = append(deps, Dependency{
-			ID: "dep-" + strings.Repeat("x", 8) + string(rune('a'+i%26)), Kind: "library",
-			Name: "package-" + strings.Repeat("n", 200), Note: strings.Repeat("note ", 200),
+			ID: fmt.Sprintf("dep-%02d", i), Kind: "library",
+			Name: "package", Note: strings.Repeat("note ", 200),
 		})
 	}
 	tree := &Topology{Nodes: []Node{{ID: "root", Name: "Root"}}, Dependencies: deps}
 	index := NewIndex(tree)
-	result := runIndexQuery(test, index, QueryOptions{Mode: "deps", Limit: maxQueryLimit}, nil, nil)
-	data := marshalIndexQuery(test, result)
-	if len(data) > MaxQueryBytes {
-		test.Fatalf("deps response is %d bytes", len(data))
-	}
-	if !result.Truncated || len(result.Dependencies) == 0 || len(result.Dependencies) >= maxQueryLimit {
-		test.Fatalf("expected a truncated dependency page: %d, %v", len(result.Dependencies), result.Truncated)
+	result := runIndexQuery(test, index, QueryOptions{Mode: "deps", Limit: 20}, nil, nil)
+	if !result.Truncated || len(result.Dependencies) != 20 || result.NextOffset != 20 || len(result.Dependencies[0].Note) > 512 {
+		test.Fatalf("expected a paginated dependency page: len=%d, next=%d, truncated=%v", len(result.Dependencies), result.NextOffset, result.Truncated)
 	}
 }
 

@@ -56,7 +56,7 @@ func (r *MergeResult) Clone() *MergeResult {
 
 type MergedFile struct {
 	Path    string `json:"path"`
-	Status  string `json:"status"`
+	Status  string `json:"status,omitempty"`
 	Added   int    `json:"added"`
 	Deleted int    `json:"deleted"`
 }

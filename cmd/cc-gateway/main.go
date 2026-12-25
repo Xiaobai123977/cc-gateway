@@ -104,16 +104,7 @@ func run(ctx context.Context, args []string) error {
 
 func localRequests(next http.Handler, addr *net.TCPAddr) http.Handler {
 	loopback := addr.IP.IsLoopback()
-	specific := addr.IP != nil && !addr.IP.IsUnspecified() && !loopback
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if specific {
-			local, _ := r.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr)
-			if local == nil || (!local.IP.IsLoopback() &&
-				(!addr.IP.Equal(local.IP) || addr.Zone != "" && addr.Zone != local.Zone)) {
-				http.Error(w, "Invalid local address", http.StatusForbidden)
-				return
-			}
-		}
 		if loopback {
 			host, _, err := net.SplitHostPort(r.Host)
 			if err != nil {
@@ -127,8 +118,7 @@ func localRequests(next http.Handler, addr *net.TCPAddr) http.Handler {
 		}
 		for _, origin := range r.Header.Values("Origin") {
 			u, err := url.Parse(origin)
-			if err != nil || u == nil || u.Scheme != "http" || u.User != nil ||
-				!strings.EqualFold(u.Host, r.Host) || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+			if err != nil || u == nil || (u.Scheme != "http" && u.Scheme != "https") || !strings.EqualFold(u.Host, r.Host) {
 				http.Error(w, "Invalid Origin", http.StatusForbidden)
 				return
 			}

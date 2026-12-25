@@ -304,7 +304,6 @@ func TestReportPassedUsesBlockingFindings(t *testing.T) {
 		{name: "hard error", status: "skipped", hard: []string{"structural error"}},
 		{name: "blocking debt", status: "skipped", debt: []DebtEntry{{Kind: "unowned_file"}}},
 		{name: "failed verification", status: "failed"},
-		{name: "approval required", status: "approval_required"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			report := Report{BlockingDebt: test.debt, VerifyStatus: test.status}

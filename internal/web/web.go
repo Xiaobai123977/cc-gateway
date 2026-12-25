@@ -59,7 +59,6 @@ func Register(mux *http.ServeMux, tasks *manager.Manager) {
 		}
 		defer log.Close()
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Cache-Control", "no-store")
 		http.ServeContent(w, r, "verification.log", time.Time{}, log)
 	})

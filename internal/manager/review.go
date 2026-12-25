@@ -10,7 +10,6 @@ import (
 	"sync"
 
 	"cc-gateway/internal/gate"
-	"cc-gateway/internal/textutil"
 	"cc-gateway/internal/topology"
 	"cc-gateway/internal/worktree"
 )
@@ -120,7 +119,7 @@ func (m *Manager) prepareWorkspace(ctx context.Context, t *task, req StartReques
 	if workerEnabled {
 		protocol = workerProtocol()
 	}
-	budget := (16 << 10) - len(t.systemPrompt) - 4
+	budget := systemPromptBudget - len(t.systemPrompt) - 4
 	if protocol != "" {
 		budget -= len(protocol) + 2
 	}
@@ -137,12 +136,8 @@ func (m *Manager) prepareWorkspace(ctx context.Context, t *task, req StartReques
 			prompt = "Use worker topology to locate the bound nodes before editing."
 		}
 		t.ContextTrimmed = trimmed
-		t.systemPrompt = strings.TrimSpace(textutil.Clip(t.systemPrompt, max(3, (16<<10)-len(prompt)-len(protocol)-4)) + "\n\n" + prompt)
+		t.systemPrompt = strings.TrimSpace(t.systemPrompt + "\n\n" + prompt)
 		t.contract = &contract
-	}
-	if workerEnabled {
-		limit := (16 << 10) - len(protocol) - 2
-		t.ContextTrimmed = t.ContextTrimmed || len(t.systemPrompt) > limit
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -203,9 +198,9 @@ func (m *Manager) finishReview(t *task) {
 	m.workers.Done()
 }
 
-func (m *Manager) review(ctx context.Context, t *task) (worktree.Diff, gate.Report, *topology.Topology, *topology.Topology, error) {
+func (m *Manager) review(ctx context.Context, t *task, preview bool) (worktree.Diff, gate.Report, *topology.Topology, *topology.Topology, error) {
 	w := *t.workspace
-	diff, err := m.git.Diff(ctx, w)
+	diff, err := m.git.Diff(ctx, w, preview)
 	if err != nil {
 		return diff, gate.Report{}, nil, nil, err
 	}
@@ -262,26 +257,17 @@ func reviewStatus(report gate.Report) string {
 	if report.Passed {
 		return "gate_passed"
 	}
-	if report.VerifyStatus == "approval_required" {
-		return "approval_required"
-	}
 	return "gate_failed"
 }
 
 type MergeOptions struct {
-	Cleanup             bool
-	ApproveVerifyChange string
+	Cleanup bool
 }
 
 // finalReview checks the exact commit that would land, starting from the
 // current base. The task report keeps its initial findings and gains final-tree
 // debt statistics, so a combined-tree failure can be sent back to the worker.
 func (m *Manager) finalReview(ctx context.Context, w worktree.Workspace, base string, candidate worktree.MergedTree, report *gate.Report) (*topology.Topology, *topology.Topology, []worktree.Change, error) {
-	findings, err := m.git.CheckCandidatePaths(ctx, candidate)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	report.HardErrors = append(report.HardErrors, findings...)
 	baseTree, err := m.trackedTopology(ctx, w.Repo, base)
 	if err != nil && !errors.Is(err, topology.ErrMissing) {
 		return nil, nil, nil, err
@@ -308,18 +294,15 @@ func (m *Manager) finalReview(ctx context.Context, w worktree.Workspace, base st
 	return baseTree, finalTree, changes, nil
 }
 
-func (m *Manager) checkIsolated(ctx context.Context, t *task, message, approval string, committing bool) (worktree.Diff, gate.Report, worktree.MergeCandidate, error) {
+func (m *Manager) checkIsolated(ctx context.Context, t *task, message string, committing bool) (worktree.Diff, gate.Report, worktree.MergeCandidate, error) {
 	w := *t.workspace
-	diff, report, original, candidate, err := m.review(ctx, t)
+	diff, report, original, candidate, err := m.review(ctx, t, false)
 	var prepared worktree.MergeCandidate
 	if err != nil || !report.Passed {
 		return diff, report, prepared, err
 	}
 	if committing {
-		if err = m.checkReviewTree(ctx, m.reviewTree(ctx, t), diff.TreeHash); err == nil {
-			err = m.git.CommitSnapshot(ctx, w, message)
-		}
-		if err != nil {
+		if err = m.git.CommitSnapshot(ctx, w, message); err != nil {
 			return diff, report, prepared, err
 		}
 	}
@@ -344,12 +327,12 @@ func (m *Manager) checkIsolated(ctx context.Context, t *task, message, approval 
 			return diff, report, prepared, err
 		}
 	}
-	plan := preparePlan(&report, original, candidate, t.NodeIDs, approval)
+	plan := preparePlan(&report, original, candidate, t.NodeIDs)
 	if !report.Passed {
 		return diff, report, prepared, nil
 	}
 	var prior *gate.Receipt
-	if !report.VerifyChange && topologyOnlyChanges(changes) {
+	if !report.VerifyPlanChanged && topologyOnlyChanges(changes) {
 		plan = nil
 	} else {
 		m.mu.Lock()
@@ -371,7 +354,7 @@ func (m *Manager) Merge(ctx context.Context, id, message string, options MergeOp
 	defer m.finishReview(t)
 	ctx = m.reviewContext(ctx, t)
 	w := *t.workspace
-	diff, report, candidate, err := m.checkIsolated(ctx, t, message, options.ApproveVerifyChange, true)
+	diff, report, candidate, err := m.checkIsolated(ctx, t, message, true)
 	defer func() {
 		if closeErr := candidate.Close(); closeErr != nil {
 			slog.Warn("remove merge candidate", "error", closeErr)
@@ -411,7 +394,7 @@ func (m *Manager) Merge(ctx context.Context, id, message string, options MergeOp
 	m.mu.Unlock()
 	if options.Cleanup {
 		unlock := m.git.Lock(w.Repo)
-		err := m.git.Cleanup(context.WithoutCancel(ctx), w, false)
+		err := m.git.Cleanup(context.WithoutCancel(ctx), w, true)
 		unlock()
 		if err != nil {
 			out.CleanupError = err.Error()

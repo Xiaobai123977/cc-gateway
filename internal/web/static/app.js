@@ -9,7 +9,7 @@ const active = (task) => ["running", "queued"].includes(task.status);
 const states = {
   running: "运行中", queued: "排队中", idle: "已结束", failed: "失败", aborted: "已中断",
   unmerged: "待合入", submitted: "已交差", gate_passed: "通过", gate_failed: "需修复",
-  merged: "已合入", conflict: "有冲突", approval_required: "待审批",
+  merged: "已合入", conflict: "有冲突",
   passed: "通过", skipped: "跳过", pending: "待运行", warning: "警告",
 };
 const debtKinds = {

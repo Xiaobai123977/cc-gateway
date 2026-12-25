@@ -67,19 +67,19 @@ func TestQueryProjectsSymbolsFromCurrentSource(t *testing.T) {
 	for _, move := range []int{0, 1} {
 		code := "package main\n" + []string{"", "\n"}[move] + "func run() {\n}\n"
 		load := func(string) (*Source, error) { return ParseSource("main.go", []byte(code)), nil }
-		detail, err := index.Query(QueryOptions{Mode: "node", NodeID: "entry"}, nil, load, ProbeDocument{})
+		detail := runIndexQuery(t, index, QueryOptions{Mode: "node", NodeID: "entry"}, nil, load)
 		want := SymbolLocation{Symbol: "run", StartLine: 2 + move, EndLine: 3 + move}
-		if err != nil || detail.Node == nil || len(detail.Node.Anchors) != 1 ||
+		if detail.Node == nil || len(detail.Node.Anchors) != 1 ||
 			!slices.Equal(detail.Node.Anchors[0].SymbolLocations, []SymbolLocation{want}) {
-			t.Fatalf("node projection: %+v, %v", detail.Node, err)
+			t.Fatalf("node projection: %+v", detail.Node)
 		}
 		for _, options := range []QueryOptions{
 			{Mode: "lookup", Symbol: "run"},
 			{Mode: "lookup", Path: "main.go", Line: want.EndLine},
 		} {
-			result, err := index.Query(options, nil, load, ProbeDocument{})
-			if err != nil || len(result.Matches) != 1 || result.Matches[0].MatchedLines != [2]int{want.StartLine, want.EndLine} {
-				t.Fatalf("lookup projection: %+v, %v", result.Matches, err)
+			result := runIndexQuery(t, index, options, nil, load)
+			if len(result.Matches) != 1 || result.Matches[0].MatchedLines != [2]int{want.StartLine, want.EndLine} {
+				t.Fatalf("lookup projection: %+v", result.Matches)
 			}
 		}
 	}
@@ -98,10 +98,10 @@ func TestLookupProjectsGlobAnchorForConcretePath(t *testing.T) {
 		}
 		return ParseSource(name, []byte("package api\n\nfunc route() {}\n")), nil
 	}
-	result, err := index.Query(QueryOptions{Mode: "lookup", Path: "api/routes.go", Line: 3}, nil, load, ProbeDocument{})
+	result := runIndexQuery(t, index, QueryOptions{Mode: "lookup", Path: "api/routes.go", Line: 3}, nil, load)
 	want := SymbolLocation{Symbol: "route", StartLine: 3, EndLine: 3}
-	if err != nil || len(result.Matches) != 1 || result.Matches[0].Anchor == nil ||
+	if len(result.Matches) != 1 || result.Matches[0].Anchor == nil ||
 		!slices.Equal(result.Matches[0].Anchor.SymbolLocations, []SymbolLocation{want}) || reads != 1 {
-		t.Fatalf("glob projection: %+v, %d source reads, %v", result.Matches, reads, err)
+		t.Fatalf("glob projection: %+v, %d source reads", result.Matches, reads)
 	}
 }

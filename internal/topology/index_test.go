@@ -138,7 +138,11 @@ func TestBatchNodeQueryProjections(t *testing.T) {
 	}
 	probes := ProbeDocument{Nodes: map[string]*ProbeSpec{"first": {Status: "probed", Note: strings.Repeat("实", 100)}}}
 	idx := NewIndex(tree)
-	query, err := idx.Query(QueryOptions{Mode: "node", NodeIDs: []string{"first", "second", "first"}}, nil, nil, probes)
+	opts, err := (QueryOptions{Mode: "node", NodeIDs: []string{"first", "second", "first"}}).Normalized()
+	if err != nil {
+		t.Fatal(err)
+	}
+	query, err := idx.Query(opts, nil, nil, probes)
 	if err != nil || query.Total != 2 || query.Node != nil || len(query.NodeDetails) != 2 {
 		t.Fatalf("batch query: %+v, %v", query, err)
 	}
@@ -156,25 +160,21 @@ func TestBatchNodeQueryProjections(t *testing.T) {
 	}
 }
 
-func TestBatchNodeQueryBounds(t *testing.T) {
+func TestBatchNodeQueryPagination(t *testing.T) {
 	var tree Topology
 	var ids []string
 	for i := range maxQueryNodeIDs {
 		id := fmt.Sprintf("node-%d", i)
 		ids = append(ids, id)
-		node := Node{ID: id}
-		for j := range 15 {
-			node.Anchors = append(node.Anchors, Anchor{Path: fmt.Sprintf("src/%d/%s", j, strings.Repeat("a", 480))})
-		}
-		tree.Nodes = append(tree.Nodes, node)
+		tree.Nodes = append(tree.Nodes, Node{ID: id})
 	}
 	idx := NewIndex(&tree)
-	result := runIndexQuery(t, idx, QueryOptions{Mode: "node", NodeIDs: ids}, nil, nil)
-	if n := len(result.NodeDetails); n == 0 || n == len(ids) || result.NextOffset != n || !result.Truncated {
-		t.Fatalf("batch budget: %d nodes, next %d, truncated %v", n, result.NextOffset, result.Truncated)
+	result := runIndexQuery(t, idx, QueryOptions{Mode: "node", NodeIDs: ids, Limit: 5}, nil, nil)
+	if n := len(result.NodeDetails); n != 5 || result.NextOffset != 5 || !result.Truncated {
+		t.Fatalf("batch paging: %d nodes, next %d, truncated %v", n, result.NextOffset, result.Truncated)
 	}
 	result = runIndexQuery(t, idx, QueryOptions{Mode: "node", NodeIDs: ids, Offset: result.NextOffset, Limit: 1}, nil, nil)
-	if len(result.NodeDetails) != 1 || result.NodeDetails[0].ID != ids[result.Offset] {
+	if len(result.NodeDetails) != 1 || result.NodeDetails[0].ID != ids[5] {
 		t.Fatalf("next batch page: %+v", result)
 	}
 }
@@ -214,75 +214,41 @@ func TestLargeDeepTopologyLimits(test *testing.T) {
 	}
 }
 
-func TestTopologyIndexQueryBounds(test *testing.T) {
-	heavy := strings.Repeat("\x00<>&", 2000)
-	anchor := Anchor{Path: "src/" + strings.Repeat("<", 500), Note: heavy}
-	for number := range 30 {
-		anchor.Symbols = append(anchor.Symbols, fmt.Sprintf("large-%02d", number)+heavy)
+func TestTopologyIndexQueryPreservesSymbolsNotesAndSteps(test *testing.T) {
+	longNote := strings.Repeat("detailed anchor note ", 10) // > 96 bytes, < 512 bytes
+	anchor := Anchor{Path: "src/app.go", Note: longNote}
+	for number := range 15 {
+		anchor.Symbols = append(anchor.Symbols, fmt.Sprintf("Symbol%02d", number))
 	}
 	anchor.Symbols = append(anchor.Symbols, "Type.Needle")
-	verify := &VerifySpec{Steps: []VerifyStep{{Name: "oversized", Command: heavy}, {Name: "kept", Argv: []string{"go", "test"}}}}
-	makeNode := func(id string) Node {
-		return Node{ID: id + heavy, Name: heavy, Kind: heavy, Summary: heavy, Description: "private detail", Anchors: []Anchor{anchor}}
+	longArgv := make([]string, 70)
+	longArgv[0] = "go"
+	for i := 1; i < len(longArgv); i++ {
+		longArgv[i] = fmt.Sprintf("-arg%d", i)
 	}
-	root := makeNode("root-")
-	root.Verify = verify
-	for range 60 {
-		root.Constraints = append(root.Constraints, heavy)
-		root.Anchors = append(root.Anchors, anchor)
-	}
-	edges := make([]Edge, 0, 60)
-	nodes := make([]Node, 0, 61)
+	verify := &VerifySpec{Steps: []VerifyStep{{Name: "many-args", Argv: longArgv}, {Name: "second", Argv: []string{"go", "test"}}}}
+	root := Node{ID: "root", Name: "Root", Anchors: []Anchor{anchor}, Verify: verify}
 	for number := range 60 {
-		child := makeNode(fmt.Sprintf("leaf-%02d-", number))
-		root.Children = append(root.Children, child)
-		nodes = append(nodes, makeNode(fmt.Sprintf("other-%02d-", number)))
-		edges = append(edges, Edge{ID: heavy, From: child.ID, To: "external", Layer: fmt.Sprintf("layer-%02d-", number) + heavy, Label: heavy, Response: heavy, Description: heavy})
+		root.Children = append(root.Children, Node{ID: fmt.Sprintf("leaf-%02d", number), Name: "Leaf"})
 	}
-	nodes = slices.Insert(nodes, 0, root)
-	idx := NewIndex(&Topology{Nodes: nodes, Edges: edges})
-	for _, opts := range []QueryOptions{{Limit: 50}, {Mode: "node", NodeID: root.ID, Limit: 50}, {Mode: "lookup", Symbol: "needle", Limit: 50}} {
-		result := runIndexQuery(test, idx, opts, nil, nil)
-		data := marshalIndexQuery(test, result)
-		if len(data) > MaxQueryBytes || !result.Truncated || result.NextOffset < 1 || result.NextOffset >= result.Total {
-			test.Fatalf("%s size %d, offset %d, total %d, truncated %t", result.Mode, len(data), result.NextOffset, result.Total, result.Truncated)
-		}
-		switch result.Mode {
-		case "shallow":
-			if !result.EdgesTruncated || len(result.Edges) == 0 {
-				test.Fatal("shallow projection must be useful and report edge truncation")
-			}
-		case "node":
-			detail := result.Node
-			if !detail.RelatedEdgesTruncated || len(detail.RelatedEdges) == 0 || len(detail.Anchors) == 0 ||
-				len(detail.Anchors) > 50 || len(detail.Constraints) > 50 || detail.Verify == nil || len(detail.Verify.Steps) != 1 || detail.Verify.Steps[0].Name != "kept" {
-				test.Fatal("node query did not retain useful bounded detail")
-			}
-		case "lookup":
-			if result.Matches[0].Anchor.Symbols[0] != "Type.Needle" {
-				test.Fatal("lookup lost the winning symbol in a long anchor")
-			}
-			firstID := result.Matches[0].Node.ID
-			opts.Offset = result.NextOffset
-			next := runIndexQuery(test, idx, opts, nil, nil)
-			if len(next.Matches) == 0 || next.Matches[0].Node.ID == firstID || len(marshalIndexQuery(test, next)) > MaxQueryBytes {
-				test.Fatal("byte-based continuation did not reach the next page")
-			}
-		}
+	idx := NewIndex(&Topology{Nodes: []Node{root}})
+	detail := runIndexQuery(test, idx, QueryOptions{Mode: "node", NodeID: "root", Limit: 20}, nil, nil)
+	if detail.Node == nil || len(detail.Node.Anchors) != 1 {
+		test.Fatalf("node detail: %+v", detail.Node)
 	}
-}
-
-func TestNodeQueryBoundsLongShardPaths(t *testing.T) {
-	tree := &Topology{Nodes: []Node{{ID: "root"}}}
-	paths := make([]string, 16)
-	for i := range paths {
-		paths[i] = LeavesDir + "/" + strings.Repeat("<", 400) + fmt.Sprintf("%d.json", i)
+	gotAnchor := detail.Node.Anchors[0]
+	if len(gotAnchor.Symbols) != 16 || gotAnchor.Note != longNote {
+		test.Fatalf("anchor symbols or note were silently dropped: %d symbols, note=%q", len(gotAnchor.Symbols), gotAnchor.Note)
 	}
-	tree.subtreeShards = map[string][]string{"root": paths}
-	idx := NewIndex(tree)
-	result := runIndexQuery(t, idx, QueryOptions{Mode: "node", NodeID: "root"}, nil, nil)
-	if size := len(marshalIndexQuery(t, result)); size > MaxQueryBytes || !result.Truncated || result.Node.ID != "root" {
-		t.Fatalf("node with long shard paths: size=%d, truncated=%v", size, result.Truncated)
+	if detail.Node.Verify == nil || len(detail.Node.Verify.Steps) != 2 || len(detail.Node.Verify.Steps[0].Argv) != 70 {
+		test.Fatalf("verify steps with long argv were dropped: %+v", detail.Node.Verify)
+	}
+	if len(detail.Nodes) != 20 || detail.NextOffset != 20 || !detail.Truncated {
+		test.Fatalf("pagination: len=%d, next=%d, truncated=%v", len(detail.Nodes), detail.NextOffset, detail.Truncated)
+	}
+	lookup := runIndexQuery(test, idx, QueryOptions{Mode: "lookup", Symbol: "needle"}, nil, nil)
+	if len(lookup.Matches) != 1 || lookup.Matches[0].Anchor.Symbols[0] != "Type.Needle" || len(lookup.Matches[0].Anchor.Symbols) != 16 {
+		test.Fatalf("lookup did not preserve all symbols with match first: %+v", lookup.Matches)
 	}
 }
 
@@ -291,13 +257,27 @@ func TestTopologyIndexQueryOptions(test *testing.T) {
 	if err != nil || !reflect.DeepEqual(opts, QueryOptions{Mode: "lookup", TaskID: "server-task", Symbol: "DoWork", Depth: 1, Limit: 20}) {
 		test.Fatalf("defaults/options: %+v, %v", opts, err)
 	}
+	// Unused cross-mode optional parameters are silently ignored.
+	for name, crossMode := range map[string]QueryOptions{
+		"lookup with node_id":   {Mode: "lookup", Symbol: "name", NodeID: "ignored", Depth: 2},
+		"coverage with query":   {Mode: "coverage", Query: "ignored", Depth: 2, NodeID: "ignored"},
+		"shallow with path":     {Path: "file.go", Kind: "library", Quadrant: "healthy"},
+		"deps with depth/path":  {Mode: "deps", Depth: 2, Path: "file.go", Symbol: "Sym"},
+		"schema with extras":    {Mode: "schema", NodeID: "ignored", Depth: 3, Offset: 5},
+	} {
+		test.Run("ignore/"+name, func(test *testing.T) {
+			if _, err := crossMode.Normalized(); err != nil {
+				test.Errorf("rejected cross-mode optional parameter %+v: %v", crossMode, err)
+			}
+		})
+	}
 	for name, invalid := range map[string]QueryOptions{
 		"mode": {Mode: "unknown"}, "missing node": {Mode: "node"}, "blank node": {NodeID: " "}, "depth": {Depth: 4},
 		"limit": {Limit: 51}, "offset": {Offset: -1}, "negative line": {Mode: "lookup", Path: "file.go", Line: -1},
 		"absolute path": {Mode: "lookup", Path: "/file.go"}, "escaping path": {Mode: "lookup", Path: "src/../file.go"},
-		"lookup node": {Mode: "lookup", Symbol: "name", NodeID: "node"}, "missing lookup selector": {Mode: "lookup"},
+		"missing lookup selector": {Mode: "lookup"},
 		"ambiguous lookup": {Mode: "lookup", Symbol: "name", Path: "file.go"}, "line without path": {Mode: "lookup", Symbol: "name", Line: 5},
-		"coverage query": {Mode: "coverage", Query: "query"}, "coverage depth": {Mode: "coverage", Depth: 2}, "shallow path": {Path: "file.go"},
+		"coverage quadrant": {Mode: "coverage", Quadrant: "bogus"}, "deps kind": {Mode: "deps", Kind: "bogus"},
 	} {
 		test.Run(name, func(test *testing.T) {
 			if _, err := invalid.Normalized(); err == nil {
@@ -312,7 +292,11 @@ func TestTopologyIndexQueryOptions(test *testing.T) {
 
 func runIndexQuery(test *testing.T, idx *Index, opts QueryOptions, occupied func(string) bool, load func(string) (*Source, error)) QueryResult {
 	test.Helper()
-	result, err := idx.Query(opts, occupied, load, ProbeDocument{})
+	normalized, err := opts.Normalized()
+	if err != nil {
+		test.Fatal(err)
+	}
+	result, err := idx.Query(normalized, occupied, load, ProbeDocument{})
 	if err != nil {
 		test.Fatal(err)
 	}

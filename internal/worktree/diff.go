@@ -158,7 +158,7 @@ func (g *Git) DiffStat(ctx context.Context, w Workspace) string {
 	return textutil.Clip(strings.TrimRight(strings.ToValidUTF8(out.data.String(), "?"), "\r\n"), limit)
 }
 
-func (g *Git) Diff(ctx context.Context, w Workspace) (Diff, error) {
+func (g *Git) Diff(ctx context.Context, w Workspace, preview bool) (Diff, error) {
 	if err := w.Check(ctx); err != nil {
 		return Diff{}, err
 	}
@@ -192,11 +192,11 @@ func (g *Git) Diff(ctx context.Context, w Workspace) (Diff, error) {
 		out.Added += add
 		out.Deleted += deleted
 	}
-	out.PathErrors, err = checkPaths(ctx, w, index, base, out.Files)
+	out.PathErrors, err = checkPaths(ctx, w, out.Files)
 	if err != nil {
 		return out, err
 	}
-	if canPreflight && base != out.BaseHead && len(out.Files) > 0 && len(out.PathErrors) == 0 {
+	if preview && canPreflight && base != out.BaseHead && len(out.Files) > 0 && len(out.PathErrors) == 0 {
 		out.Conflict = previewMerge(ctx, w.Path, out.BaseHead, out.TreeHash)
 		if err := ctx.Err(); err != nil {
 			return out, err
@@ -212,88 +212,28 @@ func linkedChange(name, linked string) bool {
 	return name == linked || strings.HasPrefix(name, linked+"/") || strings.HasPrefix(linked, name+"/")
 }
 
-func checkPaths(ctx context.Context, w Workspace, index, base string, changes []Change) ([]string, error) {
-	var hard []string
-	if len(w.LinkedPaths) != 0 {
-		staged, err := run(ctx, w.Path, "", "diff", "--cached", "--name-only", "-z", "--")
-		if err != nil {
-			return nil, err
-		}
-		for _, linked := range w.LinkedPaths {
-			source, sourceErr := filepath.EvalSymlinks(filepath.Join(w.Root, filepath.FromSlash(linked)))
-			destination := filepath.Join(w.Path, filepath.FromSlash(linked))
-			resolved, resolveErr := filepath.EvalSymlinks(destination)
-			linkInfo, statErr := os.Lstat(destination)
-			if sourceErr != nil || resolveErr != nil || statErr != nil || linkInfo.Mode()&os.ModeSymlink == 0 ||
-				!within(w.Root, source) || !samePath(resolved, source) ||
-				slices.ContainsFunc(fields(staged), func(name string) bool { return linkedChange(name, linked) }) ||
-				slices.ContainsFunc(changes, func(c Change) bool { return linkedChange(c.Path, linked) }) {
-				hard = append(hard, fmt.Sprintf("shared linked path %q was modified", linked))
-			}
-		}
+func checkPaths(ctx context.Context, w Workspace, changes []Change) ([]string, error) {
+	if len(w.LinkedPaths) == 0 {
+		return nil, nil
 	}
-	if len(changes) == 0 {
-		return hard, nil
-	}
-	links, err := run(ctx, w.Path, index, "diff", "--cached", "--raw", "--no-renames", "-z", base, "--")
+	staged, err := run(ctx, w.Path, "", "diff", "--cached", "--name-only", "-z", "--")
 	if err != nil {
 		return nil, err
 	}
-	records := fields(links)
-	for i := 0; i+1 < len(records); i += 2 {
-		meta := strings.Fields(records[i])
-		if len(meta) < 2 || meta[1] != "120000" {
-			continue
-		}
-		name := records[i+1]
-		data, err := run(ctx, w.Path, index, "show", ":"+name)
-		if err != nil {
-			return nil, err
-		}
-		if !validLinkTarget(w.Path, name, data) {
-			hard = append(hard, fmt.Sprintf("symlink %q escapes the task worktree", name))
+	var hard []string
+	for _, linked := range w.LinkedPaths {
+		source, sourceErr := filepath.EvalSymlinks(filepath.Join(w.Root, filepath.FromSlash(linked)))
+		destination := filepath.Join(w.Path, filepath.FromSlash(linked))
+		resolved, resolveErr := filepath.EvalSymlinks(destination)
+		linkInfo, statErr := os.Lstat(destination)
+		if sourceErr != nil || resolveErr != nil || statErr != nil || linkInfo.Mode()&os.ModeSymlink == 0 ||
+			!within(w.Root, source) || !samePath(resolved, source) ||
+			slices.ContainsFunc(fields(staged), func(name string) bool { return linkedChange(name, linked) }) ||
+			slices.ContainsFunc(changes, func(c Change) bool { return linkedChange(c.Path, linked) }) {
+			hard = append(hard, fmt.Sprintf("shared linked path %q was modified", linked))
 		}
 	}
 	return hard, nil
-}
-
-func validLinkTarget(root, name string, data []byte) bool {
-	target := filepath.FromSlash(string(data))
-	destination := filepath.Join(root, filepath.Dir(filepath.FromSlash(name)), target)
-	return !filepath.IsAbs(target) && filepath.VolumeName(target) == "" && linkStaysWithin(root, destination, 0)
-}
-
-func linkStaysWithin(root, destination string, depth int) bool {
-	if depth >= 40 || !within(root, destination) {
-		return false
-	}
-	relative, err := filepath.Rel(root, destination)
-	if err != nil {
-		return false
-	}
-	parts := strings.Split(relative, string(filepath.Separator))
-	current := root
-	for i, part := range parts {
-		current = filepath.Join(current, part)
-		info, err := os.Lstat(current)
-		if errors.Is(err, os.ErrNotExist) {
-			return true
-		}
-		if err != nil {
-			return false
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			target, err := os.Readlink(current)
-			if err != nil {
-				return false
-			}
-			if !filepath.IsAbs(target) {
-				target = filepath.Join(filepath.Dir(current), target)
-			}
-			return within(root, target) && linkStaysWithin(root, filepath.Join(append([]string{target}, parts[i+1:]...)...), depth+1)
-		}
-	}
-	return true
 }
 
 // merge-tree writes Git objects without changing refs, checkouts or indexes.

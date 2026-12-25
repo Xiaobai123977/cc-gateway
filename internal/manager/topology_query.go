@@ -2,8 +2,6 @@ package manager
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -52,21 +50,7 @@ func (m *Manager) TopologyOverview(ctx context.Context, dir string) (topology.Ov
 	if err != nil {
 		return topology.Overview{}, err
 	}
-	root, err := os.OpenRoot(target.root)
-	if err != nil {
-		return topology.Overview{}, err
-	}
-	defer root.Close()
-	regular := files[:0]
-	for _, file := range files {
-		if err := ctx.Err(); err != nil {
-			return topology.Overview{}, err
-		}
-		if info, err := root.Lstat(file); err == nil && info.Mode().IsRegular() {
-			regular = append(regular, file)
-		}
-	}
-	return index.Overview(regular, topology.LoadProbeDocument(target.root)), nil
+	return index.Overview(files, topology.LoadProbeDocument(target.root)), nil
 }
 
 func (m *Manager) QueryTopology(ctx context.Context, options topology.QueryOptions) (TopologyQueryResult, error) {
@@ -131,6 +115,10 @@ func (m *Manager) QueryWorkerTopology(ctx context.Context, id, token string, opt
 	if options.Workdir != "" || options.TaskID != "" {
 		return TopologyQueryResult{}, errors.New("worker topology queries use the current task worktree")
 	}
+	options, err = options.Normalized()
+	if err != nil {
+		return TopologyQueryResult{}, err
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stop := context.AfterFunc(round, cancel)
@@ -139,10 +127,6 @@ func (m *Manager) QueryWorkerTopology(ctx context.Context, id, token string, opt
 }
 
 func (m *Manager) queryTopology(ctx context.Context, target taskTree, options topology.QueryOptions) (TopologyQueryResult, error) {
-	options, err := options.Normalized()
-	if err != nil {
-		return TopologyQueryResult{}, err
-	}
 	if err := ctx.Err(); err != nil {
 		return TopologyQueryResult{}, err
 	}
@@ -206,39 +190,25 @@ func (m *Manager) topologyCoverage(ctx context.Context, target taskTree, tree *t
 	}
 	page.DebtCount = len(ledger.Entries)
 	if options.Quadrant != "all" {
-		var files []gate.FileReachability
+		var matched []gate.FileReachability
 		for _, item := range ledger.Files {
 			if item.Quadrant == options.Quadrant {
-				files = append(files, item)
+				matched = append(matched, item)
 			}
 		}
-		page.Total = len(files)
+		page.Total = len(matched)
 		first := min(options.Offset, page.Total)
-		paths := make(map[string]bool)
-		remaining := 12 << 10
-		for _, item := range files[first : first+min(options.Limit, page.Total-first)] {
-			encoded, _ := json.Marshal(item)
-			remaining -= len(encoded) + 1
-			if remaining < 0 {
-				break
-			}
-			page.Files = append(page.Files, item)
+		last := first + min(options.Limit, page.Total-first)
+		page.Files = append(page.Files, matched[first:last]...)
+		if last < page.Total {
+			page.NextOffset = last
+		}
+		paths := make(map[string]bool, len(page.Files))
+		for _, item := range page.Files {
 			paths[item.Path] = true
 		}
-		if len(page.Files) == 0 && first != page.Total {
-			return nil, errors.New("coverage file exceeds the query response size limit")
-		}
-		if next := first + len(page.Files); next < page.Total {
-			page.NextOffset = next
-		}
-		remaining = 12 << 10
 		for _, gap := range ledger.Entries {
 			if paths[gap.Path] {
-				encoded, _ := json.Marshal(gap)
-				remaining -= len(encoded) + 1
-				if remaining < 0 {
-					break
-				}
 				page.Gaps = append(page.Gaps, gap)
 			}
 		}
@@ -248,24 +218,9 @@ func (m *Manager) topologyCoverage(ctx context.Context, target taskTree, tree *t
 	page.Total = len(result)
 	first := min(options.Offset, page.Total)
 	last := first + min(options.Limit, page.Total-first)
-	const maxGapBytes = 24 << 10
-	count := 0
-	for _, gap := range result[first:last] {
-		data, err := json.Marshal(gap)
-		if err != nil {
-			return nil, err
-		}
-		count += len(data) + 1
-		if count > maxGapBytes {
-			if len(page.Gaps) == 0 {
-				return nil, errors.New("coverage gap exceeds the query response size limit")
-			}
-			break
-		}
-		page.Gaps = append(page.Gaps, gap)
-	}
-	if next := first + len(page.Gaps); next < page.Total {
-		page.NextOffset = next
+	page.Gaps = append(page.Gaps, result[first:last]...)
+	if last < page.Total {
+		page.NextOffset = last
 	}
 	return page, nil
 }
@@ -299,9 +254,10 @@ func (m *Manager) topologyFiles(ctx context.Context, target taskTree) ([]string,
 }
 
 type cachedSource struct {
-	digest [sha256.Size]byte
-	source *topology.Source
-	used   uint64
+	size    int64
+	modTime int64
+	source  *topology.Source
+	used    uint64
 }
 
 type sourceCache struct {
@@ -329,6 +285,17 @@ func (c *sourceCache) load(ctx context.Context, rootName, name string) (*topolog
 	if !info.Mode().IsRegular() {
 		return nil, errors.New("source path must be a regular file")
 	}
+	key := workdirKey(filepath.Join(rootName, filepath.FromSlash(name)))
+	size, modTime := info.Size(), info.ModTime().UnixNano()
+	c.mu.Lock()
+	if item, exists := c.entries[key]; exists && item.size == size && item.modTime == modTime {
+		c.clock++
+		item.used = c.clock
+		c.entries[key] = item
+		c.mu.Unlock()
+		return item.source, nil
+	}
+	c.mu.Unlock()
 	file, err := root.Open(name)
 	if err != nil {
 		return nil, err
@@ -341,16 +308,6 @@ func (c *sourceCache) load(ctx context.Context, rootName, name string) (*topolog
 	if len(data) > topology.SizeLimit {
 		return nil, errors.New("source file exceeds the line lookup size limit")
 	}
-	key, digest := workdirKey(filepath.Join(rootName, filepath.FromSlash(name))), sha256.Sum256(data)
-	c.mu.Lock()
-	if item, exists := c.entries[key]; exists && item.digest == digest {
-		c.clock++
-		item.used = c.clock
-		c.entries[key] = item
-		c.mu.Unlock()
-		return item.source, nil
-	}
-	c.mu.Unlock()
 	source := topology.ParseSource(name, data)
 	if len(data) > 512<<10 || source.LineCount > 16384 {
 		return source, nil
@@ -370,6 +327,6 @@ func (c *sourceCache) load(ctx context.Context, rootName, name string) (*topolog
 		delete(c.entries, oldest)
 	}
 	c.clock++
-	c.entries[key] = cachedSource{digest: digest, source: source, used: c.clock}
+	c.entries[key] = cachedSource{size: size, modTime: modTime, source: source, used: c.clock}
 	return source, nil
 }

@@ -28,10 +28,11 @@ func TestVerifyPlansChanged(t *testing.T) {
 			t.Fatalf("missed a verification change: %+v", candidate)
 		}
 	}
-	for _, command := range []string{"echo ok\nexit", "echo ok\rexit"} {
-		if err := ValidateVerifySteps(plan(command).Steps); err == nil {
-			t.Fatalf("accepted multiline command %q", command)
-		}
+	if err := ValidateVerifySteps(plan("echo ok\nexit 0").Steps); err != nil {
+		t.Fatalf("rejected multiline command: %v", err)
+	}
+	if err := ValidateVerifySteps(plan("echo ok\x00exit").Steps); err == nil {
+		t.Fatal("accepted NUL in command")
 	}
 }
 
@@ -98,5 +99,12 @@ func TestVerifyValidation(t *testing.T) {
 		if err := ValidateVerifySteps([]VerifyStep{step}); err == nil {
 			t.Errorf("accepted invalid step %+v", step)
 		}
+	}
+	longTimeout, tooLongTimeout := 3600, 3601
+	if err := ValidateVerifySteps([]VerifyStep{{Name: "long", Command: "go test", TimeoutSec: &longTimeout}}); err != nil {
+		t.Errorf("rejected 3600s timeout: %v", err)
+	}
+	if err := ValidateVerifySteps([]VerifyStep{{Name: "too-long", Command: "go test", TimeoutSec: &tooLongTimeout}}); err == nil {
+		t.Error("accepted 3601s timeout")
 	}
 }

@@ -2,7 +2,6 @@ package manager
 
 import (
 	"context"
-	"crypto/subtle"
 	"errors"
 	"log/slog"
 	"slices"
@@ -20,7 +19,7 @@ func workerProtocol() string {
 		"\nUse worker topology for shallow navigation, indexed lookups and paginated coverage. Use source_file or suggested_shard to locate topology files." +
 		"\nWork in your assigned checkout. Before ending, run worker submit and fix blockers. If the latest base conflicts or the combined tree fails, integrate the base and retry." +
 		"\nOnce submission is accepted, stop editing and return a concise summary immediately." +
-		"\nReport an approval_required result or a genuine blocker to the main agent. Do not call gateway MCP tools or merge into the base branch." +
+		"\nReport a genuine blocker to the main agent. Do not call gateway MCP tools or merge into the base branch." +
 		"\nCLI syntax:\n- worker topology --mode shallow|node|lookup|coverage|deps|schema [--node-id ID] [--path P] [--symbol S]\n- worker submit"
 }
 
@@ -53,7 +52,7 @@ func (m *Manager) ConfigureWorker(url, bin string) {
 func (m *Manager) workerTask(id, token string) (*task, error) {
 	t := m.tasks[id]
 	if t == nil || t.current == nil || t.Status != Running || t.current.ctx.Err() != nil || m.closing ||
-		token == "" || subtle.ConstantTimeCompare([]byte(token), []byte(t.current.workerToken)) != 1 {
+		token == "" || token != t.current.workerToken {
 		return nil, ErrWorkerAccess
 	}
 	return t, nil
@@ -63,7 +62,7 @@ var ErrWorkerAccess = errors.New("worker credentials are invalid or the round ha
 
 func (t *task) invalidateSubmission() {
 	t.Submitted, t.submission, t.submittedTree = false, nil, ""
-	if t.PRStatus == "submitted" || t.PRStatus == "approval_required" {
+	if t.PRStatus == "submitted" {
 		t.PRStatus = "unmerged"
 	}
 }
@@ -97,12 +96,11 @@ func (m *Manager) SubmitWorker(ctx context.Context, id, token string) (gate.Repo
 	var report gate.Report
 	if t.workspace != nil {
 		var candidate worktree.MergeCandidate
-		diff, report, candidate, err = m.checkIsolated(ctx, t, "", "", false)
+		diff, report, candidate, err = m.checkIsolated(ctx, t, "", false)
 		if closeErr := candidate.Close(); closeErr != nil {
 			slog.Warn("remove submission candidate", "error", closeErr)
 		}
-		if err == nil && !report.Passed && diff.BaseHead != t.workspace.BaseCommit &&
-			report.VerifyStatus != "approval_required" {
+		if err == nil && !report.Passed && diff.BaseHead != t.workspace.BaseCommit {
 			report.HardErrors = append(report.HardErrors, "Integrate the latest base branch in this worktree, resolve the findings, then run worker submit again.")
 			report.UpdateStatus()
 		}
@@ -114,20 +112,17 @@ func (m *Manager) SubmitWorker(ctx context.Context, id, token string) (gate.Repo
 		submittedTree = diff.TreeHash
 	}
 	var submission *Submission
-	if err == nil && (report.Passed || report.VerifyStatus == "approval_required") {
-		err = m.checkReviewTree(ctx, m.reviewTree(ctx, t), submittedTree)
-		if err == nil && t.workspace != nil {
-			base, baseErr := m.git.ResolveCommit(ctx, t.workspace.Repo, "refs/heads/"+t.workspace.BaseBranch)
-			if baseErr != nil {
-				err = baseErr
-			} else if base != diff.BaseHead {
-				err = errors.New("base branch changed during submission; run worker submit again")
-			}
+	if err == nil && report.Passed && t.workspace != nil {
+		base, baseErr := m.git.ResolveCommit(ctx, t.workspace.Repo, "refs/heads/"+t.workspace.BaseBranch)
+		if baseErr != nil {
+			err = baseErr
+		} else if base != diff.BaseHead {
+			err = errors.New("base branch changed during submission; run worker submit again")
 		}
 	}
-	if err == nil && (report.Passed || report.VerifyStatus == "approval_required") {
+	if err == nil && report.Passed {
 		submission = &Submission{
-			Submitted: report.Passed, VerifyStatus: report.VerifyStatus, TreeHash: report.TreeHash,
+			Submitted: true, VerifyStatus: report.VerifyStatus, TreeHash: report.TreeHash,
 			TouchedModules: slices.Clone(report.TouchedModules), ResolvedDebtCount: report.DebtDelta.ResolvedDebtCount,
 			ProbeUpdated: slices.ContainsFunc(diff.Files, func(c worktree.Change) bool { return topology.IsProbeFile(c.Path) }),
 		}
@@ -153,16 +148,9 @@ func (m *Manager) SubmitWorker(ctx context.Context, id, token string) (gate.Repo
 		m.transition(t, "worker submission: "+t.PRStatus)
 		return report, nil, err
 	}
-	t.Submitted, t.submission, t.submittedTree = submission.Submitted, submission, submittedTree
-	if t.Submitted {
-		t.receipt = report.Receipt(diff.BaseHead)
-		t.PRStatus = "submitted"
-	}
+	t.Submitted, t.submission, t.submittedTree = true, submission, submittedTree
+	t.receipt = report.Receipt(diff.BaseHead)
+	t.PRStatus = "submitted"
 	m.transition(t, "worker submission: "+t.PRStatus)
-	if m.historyErr != nil {
-		t.invalidateSubmission()
-		t.receipt = nil
-		return report, nil, m.historyErr
-	}
 	return report, submission.clone(), nil
 }

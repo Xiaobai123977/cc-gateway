@@ -268,9 +268,11 @@ func validatePrompt(prompt string) error {
 	return nil
 }
 
+const systemPromptBudget = 64 << 10
+
 func validateOptionField(name, value string, limit int) (string, error) {
 	trimmed := strings.TrimSpace(value)
-	if trimmed != value || len(value) > limit || strings.ContainsRune(value, 0) {
+	if len(trimmed) > limit {
 		return "", fmt.Errorf("invalid %s", name)
 	}
 	return trimmed, nil
@@ -285,10 +287,11 @@ func validateConfigOptions(options map[string]string) (map[string]string, error)
 	}
 	out := make(map[string]string, len(options))
 	for k, v := range options {
-		if strings.TrimSpace(k) == "" || strings.TrimSpace(k) != k || len(k) > 128 || strings.ContainsRune(k, 0) {
+		k, v = strings.TrimSpace(k), strings.TrimSpace(v)
+		if k == "" || len(k) > 128 {
 			return nil, fmt.Errorf("invalid config_options key %q", k)
 		}
-		if len(v) > 256 || strings.ContainsRune(v, 0) {
+		if len(v) > 256 {
 			return nil, fmt.Errorf("invalid config_options value for %q", k)
 		}
 		out[k] = v
@@ -320,11 +323,11 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (Snapshot, error)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	mode := req.PermissionMode
+	mode := strings.TrimSpace(req.PermissionMode)
 	if mode == "default" {
 		return Snapshot{}, errors.New(`headless workers cannot use interactive permission_mode "default"; omit permission_mode to use "bypassPermissions"`)
 	}
-	if strings.TrimSpace(mode) != mode || len(mode) > 64 || strings.HasPrefix(mode, "-") || strings.ContainsRune(mode, 0) {
+	if len(mode) > 64 {
 		return Snapshot{}, errors.New("invalid permission_mode")
 	}
 	if mode == "" {
@@ -346,8 +349,8 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (Snapshot, error)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	if len(req.SystemPrompt) > 16<<10 || strings.ContainsRune(req.SystemPrompt, 0) {
-		return Snapshot{}, errors.New("system_prompt must fit in 16 KiB and contain no NUL characters")
+	if len(req.SystemPrompt) > systemPromptBudget {
+		return Snapshot{}, errors.New("system_prompt must fit in 64 KiB")
 	}
 	ids, err := topology.NormalizeNodeIDs(req.NodeID, req.NodeIDs)
 	if err != nil {
@@ -459,6 +462,9 @@ func (m *Manager) ContinueWithOptions(id string, req ContinueRequest) (Snapshot,
 		t.PRStatus, t.report, t.conflict = "unmerged", nil, nil
 	}
 	if model != "" {
+		if !strings.EqualFold(model, t.model) && thoughtLevel == "" {
+			t.thoughtLevel, t.ThoughtLevel = "", ""
+		}
 		t.model, t.Model = model, model
 	}
 	if thoughtLevel != "" {
@@ -538,7 +544,7 @@ func (m *Manager) begin(t *task, prompt string, status Status) {
 	}
 	if m.workerURL != "" {
 		protocol := workerProtocol()
-		req.SystemPrompt = strings.TrimSpace(textutil.Clip(req.SystemPrompt, (16<<10)-len(protocol)-2) + "\n\n" + protocol)
+		req.SystemPrompt = strings.TrimSpace(req.SystemPrompt + "\n\n" + protocol)
 		r.workerToken = rand.Text()
 		req.WorkerURL, req.WorkerID, req.WorkerBin, req.WorkerToken = m.workerURL, t.ID, m.workerBin, r.workerToken
 	}
@@ -879,7 +885,7 @@ func (m *Manager) Inspect(id string, tail int) (Inspection, error) {
 	if err != nil {
 		return Inspection{}, err
 	}
-	return Inspection{Task: t.snapshot(), Events: t.events.tail(max(0, tail)), Contract: t.contract.Clone(), Gate: t.report.Clone(), Verification: t.verification.Clone(), Conflict: t.conflict.Clone()}, nil
+	return Inspection{Task: t.snapshot(), Events: t.events.tail(max(0, tail)), Contract: t.contract, Gate: t.report.Clone(), Verification: t.verification.Clone(), Conflict: t.conflict.Clone()}, nil
 }
 
 // Changes returns a broadcast channel closed on the next update. Subscribe

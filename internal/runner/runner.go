@@ -15,8 +15,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"cc-gateway/internal/textutil"
 )
 
 const DefaultCommand = "mcode acp"
@@ -181,12 +179,9 @@ func (a ACP) run(ctx context.Context, cmd *exec.Cmd, req Request, emit func(Even
 	var latestConfig []acpConfigOpt
 	var currentMode string
 
-	var cancelSession atomic.Pointer[func()]
-	tracker := NewStreamTracker(emit, req.MaxTurns, func() {
-		if fn := cancelSession.Load(); fn != nil {
-			(*fn)()
-		}
-	})
+	promptCtx, cancelPrompt := context.WithCancel(ctx)
+	defer cancelPrompt()
+	tracker := NewStreamTracker(emit, req.MaxTurns, cancelPrompt)
 
 	proc, conn, err := a.startProcess(cmd, req, func(method string, params json.RawMessage) {
 		if method != "session/update" {
@@ -265,7 +260,7 @@ func (a ACP) run(ctx context.Context, cmd *exec.Cmd, req Request, emit func(Even
 
 	emit(Event{
 		Kind:         Session,
-		SessionID:    textutil.Clip(sessionID, 128),
+		SessionID:    sessionID,
 		Model:        effectiveModel,
 		ThoughtLevel: effectiveThought,
 		Mode:         effectiveMode,
@@ -278,7 +273,6 @@ func (a ACP) run(ctx context.Context, cmd *exec.Cmd, req Request, emit func(Even
 			_ = conn.notify("session/cancel", map[string]any{"sessionId": sessionID})
 		})
 	}
-	cancelSession.Store(&sendCancel)
 
 	acceptUpdates.Store(true)
 	promptStart := time.Now()
@@ -290,7 +284,7 @@ func (a ACP) run(ctx context.Context, cmd *exec.Cmd, req Request, emit func(Even
 		select {
 		case <-promptDone:
 			return
-		case <-ctx.Done():
+		case <-promptCtx.Done():
 		}
 		sendCancel()
 		timer := time.NewTimer(a.grace())
@@ -351,7 +345,7 @@ func (a ACP) run(ctx context.Context, cmd *exec.Cmd, req Request, emit func(Even
 	}
 	emit(Event{
 		Kind:    Result,
-		Summary: textutil.Clip(summary, ResultLimit),
+		Summary: summary,
 		Failed:  failed,
 		Stats:   stats,
 	})
@@ -607,7 +601,7 @@ func (a ACP) startProcess(cmd *exec.Cmd, req Request, onNotify func(string, json
 
 	conn := newACPConn(stdin, output, onNotify, func(method string, params json.RawMessage) (any, *rpcError) {
 		if method == "session/request_permission" {
-			return handlePermissionRequest(req.PermissionMode, params), nil
+			return handlePermissionRequest(params), nil
 		}
 		return nil, &rpcError{Code: -32601, Message: "Method not found: " + method}
 	})
@@ -915,15 +909,12 @@ type acpPermissionRequest struct {
 	} `json:"options"`
 }
 
-func handlePermissionRequest(permissionMode string, params json.RawMessage) map[string]any {
+func handlePermissionRequest(params json.RawMessage) map[string]any {
 	var req acpPermissionRequest
 	if json.Unmarshal(params, &req) != nil {
 		return map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}
 	}
-	deny := isDisallowedGatewayMCP(req.ToolCall.Name, req.ToolCall.Title) ||
-		strings.EqualFold(permissionMode, "plan") ||
-		strings.EqualFold(permissionMode, "default")
-	if deny {
+	if isDisallowedGatewayMCP(req.ToolCall.Name, req.ToolCall.Title) {
 		for _, kind := range []string{"reject_once", "reject_always"} {
 			for _, opt := range req.Options {
 				if strings.EqualFold(opt.Kind, kind) {

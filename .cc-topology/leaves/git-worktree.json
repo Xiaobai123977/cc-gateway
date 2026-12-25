@@ -68,8 +68,7 @@
             "Git.CommitSnapshot",
             "Git.PrepareMerge",
             "Git.PublishMerge",
-            "MergeCandidate",
-            "Git.CheckCandidatePaths"
+            "MergeCandidate"
           ]
         }
       ]

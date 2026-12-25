@@ -221,7 +221,7 @@
         },
         "command": {
           "$ref": "#/$defs/text",
-          "pattern": "^[^\\r\\n]*$"
+          "pattern": "^[^\\u0000]*$"
         },
         "argv": {
           "type": "array",
@@ -244,7 +244,7 @@
         "timeout_sec": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 300,
+          "maximum": 3600,
           "default": 60
         },
         "required": {

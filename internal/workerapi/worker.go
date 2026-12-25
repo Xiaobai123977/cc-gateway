@@ -3,8 +3,6 @@ package workerapi
 import (
 	"encoding/json"
 	"errors"
-	"io"
-	"net"
 	"net/http"
 	"strings"
 
@@ -27,11 +25,6 @@ type WorkerResponse struct {
 func Register(mux *http.ServeMux, tasks *manager.Manager) {
 	for _, operation := range []string{"topology", "submit"} {
 		mux.HandleFunc("POST /api/worker/{id}/"+operation, func(w http.ResponseWriter, r *http.Request) {
-			host, _, _ := net.SplitHostPort(r.RemoteAddr)
-			if !net.ParseIP(host).IsLoopback() || r.Header.Get("Origin") != "" {
-				http.Error(w, "worker API requires a local CLI", http.StatusForbidden)
-				return
-			}
 			token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 			if !ok || token == "" {
 				http.Error(w, "worker credentials required", http.StatusUnauthorized)
@@ -44,7 +37,7 @@ func Register(mux *http.ServeMux, tasks *manager.Manager) {
 			if operation == "submit" {
 				input = &struct{}{}
 			}
-			if err := d.Decode(input); err != nil || d.Decode(new(any)) != io.EOF {
+			if err := d.Decode(input); err != nil {
 				http.Error(w, "invalid worker request", http.StatusBadRequest)
 				return
 			}
@@ -73,7 +66,7 @@ func Register(mux *http.ServeMux, tasks *manager.Manager) {
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Cache-Control", "no-store")
 			if err != nil {
-				out.Error = textutil.Clip(strings.ReplaceAll(err.Error(), token, "[redacted]"), 1024)
+				out.Error = textutil.Clip(err.Error(), 1024)
 				if errors.Is(err, manager.ErrWorkerAccess) {
 					w.WriteHeader(http.StatusForbidden)
 				} else {

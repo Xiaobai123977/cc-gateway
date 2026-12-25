@@ -45,7 +45,7 @@ func (g *Git) OpenCommitTree(ctx context.Context, repo Repo, oid string) (*Commi
 	if len(oid) != 40 || strings.Trim(oid, "0123456789abcdef") != "" {
 		return nil, errors.New("commit tree requires a full commit object ID")
 	}
-	data, err := run(ctx, repo.Root, "", "--no-replace-objects", "ls-tree", "-r", "-l", "-z", oid, "--")
+	data, err := run(ctx, repo.Root, "", "ls-tree", "-r", "-l", "-z", oid, "--")
 	if err != nil {
 		return nil, err
 	}
@@ -150,7 +150,7 @@ func (t *CommitTree) ReadFile(name string) ([]byte, error) {
 }
 
 func (t *CommitTree) startBatch() error {
-	cmd := command(t.ctx, t.root, "", "--no-replace-objects", "cat-file", "--batch")
+	cmd := command(t.ctx, t.root, "", "cat-file", "--batch")
 	request, err := cmd.StdinPipe()
 	if err != nil {
 		return err

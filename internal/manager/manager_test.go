@@ -42,15 +42,12 @@ func TestInspectReturnsDetachedSnapshots(t *testing.T) {
 		t.Fatal(err)
 	}
 	first.Task.NodeIDs[0] = "changed"
-	first.Contract.Node.Meta["tags"].([]any)[0].(map[string]any)["owner"] = "changed"
-	first.Contract.Node.Anchors[0].Symbols[0] = "changed"
 	first.Gate.HardErrors[0] = "changed"
 	*first.Verification.VerifySteps[0].DurationMS = 20
 	first.Conflict.ConflictingFiles[0] = "changed"
 	next, err := m.Inspect("fixture", 0)
 	if err != nil || next.Task.NodeIDs[0] != "module" ||
-		next.Contract.Node.Meta["tags"].([]any)[0].(map[string]any)["owner"] != "original" ||
-		next.Contract.Node.Anchors[0].Symbols[0] != "Alpha" || next.Gate.HardErrors[0] != "original" ||
+		next.Contract != first.Contract || next.Gate.HardErrors[0] != "original" ||
 		*next.Verification.VerifySteps[0].DurationMS != 12 || next.Conflict.ConflictingFiles[0] != "a.go" {
 		t.Fatalf("inspection exposed live state: %+v, %v", next, err)
 	}
@@ -357,10 +354,10 @@ func TestModelThoughtLevelAndContinueOverride(t *testing.T) {
 	task, err := m.Start(ctx, StartRequest{
 		Workdir:       t.TempDir(),
 		Prompt:        "initial",
-		Model:         "minimax/MiniMax-M4",
-		ThoughtLevel:  "low",
-		Mode:          "default",
-		ConfigOptions: map[string]string{"contextWindow": "400000"},
+		Model:         " minimax/MiniMax-M4 ",
+		ThoughtLevel:  " low ",
+		Mode:          " default ",
+		ConfigOptions: map[string]string{" contextWindow ": " 400000 "},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -408,4 +405,20 @@ func TestModelThoughtLevelAndContinueOverride(t *testing.T) {
 	}
 	emitEvents(t, ctx2, r3, runner.Event{Kind: runner.Result, Summary: "done"})
 	r3.exit <- nil
+	if _, err := reopened.Wait(ctx2, []string{task.ID}, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	// Switching model without specifying thought_level clears stale thoughtLevel.
+	if _, err := reopened.ContinueWithOptions(task.ID, ContinueRequest{
+		Prompt: "switch model",
+		Model:  "minimax/MiniMax-M4-Fast",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r4 := nextRun(t, ctx2, executor2)
+	if r4.req.Model != "minimax/MiniMax-M4-Fast" || r4.req.ThoughtLevel != "" {
+		t.Fatalf("switching model did not clear stale thought_level: %+v", r4.req)
+	}
+	emitEvents(t, ctx2, r4, runner.Event{Kind: runner.Result, Summary: "done"})
+	r4.exit <- nil
 }

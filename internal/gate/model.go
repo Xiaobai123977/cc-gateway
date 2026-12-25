@@ -13,27 +13,23 @@ const WarningPreviewLimit = 20
 
 type Report struct {
 	WarningSummary
-	DebtDelta       DebtDelta             `json:"debt_delta"`
-	BlockingDebt    []DebtEntry           `json:"blocking_debt,omitempty"`
-	TouchedModules  []string              `json:"touched_modules,omitempty"`
-	Passed          bool                  `json:"passed"`
-	TopologyErrors  []string              `json:"topology_errors,omitempty"`
-	AnchorErrors    []string              `json:"anchor_errors,omitempty"`
-	Diagnostics     []topology.Diagnostic `json:"diagnostics,omitempty"`
-	TopologyChanged bool                  `json:"topology_changed"`
-	Cached          bool                  `json:"cached"`
-	TreeHash        string                `json:"tree_hash,omitempty"`
-	PlanHash        string                `json:"plan_hash,omitempty"`
-	VerifyEnv       string                `json:"verify_env,omitempty"`
-	CheckedAt       time.Time             `json:"checked_at,omitzero"`
-	StaticChecks    []Check               `json:"static_checks"`
-	VerifyStatus    string                `json:"verify_status"`
-	VerifyChange    bool                  `json:"verify_change_approval_required,omitempty"`
-	VerifyApproved  bool                  `json:"verify_approved,omitempty"`
-	VerifySource    string                `json:"verify_source,omitempty"`
-	VerifyError     string                `json:"verify_error,omitempty"`
-	VerifySteps     []StepResult          `json:"verify_steps"`
-	LogRun          string                `json:"log_run,omitempty"`
+	DebtDelta         DebtDelta             `json:"debt_delta"`
+	BlockingDebt      []DebtEntry           `json:"blocking_debt,omitempty"`
+	TouchedModules    []string              `json:"touched_modules,omitempty"`
+	Passed            bool                  `json:"passed"`
+	TopologyErrors    []string              `json:"topology_errors,omitempty"`
+	Diagnostics       []topology.Diagnostic `json:"diagnostics,omitempty"`
+	TopologyChanged   bool                  `json:"topology_changed"`
+	Cached            bool                  `json:"cached"`
+	TreeHash          string                `json:"tree_hash,omitempty"`
+	PlanHash          string                `json:"plan_hash,omitempty"`
+	CheckedAt         time.Time             `json:"checked_at,omitzero"`
+	VerifyStatus      string                `json:"verify_status"`
+	VerifyPlanChanged bool                  `json:"verify_plan_changed,omitempty"`
+	VerifySource      string                `json:"verify_source,omitempty"`
+	VerifyError       string                `json:"verify_error,omitempty"`
+	VerifySteps       []StepResult          `json:"verify_steps"`
+	LogRun            string                `json:"log_run,omitempty"`
 }
 
 type WarningSummary struct {
@@ -65,15 +61,10 @@ func (r *Report) Clone() *Report {
 	out.BlockingDebt = slices.Clone(r.BlockingDebt)
 	out.TouchedModules = slices.Clone(r.TouchedModules)
 	out.TopologyErrors = slices.Clone(r.TopologyErrors)
-	out.AnchorErrors = slices.Clone(r.AnchorErrors)
 	out.Diagnostics = slices.Clone(r.Diagnostics)
 	for i := range out.Diagnostics {
 		d := &out.Diagnostics[i]
 		d.Paths = slices.Clone(d.Paths)
-	}
-	out.StaticChecks = slices.Clone(r.StaticChecks)
-	for i := range out.StaticChecks {
-		out.StaticChecks[i].DurationMS = clonePointer(out.StaticChecks[i].DurationMS)
 	}
 	out.VerifySteps = cloneSteps(r.VerifySteps)
 	return &out
@@ -109,8 +100,7 @@ func (r *Report) Warn(code, severity, target, message string, evidence ...string
 
 func (r *Report) UpdateStatus() {
 	r.OpenWarningCount = len(r.BlockingDebt) + len(r.Warnings)
-	r.Passed = len(r.HardErrors) == 0 && len(r.BlockingDebt) == 0 &&
-		r.VerifyStatus != "failed" && r.VerifyStatus != "approval_required"
+	r.Passed = len(r.HardErrors) == 0 && len(r.BlockingDebt) == 0 && r.VerifyStatus != "failed"
 }
 
 type Receipt struct {
@@ -120,20 +110,13 @@ type Receipt struct {
 	Passed   bool         `json:"passed"`
 	Steps    []StepResult `json:"steps"`
 	LogRun   string       `json:"log_run,omitempty"`
-	Env      string       `json:"verify_env"`
 }
 
 func (r Report) Receipt(base string) *Receipt {
 	if !r.Passed || r.VerifyStatus != "passed" && r.VerifyStatus != "skipped" {
 		return nil
 	}
-	return &Receipt{r.TreeHash, base, r.PlanHash, true, cloneSteps(r.VerifySteps), r.LogRun, r.VerifyEnv}
-}
-
-type Check struct {
-	Name       string `json:"name"`
-	Status     string `json:"status"`
-	DurationMS *int64 `json:"duration_ms,omitempty"`
+	return &Receipt{r.TreeHash, base, r.PlanHash, true, cloneSteps(r.VerifySteps), r.LogRun}
 }
 
 type StepResult struct {

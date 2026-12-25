@@ -2,7 +2,6 @@ package manager
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -11,16 +10,14 @@ import (
 	"strings"
 
 	"cc-gateway/internal/gate"
-	"cc-gateway/internal/textutil"
 	"cc-gateway/internal/topology"
 	"cc-gateway/internal/worktree"
 )
 
 type VerifyOptions struct {
-	ForceRerun          bool
-	ExtraCommands       []string
-	Steps               []topology.VerifyStep
-	ApproveVerifyChange string
+	ForceRerun    bool
+	ExtraCommands []string
+	Steps         []topology.VerifyStep
 }
 
 func topologyOnlyChanges(changes []worktree.Change) bool {
@@ -29,36 +26,24 @@ func topologyOnlyChanges(changes []worktree.Change) bool {
 	})
 }
 
-func preparePlan(report *gate.Report, original, candidate *topology.Topology, ids []string, approval string) []topology.VerifyStep {
+func preparePlan(report *gate.Report, original, candidate *topology.Topology, ids []string) []topology.VerifyStep {
 	plan, err := original.ResolveTaskVerifyPlan(ids)
 	if len(report.TopologyErrors) == 0 {
 		next, nextErr := candidate.ResolveTaskVerifyPlan(ids)
-		report.VerifyChange = topology.VerifyPlansChanged(original, candidate) ||
+		report.VerifyPlanChanged = topology.VerifyPlansChanged(original, candidate) ||
 			nextErr == nil && (err != nil || gate.PlanHash(plan) != gate.PlanHash(next))
-		if report.VerifyChange {
+		if report.VerifyPlanChanged {
 			plan, err = next, nextErr
 			report.VerifySource = "candidate"
 		}
 	}
 	if err != nil {
-		report.HardErrors = append(report.HardErrors, textutil.Clip("Invalid verification plan: "+err.Error(), 512))
+		report.HardErrors = append(report.HardErrors, "Invalid verification plan: "+err.Error())
 		report.UpdateStatus()
 		return nil
 	}
-	if len(plan) > 0 && !report.VerifyChange {
+	if len(plan) > 0 && !report.VerifyPlanChanged {
 		report.VerifySource = "baseline"
-	}
-	if report.VerifyChange && len(report.HardErrors) == 0 && len(report.BlockingDebt) == 0 {
-		if approval == "" || approval != report.TreeHash {
-			report.VerifyStatus = "approval_required"
-			report.PlanHash = gate.PlanHash(plan)
-			for _, step := range plan {
-				report.VerifySteps = append(report.VerifySteps, gate.StepResult{Name: step.Name, Status: "pending"})
-			}
-			report.UpdateStatus()
-		} else {
-			report.VerifyApproved = true
-		}
 	}
 	return plan
 }
@@ -103,7 +88,7 @@ func (m *Manager) runGate(ctx context.Context, t *task, options VerifyOptions) (
 		report          gate.Report
 	)
 	if t.workspace != nil {
-		diff, report, tree, candidate, err = m.review(ctx, t)
+		diff, report, tree, candidate, err = m.review(ctx, t, true)
 		if err != nil {
 			return diff, report, nil, err
 		}
@@ -149,14 +134,7 @@ func (m *Manager) runGate(ctx context.Context, t *task, options VerifyOptions) (
 		tree = original
 	}
 	supplemental := options.Steps != nil || len(options.ExtraCommands) != 0
-	approval := options.ApproveVerifyChange
-	if supplemental {
-		approval = ""
-	}
-	plan := preparePlan(&report, tree, candidate, t.NodeIDs, approval)
-	if report.VerifyStatus == "approval_required" {
-		return diff, report, nil, nil
-	}
+	plan := preparePlan(&report, tree, candidate, t.NodeIDs)
 	if options.Steps != nil {
 		plan = options.Steps
 	}
@@ -168,7 +146,7 @@ func (m *Manager) runGate(ctx context.Context, t *task, options VerifyOptions) (
 		return diff, report, nil, err
 	}
 	var prior *gate.Receipt
-	if report.Passed && !report.VerifyChange && !options.ForceRerun &&
+	if report.Passed && !report.VerifyPlanChanged && !options.ForceRerun &&
 		!supplemental && topologyOnlyChanges(diff.Files) {
 		plan = nil
 	} else if !options.ForceRerun {
@@ -188,21 +166,12 @@ func (m *Manager) runGate(ctx context.Context, t *task, options VerifyOptions) (
 }
 
 func (m *Manager) runVerification(ctx context.Context, t *task, target taskTree, report gate.Report, plan []topology.VerifyStep, base string, prior *gate.Receipt) (gate.Report, error) {
-	report.SetStaticChecks()
-	if len(plan) > 0 && report.Passed {
-		if err := m.checkReviewTree(ctx, target, report.TreeHash); err != nil {
-			return report, err
-		}
-	}
 	report, err := gate.RunVerification(ctx, report, plan, target.root, filepath.Join(m.verifyLogs, t.ID),
 		base, prior, m.publishVerification(t))
 	report.UpdateVerificationWarnings(plan)
-	if err == nil && report.LogRun != "" && !report.Cached {
-		err = m.checkReviewTree(ctx, target, report.TreeHash)
-	}
 	if err != nil {
 		report.VerifyStatus = "failed"
-		report.VerifyError = textutil.Clip(err.Error(), 512)
+		report.VerifyError = err.Error()
 	}
 	report.UpdateStatus()
 	return report, err
@@ -235,6 +204,10 @@ func (m *Manager) checkTree(ctx context.Context, root string, links []string, wa
 	return nil
 }
 
+func validHex(s string, n int) bool {
+	return len(s) == n && strings.Trim(s, "0123456789abcdef") == ""
+}
+
 func (m *Manager) OpenVerifyLog(id, run string, step int) (*os.File, error) {
 	m.mu.Lock()
 	t, err := m.find(id)
@@ -252,25 +225,15 @@ func (m *Manager) OpenVerifyLog(id, run string, step int) (*os.File, error) {
 		}
 	}
 	m.mu.Unlock()
-	decoded, err := hex.DecodeString(run)
-	if err != nil || len(decoded) != 12 || step < 0 || step >= topology.MaxVerifySteps {
+	path := m.VerifyLogPath(id, run, step)
+	if path == "" {
 		return nil, os.ErrNotExist
 	}
-	taskID, err := hex.DecodeString(id)
-	if err != nil || len(taskID) != 8 {
-		return nil, os.ErrNotExist
-	}
-	root, err := os.OpenRoot(m.verifyLogs)
-	if err != nil {
-		return nil, err
-	}
-	defer root.Close()
-	return root.Open(gate.LogPath(filepath.Join(id, run), step))
+	return os.Open(path)
 }
 
 func (m *Manager) VerifyLogPath(id, run string, step int) string {
-	if len(id) != 16 || len(run) != 24 || step < 0 || step >= topology.MaxVerifySteps ||
-		strings.Trim(id+run, "0123456789abcdef") != "" {
+	if !validHex(id, 16) || !validHex(run, 24) || step < 0 || step >= topology.MaxVerifySteps {
 		return ""
 	}
 	name, _ := filepath.Abs(gate.LogPath(filepath.Join(m.verifyLogs, id, run), step))

@@ -58,19 +58,6 @@ type FileSource interface {
 type diskSource struct{ root *os.Root }
 
 func (src diskSource) ReadFile(name string) ([]byte, error) {
-	for end, char := range name {
-		if char != '/' {
-			continue
-		}
-		prefix := name[:end]
-		info, err := src.root.Lstat(prefix)
-		if err != nil {
-			return nil, err
-		}
-		if !info.IsDir() {
-			return nil, fmt.Errorf("%s contains a non-directory or symlink at %s", name, prefix)
-		}
-	}
 	return readIndexFile(src.root, name)
 }
 
@@ -87,6 +74,12 @@ func (src diskSource) ListDir(prefix string) ([]string, error) {
 		if err != nil {
 			return err
 		}
+		if name != prefix && strings.HasPrefix(entry.Name(), ".") {
+			if entry.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
 		if entry.IsDir() {
 			if name == DirJSONFile || IsDepsFile(name) || IsProbeFile(name) || IsShardFile(name) {
 				return fmt.Errorf("%s must be a regular file", name)
@@ -94,7 +87,10 @@ func (src diskSource) ListDir(prefix string) ([]string, error) {
 			return nil
 		}
 		if !entry.Type().IsRegular() {
-			return fmt.Errorf("%s must be a regular file without symlinks", name)
+			if IsFile(name) || IsProbeFile(name) || strings.HasPrefix(name, LeavesDir+"/") && entry.Type()&fs.ModeSymlink != 0 {
+				return fmt.Errorf("%s must be a regular file without symlinks", name)
+			}
+			return nil
 		}
 		files = append(files, name)
 		return nil
@@ -129,8 +125,6 @@ func snapshotTopology(src FileSource) (topologyDocuments, error) {
 			docs.shards = append(docs.shards, name)
 		case name == DirJSONFile || IsDepsFile(name):
 			names = append(names, name)
-		case name == LeavesDir || strings.HasPrefix(name, LeavesDir+"/"):
-			return docs, fmt.Errorf("unrecognized topology shard %s", name)
 		}
 	}
 	if len(docs.shards) > MaxShards {
@@ -196,8 +190,8 @@ func (docs topologyDocuments) assemble() (*Topology, error) {
 			return nil, err
 		}
 	}
-	if err := t.validateStructure(); err != nil {
-		return nil, err
+	if t.Nodes == nil {
+		return nil, errors.New("nodes must be an array")
 	}
 	// Group shards before modifying any skeleton slice.
 	skeleton := t.index()
@@ -213,9 +207,6 @@ func (docs topologyDocuments) assemble() (*Topology, error) {
 		}
 		if blank(shard.Parent) || skeleton[shard.Parent] == nil || shard.Nodes == nil {
 			return nil, fmt.Errorf("%s requires a skeleton parent and a nodes array (parent %q)", name, shard.Parent)
-		}
-		if err := (&Topology{Nodes: shard.Nodes}).Validate(); err != nil {
-			return nil, fmt.Errorf("%s: %w", name, err)
 		}
 		if err := t.recordSources(shard.Nodes, name); err != nil {
 			return nil, err

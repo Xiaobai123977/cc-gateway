@@ -206,12 +206,20 @@ func TestMCPTopologyToolAndWorkerCLI(t *testing.T) {
 		len(filtered.Coverage.Gaps) != 1 || filtered.Coverage.Gaps[0].Kind != "unowned_file" {
 		t.Fatalf("filtered coverage: %+v", filtered.Coverage)
 	}
+	// Cross-mode optional parameters are ignored instead of rejected.
 	for _, args := range []map[string]any{
-		{"workdir": dir, "mode": "coverage", "quadrant": "unknown"}, {}, {"workdir": dir, "task_id": "ignored"}, {"workdir": dir, "mode": "invalid"},
-		{"workdir": dir, "mode": "deps", "kind": "bogus"},
 		{"workdir": dir, "kind": "library"},
 		{"workdir": dir, "mode": "deps", "depth": 2},
 		{"workdir": dir, "mode": "deps", "path": "server.go"},
+	} {
+		out, err := client.CallTool(ctx, &sdk.CallToolParams{Name: "topology", Arguments: args})
+		if err != nil || out.IsError {
+			t.Fatalf("rejected cross-mode optional arguments %v: %+v, %v", args, out, err)
+		}
+	}
+	for _, args := range []map[string]any{
+		{"workdir": dir, "mode": "coverage", "quadrant": "unknown"}, {}, {"workdir": dir, "task_id": "ignored"}, {"workdir": dir, "mode": "invalid"},
+		{"workdir": dir, "mode": "deps", "kind": "bogus"},
 	} {
 		out, err := client.CallTool(ctx, &sdk.CallToolParams{Name: "topology", Arguments: args})
 		if err != nil || !out.IsError {

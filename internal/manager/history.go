@@ -32,7 +32,6 @@ type historyRecord struct {
 	Report         *gate.Report          `json:"gate_report,omitempty"`
 	Conflict       *worktree.MergeResult `json:"conflict,omitempty"`
 	Submission     *Submission           `json:"worker_submission,omitempty"`
-	Receipt        *gate.Receipt         `json:"receipt,omitempty"`
 	SubmittedTree  string                `json:"submitted_tree,omitempty"`
 }
 
@@ -94,7 +93,7 @@ func (m *Manager) replayHistory(f *os.File) error {
 			if len(t.NodeIDs) == 0 && t.NodeID != "" {
 				t.NodeIDs = []string{t.NodeID}
 			}
-			t.submission, t.receipt, t.submittedTree = record.Submission, record.Receipt, record.SubmittedTree
+			t.submission, t.submittedTree = record.Submission, record.SubmittedTree
 			if t.submittedTree == "" {
 				t.invalidateSubmission()
 			}
@@ -122,7 +121,7 @@ func (m *Manager) persist(t *task, event Event, saveSnapshot bool) {
 		record.PermissionMode, record.MaxTurns, record.SystemPrompt = t.permissionMode, t.maxTurns, t.systemPrompt
 		record.Model, record.ThoughtLevel, record.Mode, record.ConfigOptions = t.model, t.thoughtLevel, t.mode, maps.Clone(t.configOptions)
 		record.Workspace, record.Contract, record.Report, record.Conflict = t.workspace, t.contract, t.report, t.conflict
-		record.Submission, record.Receipt, record.SubmittedTree = t.submission, t.receipt, t.submittedTree
+		record.Submission, record.SubmittedTree = t.submission, t.submittedTree
 	}
 	if err := m.writeHistory(record); err != nil {
 		slog.Error("write history", "error", err)

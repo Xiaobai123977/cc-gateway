@@ -64,6 +64,13 @@ func TestGateCommand(t *testing.T) {
 		_ = child.Wait()
 		os.Exit(0)
 	}
+	if mode == "tempfile" {
+		if err := os.WriteFile("unignored-test-artifact.tmp", []byte("ok"), 0o600); err != nil {
+			os.Exit(3)
+		}
+		fmt.Println("test created temp file")
+		os.Exit(0)
+	}
 	counter, err := os.OpenFile(count, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		os.Exit(2)
@@ -78,7 +85,7 @@ func TestGateCommand(t *testing.T) {
 	os.Exit(0)
 }
 
-func TestFirstTopologyVerificationRequiresTreeApproval(t *testing.T) {
+func TestCandidateVerificationPlanRunsDirectlyWithReminder(t *testing.T) {
 	t.Parallel()
 	m, executor, ctx := fixture(t, "")
 	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
@@ -104,30 +111,12 @@ func TestFirstTopologyVerificationRequiresTreeApproval(t *testing.T) {
 	}
 	put(t, task.WorktreePath, topology.DirJSONFile, string(data))
 	report, submission, err := m.SubmitWorker(ctx, task.ID, run.req.WorkerToken)
-	if err != nil || submission == nil || submission.Submitted || report.VerifyStatus != "approval_required" || report.VerifySource != "candidate" {
+	if err != nil || submission == nil || !submission.Submitted || !report.VerifyPlanChanged || report.VerifyStatus != "passed" || report.VerifySource != "candidate" {
 		t.Fatalf("candidate submission: %+v, %+v, %v", report, submission, err)
 	}
 	doneRound(t, m, ctx, task, run)
-	if _, err := os.Stat(count); !os.IsNotExist(err) {
-		t.Fatalf("candidate ran at submission: %v", err)
-	}
-	rejected, err := m.Merge(ctx, task.ID, "", MergeOptions{})
-	if err != nil || rejected.Commit != "" {
-		t.Fatalf("unapproved merge: %+v, %v", rejected, err)
-	}
-	if wrong, err := m.Verify(ctx, task.ID, VerifyOptions{ApproveVerifyChange: "wrong"}); err != nil || wrong.VerifyStatus != "approval_required" {
-		t.Fatalf("wrong tree approval: %+v, %v", wrong, err)
-	}
-	verified, err := m.Verify(ctx, task.ID, VerifyOptions{ApproveVerifyChange: report.TreeHash})
-	if err != nil || verified.VerifyStatus != "passed" || verified.VerifySource != "candidate" {
-		t.Fatalf("approved candidate: %+v, %v", verified, err)
-	}
-	rejected, err = m.Merge(ctx, task.ID, "", MergeOptions{})
-	if err != nil || rejected.Status != "approval_required" {
-		t.Fatalf("verify receipt replaced explicit merge approval: %+v, %v", rejected, err)
-	}
-	merged, err := m.Merge(ctx, task.ID, "", MergeOptions{Cleanup: true, ApproveVerifyChange: report.TreeHash})
-	if err != nil || !merged.Cleaned || merged.ReusedVerify == nil {
+	merged, err := m.Merge(ctx, task.ID, "", MergeOptions{Cleanup: true})
+	if err != nil || merged.Status != "merged" || !merged.Cleaned || merged.ReusedVerify == nil || !merged.Gate.VerifyPlanChanged {
 		t.Fatalf("candidate merge: %+v, %v", merged, err)
 	}
 	if got, err := os.ReadFile(count); err != nil || string(got) != "run\n" {
@@ -135,7 +124,7 @@ func TestFirstTopologyVerificationRequiresTreeApproval(t *testing.T) {
 	}
 }
 
-func TestCandidateCannotReplaceBaselineVerification(t *testing.T) {
+func TestCandidateReplacingBaselineVerificationRunsCandidatePlan(t *testing.T) {
 	t.Parallel()
 	m, ctx, _, count, task := gateFixture(t, "baseline")
 	tree, err := topology.Load(task.WorktreePath)
@@ -151,27 +140,24 @@ func TestCandidateCannotReplaceBaselineVerification(t *testing.T) {
 	}
 	put(t, task.WorktreePath, topology.DirJSONFile, string(data))
 	report, err := m.Verify(ctx, task.ID, VerifyOptions{})
-	if err != nil || report.VerifyStatus != "approval_required" || report.VerifySource != "candidate" {
-		t.Fatalf("baseline verification: %+v, %v", report, err)
+	if err != nil || !report.Passed || !report.VerifyPlanChanged || report.VerifyStatus != "passed" || report.VerifySource != "candidate" {
+		t.Fatalf("candidate verification: %+v, %v", report, err)
 	}
-	for _, counter := range []string{count, candidateCount} {
-		if _, err := os.Stat(counter); !os.IsNotExist(err) {
-			t.Fatalf("checks ran despite pending policy approval: %s: %v", counter, err)
-		}
-	}
-	merged, err := m.Merge(ctx, task.ID, "", MergeOptions{ApproveVerifyChange: report.TreeHash})
-	if err != nil || merged.Status != "merged" || merged.Gate == nil ||
-		!merged.Gate.VerifyApproved || merged.Gate.VerifyStatus != "passed" {
-		t.Fatalf("approved topology-only policy change: %+v, %v", merged, err)
+	if _, err := os.Stat(count); !os.IsNotExist(err) {
+		t.Fatalf("baseline check ran instead of candidate: %v", err)
 	}
 	if got, err := os.ReadFile(candidateCount); err != nil || string(got) != "run\n" {
-		t.Fatalf("approved check runs: %q, %v", got, err)
+		t.Fatalf("candidate check runs: %q, %v", got, err)
+	}
+	merged, err := m.Merge(ctx, task.ID, "", MergeOptions{})
+	if err != nil || merged.Status != "merged" || merged.Gate == nil || !merged.Gate.VerifyPlanChanged || merged.Gate.VerifyStatus != "passed" {
+		t.Fatalf("topology-only policy change merge: %+v, %v", merged, err)
 	}
 }
 
-func TestDisablingInheritedVerificationRequiresTreeApproval(t *testing.T) {
+func TestDisablingInheritedVerificationSkipsOldSteps(t *testing.T) {
 	t.Parallel()
-	m, ctx, dir, counter, task := gateFixture(t, "count")
+	m, ctx, _, counter, task := gateFixture(t, "count")
 	tree, err := topology.Load(task.WorktreePath)
 	if err != nil {
 		t.Fatal(err)
@@ -183,30 +169,25 @@ func TestDisablingInheritedVerificationRequiresTreeApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	put(t, task.WorktreePath, topology.DirJSONFile, string(data))
-	before := gitTest(t, dir, "rev-parse", "HEAD")
-	pending, err := m.Verify(ctx, task.ID, VerifyOptions{})
-	if err != nil || pending.Passed || pending.VerifyStatus != "approval_required" || len(pending.VerifySteps) != 0 {
-		t.Fatalf("expected approval even with an empty plan: %+v, %v", pending, err)
+	report, err := m.Verify(ctx, task.ID, VerifyOptions{})
+	if err != nil || !report.Passed || !report.VerifyPlanChanged || len(report.VerifySteps) != 0 {
+		t.Fatalf("verify disabling inherited steps: %+v, %v", report, err)
 	}
-	rejected, err := m.Merge(ctx, task.ID, "", MergeOptions{})
-	if err != nil || rejected.Commit != "" || rejected.Gate == nil || rejected.Gate.VerifyStatus != "approval_required" ||
-		gitTest(t, dir, "rev-parse", "HEAD") != before {
-		t.Fatalf("merge bypassed approval: %+v, %v", rejected, err)
-	}
-	rejected, err = m.Merge(ctx, task.ID, "", MergeOptions{ApproveVerifyChange: before})
-	if err != nil || rejected.Status != "approval_required" || rejected.Gate.TreeHash != pending.TreeHash {
-		t.Fatalf("stale approval: %+v, %v", rejected, err)
-	}
-	approved, err := m.Verify(ctx, task.ID, VerifyOptions{ApproveVerifyChange: pending.TreeHash})
-	if err != nil || !approved.Passed || !approved.VerifyApproved {
-		t.Fatalf("tree approval: %+v, %v", approved, err)
-	}
-	merged, err := m.Merge(ctx, task.ID, "", MergeOptions{Cleanup: true, ApproveVerifyChange: pending.TreeHash})
-	if err != nil || merged.Status != "merged" {
-		t.Fatalf("approved merge: %+v, %v", merged, err)
+	merged, err := m.Merge(ctx, task.ID, "", MergeOptions{Cleanup: true})
+	if err != nil || merged.Status != "merged" || !merged.Gate.VerifyPlanChanged {
+		t.Fatalf("merge disabling inherited steps: %+v, %v", merged, err)
 	}
 	if _, err := os.Stat(counter); !os.IsNotExist(err) {
 		t.Fatalf("removed step ran: %v", err)
+	}
+}
+
+func TestVerificationIgnoresUnignoredTestTempFiles(t *testing.T) {
+	t.Parallel()
+	m, ctx, _, _, task := gateFixture(t, "tempfile")
+	report, err := m.Verify(ctx, task.ID, VerifyOptions{})
+	if err != nil || !report.Passed || report.VerifyStatus != "passed" {
+		t.Fatalf("passing test that created temp file failed verification: %+v, %v", report, err)
 	}
 }
 

@@ -6,9 +6,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
-func TestTopologyIndexCacheContentInvalidation(test *testing.T) {
+func TestTopologyIndexCacheMetadataInvalidation(test *testing.T) {
 	var cache IndexCache
 	root := test.TempDir()
 	if _, err := cache.Load(root); !errors.Is(err, ErrMissing) {
@@ -17,7 +18,7 @@ func TestTopologyIndexCacheContentInvalidation(test *testing.T) {
 	writeIndexTestFile(test, root, DirJSONFile, `{"nodes":[{"id":"alpha","name":"Alpha"}]}`)
 	first := loadIndexForTest(test, &cache, root)
 	if first.ByID["alpha"] == nil || loadIndexForTest(test, &cache, root+string(os.PathSeparator)+".") != first {
-		test.Fatal("unchanged contents should reuse the index")
+		test.Fatal("unchanged metadata should reuse the index")
 	}
 	filename := filepath.Join(root, DirJSONFile)
 	info, err := os.Stat(filename)
@@ -25,12 +26,13 @@ func TestTopologyIndexCacheContentInvalidation(test *testing.T) {
 		test.Fatal(err)
 	}
 	writeIndexTestFile(test, root, DirJSONFile, `{"nodes":[{"id":"bravo","name":"Bravo"}]}`)
-	if err := os.Chtimes(filename, info.ModTime(), info.ModTime()); err != nil {
+	nextTime := info.ModTime().Add(2 * time.Second)
+	if err := os.Chtimes(filename, nextTime, nextTime); err != nil {
 		test.Fatal(err)
 	}
 	second := loadIndexForTest(test, &cache, root)
 	if second == first || second.ByID["bravo"] == nil || second.ByID["alpha"] != nil {
-		test.Fatal("same-size edit with unchanged metadata did not invalidate the index")
+		test.Fatal("modTime change did not invalidate the index")
 	}
 	writeIndexTestFile(test, root, DirJSONFile, "")
 	if _, err := cache.Load(root); err == nil || errors.Is(err, ErrMissing) {

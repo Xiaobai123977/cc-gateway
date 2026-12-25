@@ -238,7 +238,7 @@ func TestLocalPRThroughMCP(t *testing.T) {
 	t.Setenv("CCG_MCP_TEST_DATA", dataDir)
 	step := topology.VerifyStep{Name: "shared check", Argv: []string{exe, "-test.run=^TestMCPVerifyCommand$"}}
 	tree := topology.Topology{Nodes: []topology.Node{
-		{ID: "alpha", Name: "Alpha", Summary: "Reads fixtures", Meta: map[string]any{"entry": true}, Description: strings.Repeat("Long description. ", 1100),
+		{ID: "alpha", Name: "Alpha", Summary: "Reads fixtures", Meta: map[string]any{"entry": true}, Description: strings.Repeat("Long description. ", 4000),
 			Anchors: []topology.Anchor{{Path: "alpha/a.go"}}, Verify: &topology.VerifySpec{Steps: []topology.VerifyStep{step}}},
 		{ID: "beta", Name: "Beta", Summary: "Writes fixtures", Meta: map[string]any{"entry": true},
 			Anchors: []topology.Anchor{{Path: "beta/b.go"}, {Path: "beta/extra*.md"}}, Verify: &topology.VerifySpec{Steps: []topology.VerifyStep{step}}},
@@ -307,7 +307,7 @@ func TestLocalPRThroughMCP(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
-	if req.WorkerToken == "" || req.WorkerID != start.ID || len(req.SystemPrompt) > 16<<10 ||
+	if req.WorkerToken == "" || req.WorkerID != start.ID || len(req.SystemPrompt) > 64<<10 ||
 		!strings.Contains(req.SystemPrompt, "alpha/a.go") || !strings.Contains(req.SystemPrompt, "beta/b.go") ||
 		strings.Contains(req.SystemPrompt, "Long description. ") || strings.Contains(req.SystemPrompt, exe) {
 		t.Fatalf("generated worker prompt length=%d", len(req.SystemPrompt))

@@ -26,7 +26,7 @@
 
 cc-gateway v2.0 将**导航**、**隔离执行**与**合入治理**彻底解耦为四个明确机制：
 
-1. **有界拓扑导航（不继承聊天历史）**：通过 `worker(node_ids=[...])` 绑定一个或多个模块节点。网关从任务基准版本提取对应子树、关联边、相邻节点、代码锚点、分片路径与继承的外部依赖作为导航提示。上下文超出 **16 KiB** 预算时逐步软裁剪，并在派发响应中返回 `context_warning`。
+1. **有界拓扑导航（不继承聊天历史）**：通过 `worker(node_ids=[...])` 绑定一个或多个模块节点。网关从任务基准版本提取对应子树、关联边、相邻节点、代码锚点、分片路径与继承的外部依赖作为导航提示。上下文超出 **64 KiB** 预算时逐步软裁剪，并在派发响应中返回 `context_warning`。
 2. **工作树内自由编辑（取消编辑 Hook 围栏）**：所有绑定节点或传 `isolate: true` 的任务都在独立分支（`cc-task/<task_id>`）和临时 Git Worktree 中运行。v2.0 移除了事前文件范围 Hook、`worker explain`、`dispositions` 与 `skip_verify`：子代理可在自己的工作树内自由跨模块重构，同时网关在 ACP 权限回调与协议提示中阻止递归调用 `cc-gateway` MCP。
 3. **子任务自检防火墙（`worker submit`）**：子代理在结束本轮前通过回环 CLI（`CC_GATEWAY_BIN`）运行 `worker submit`。网关自动执行拓扑校验、债务差值扫描、最新基准合并预检与声明测试；底层问题直接内联退回子代理原地修复，通过后才交差通知主 Agent。
 4. **单调防腐债务门禁与无锁 CAS 终审合入**：合入前在最终合并候选树（`T_final`）上强制校验两条客观不变量：
@@ -130,8 +130,8 @@ Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/Xiaobai123
 | `topology` | `workdir` 与 `task_id` 二选一（`mode="schema"` 两者皆可省略）；可选 `mode`（`shallow`、`node`、`lookup`、`coverage`、`deps`、`schema`）、`node_id`、`node_ids`（最多 16 个）、`depth`（根浅层默认 2，最大 3）、`path`、`line`、`symbol`、`query`、`quadrant`、`kind`、`limit`（默认 20，最大 50）、`offset`。 | 查询仓库或任务候选工作树：返回两级架构骨架、批量节点详情与实时源码行区间、文件/行号/符号归属反查、四象限债务分页、外部依赖过滤，或无仓库建图契约模板。 |
 | `worker` | 能力查询：传 `list_capabilities: true`（可选 `workdir`）。新建（省略 `task_id` 或传 `"new"`）：`workdir`、`prompt`，可选 `node_ids`（兼容 `node_id`）、`model`、`thought_level`、`mode`、`config_options`、`isolate`、`base_branch`、`symlink_paths`、`title`、`permission_mode`（默认 `bypassPermissions`）、`max_turns`、`system_prompt`。已有任务：传 `task_id` 与 `prompt` 续跑（支持覆盖 `model`/`thought_level`/`mode`/`config_options`），或传 `interrupt: true` 中断（可附带 `redirect_prompt` 立即纠偏续跑）。 | 查询当前 ACP 代理可用模型/思考强度/模式，或异步启动、续跑、中断、纠偏 ACP 子代理轮次。绑定 `node_ids` 自动启用 Git Worktree 隔离。同目录并发活跃任务返回 `concurrent_workdir_warning`（同节点返回 `concurrent_node_warning`），不阻断运行。 |
 | `wait` | `task_id` 或最多 32 个 `task_ids` 二选一；可选 `peek: true` 即时巡检。 | 最长阻塞 600 秒等待最早完成的轮次（每 18 秒发协议心跳）。默认 150 秒（`--cache-keepalive-sec`）返回精简 `keepalive`，客户端直接用返回的 `task_ids` 再次 `wait` 以刷新模型缓存。就绪轮次返回 `submitted`、`touched_modules`、有界 `diff_stat`（≤ 1 KiB，单列未跟踪文件）、`verify_status`、`tree_hash`、`resolved_debt_count`、`probe_updated` 与本轮 `Read` 工具去重数 `files_read`。 |
-| `verify` | `task_id`；可选 `force_rerun`、`extra_commands`、`verify_steps`、`approve_verify_change`。 | 校验任务树静态债务并执行验收步骤，返回 `debt_delta`、有界 `blocking_debt` 与 `warnings` 预览、`touched_modules`、`tree_hash` 及步骤日志路径。 |
-| `merge` | `task_id`；可选 `commit_message`、`approve_verify_change`、`cleanup`（默认 `true`）、`abandon`、`force`。 | 校验最终候选树（`T_final`）并原子推进基准分支，返回 `merge_commit`、最多 50 项首父 `files_changed` 和 `reused_verify`。传 `abandon: true` 清理非活跃任务（丢弃未合入改动需加 `force: true`）。 |
+| `verify` | `task_id`；可选 `force_rerun`、`extra_commands`、`verify_steps`。 | 校验任务树静态债务并执行验收步骤，返回 `debt_delta`、有界 `blocking_debt` 与 `warnings` 预览、`touched_modules`、`tree_hash`、`verify_plan_changed` 及步骤日志路径。 |
+| `merge` | `task_id`；可选 `commit_message`、`cleanup`（默认 `true`）、`abandon`、`force`。 | 校验最终候选树（`T_final`）并原子推进基准分支，返回 `merge_commit`、最多 50 项首父 `files_changed`、`verify_plan_changed` 和 `reused_verify`。传 `abandon: true` 清理非活跃任务（丢弃未合入改动需加 `force: true`）。 |
 
 ## 命令行参数与子任务 CLI
 
@@ -222,9 +222,9 @@ v2.0 统一为 `.cc-topology/` 纯 JSON 分片目录（已移除 YAML 和旧单�
 }
 ```
 
-- **继承与覆盖**：从目标节点向祖先和根节点收集步骤，同名步骤以离目标最近的定义为准；设置 `"inherit_root": false` 可阻断向上继承。支持 `workdir_rel`、`timeout_sec`（默认 60 秒，上限 300 秒）与 `required: false`（失败仅记告警）。
-- **验收策略变更审批**：修改声明的验收步骤或继承规则时，交差/验收/合入返回 `approval_required` 及当前候选树的 `tree_hash`。主 Agent 审查策略后，将该确切哈希传给 `verify` 或 `merge` 的 `approve_verify_change`。若合入前基准前进，需对新的最终候选树哈希再次批准。
-- **回执复用与无锁 CAS 发布**：基准、候选树、生效验收计划和工具链环境一致时，直接复用通过回执；若基准已前进，`merge` 在临时合并候选树（`T_final`）上于仓库锁外重跑债务检查和声明测试，发布前再次核对基准与任务树引用。完整日志保存在 `<data-dir>/verify-logs/`。
+- **继承与覆盖**：从目标节点向祖先和根节点收集步骤，同名步骤以离目标最近的定义为准；设置 `"inherit_root": false` 可阻断向上继承。支持 `workdir_rel`、`timeout_sec`（默认 60 秒，上限 3600 秒）与 `required: false`（失败仅记告警）。
+- **候选验收计划执行**：修改声明的验收步骤或继承规则时，直接执行候选树声明的验收计划，并在结果中返回非阻塞的 `verify_plan_changed: true` 提醒与实际执行的 `verify_steps`。
+- **回执复用与无锁 CAS 发布**：基准、候选树与生效验收计划一致时，直接复用通过回执；若基准已前进，`merge` 在临时合并候选树（`T_final`）上于仓库锁外重跑债务检查和声明测试，发布前再次核对基准与任务树引用。完整日志保存在 `<data-dir>/verify-logs/`。
 - **共享只读依赖（`symlink_paths`）**：可通过 `symlink_paths` 将 `node_modules` 等未跟踪依赖链接进 Worktree（自动从 Git 快照与差异中排除；Windows 需相应符号链接权限）。
 
 ## 内嵌三面板仪表盘

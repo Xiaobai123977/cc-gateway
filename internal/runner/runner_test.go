@@ -119,10 +119,14 @@ func TestACPProcess(t *testing.T) {
 			if err != nil || filepath.Base(dir) != "project" {
 				os.Exit(4)
 			}
+			sessionID := "sess-123"
+			if mode == "long-session" {
+				sessionID = "sess-" + strings.Repeat("a", 200)
+			}
 			write(map[string]any{
 				"jsonrpc": "2.0", "id": req.ID,
 				"result": map[string]any{
-					"sessionId": "sess-123",
+					"sessionId": sessionID,
 					"modes": map[string]any{
 						"currentModeId": currentMode,
 						"availableModes": []map[string]any{
@@ -281,6 +285,27 @@ func TestACPProcess(t *testing.T) {
 				write(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"stopReason": "end_turn"}})
 				continue
 			}
+			if mode == "long-session" {
+				write(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"stopReason": "end_turn"}})
+				continue
+			}
+			if mode == "max-turns-ignore" {
+				// Emit 2 assistant turns and ignore session/cancel to verify Grace+hardStop fallback.
+				for i := range 2 {
+					write(map[string]any{
+						"jsonrpc": "2.0", "method": "session/update",
+						"params": map[string]any{
+							"sessionId": "sess-123",
+							"update": map[string]any{
+								"sessionUpdate": "agent_message_chunk", "messageId": fmt.Sprintf("msg-%d", i),
+								"content": map[string]any{"type": "text", "text": fmt.Sprintf("turn %d", i)},
+							},
+						},
+					})
+				}
+				pendingPromptID = req.ID
+				continue
+			}
 			pendingPromptID = req.ID
 		case "session/cancel":
 			if mode == "interrupt" && len(pendingPromptID) > 0 {
@@ -437,6 +462,40 @@ func TestACPRunAndResumeAndInterrupt(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("long-session-id-not-clipped", func(t *testing.T) {
+		t.Setenv("CCG_TEST_ACP_MODE", "long-session")
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		var events []Event
+		acp := ACP{Grace: 400 * time.Millisecond}
+		if err := acp.run(ctx, exec.Command(exe, "-test.run=^TestACPProcess$"), Request{
+			Workdir: dir, Prompt: "hello",
+		}, func(event Event) { events = append(events, event) }); err != nil {
+			t.Fatalf("long-session failed: %v", err)
+		}
+		want := "sess-" + strings.Repeat("a", 200)
+		if len(events) == 0 || events[0].Kind != Session || events[0].SessionID != want {
+			t.Fatalf("session ID was clipped: got len=%d, want len=%d", len(events[0].SessionID), len(want))
+		}
+	})
+
+	t.Run("max-turns-hard-stops-ignoring-agent", func(t *testing.T) {
+		t.Setenv("CCG_TEST_ACP_MODE", "max-turns-ignore")
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		var events []Event
+		acp := ACP{Grace: 300 * time.Millisecond}
+		if err := acp.run(ctx, exec.Command(exe, "-test.run=^TestACPProcess$"), Request{
+			Workdir: dir, Prompt: "hello", MaxTurns: 1,
+		}, func(event Event) { events = append(events, event) }); err != nil {
+			t.Fatalf("max-turns run returned error: %v", err)
+		}
+		last := events[len(events)-1]
+		if last.Kind != Result || !last.Failed || !strings.Contains(last.Summary, "max_turns") {
+			t.Fatalf("unexpected max_turns result: %+v", last)
+		}
+	})
 
 	t.Run("probe", func(t *testing.T) {
 		t.Setenv("CCG_TEST_ACP_MODE", "normal")

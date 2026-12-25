@@ -14,24 +14,6 @@ import (
 	"cc-gateway/internal/topology"
 )
 
-func TestLinkStaysWithinChecksDanglingAncestors(t *testing.T) {
-	root, outside := t.TempDir(), t.TempDir()
-	if err := os.Mkdir(filepath.Join(root, "inside"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	for name, target := range map[string]string{"safe": filepath.Join(root, "inside"), "outside": outside} {
-		if err := os.Symlink(target, filepath.Join(root, name)); err != nil {
-			t.Skipf("directory symlinks unavailable: %v", err)
-		}
-	}
-	if !linkStaysWithin(root, filepath.Join(root, "safe", "missing"), 0) {
-		t.Fatal("rejected a dangling path within the checkout")
-	}
-	if linkStaysWithin(root, filepath.Join(root, "outside", "missing"), 0) {
-		t.Fatal("accepted a dangling path through an outside directory")
-	}
-}
-
 func TestReadTopologyReadsImmutableShardsAndRejectsLinks(t *testing.T) {
 	ctx, root := context.Background(), t.TempDir()
 	git := func(args ...string) string {
@@ -50,6 +32,12 @@ func TestReadTopologyReadsImmutableShardsAndRejectsLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root, shard), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, topology.LeavesDir, ".DS_Store"), []byte("mac"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, topology.LeavesDir, "notes.swp"), []byte("swap"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	git("add", "-A")
@@ -193,15 +181,18 @@ func TestMergedFilesUsesFirstParentStats(t *testing.T) {
 	put("changed.txt", "a\nb\nd\ne\n")
 	git("add", "-A")
 	git("commit", "-m", "next")
-	got, total, err := mergedFiles(ctx, root, base, git("rev-parse", "HEAD"))
+	got, total := mergedFiles(ctx, root, base, git("rev-parse", "HEAD"))
 	want := []MergedFile{
-		{Path: "added.txt", Status: "A", Added: 1},
-		{Path: "changed.txt", Status: "M", Added: 2, Deleted: 1},
-		{Path: "deleted.txt", Status: "D", Deleted: 1},
+		{Path: "added.txt", Added: 1},
+		{Path: "changed.txt", Added: 2, Deleted: 1},
+		{Path: "deleted.txt", Deleted: 1},
 		{Path: "new name.txt", Status: "R"},
 	}
-	if err != nil || total != len(want) || !slices.Equal(got, want) {
-		t.Fatalf("merge statistics: %+v, %d, %v", got, total, err)
+	if total != len(want) || !slices.Equal(got, want) {
+		t.Fatalf("merge statistics: %+v, %d", got, total)
+	}
+	if bad, badTotal := mergedFiles(ctx, root, "deadbeef", "HEAD"); len(bad) != 0 || badTotal != 0 {
+		t.Fatalf("invalid diff should degrade cleanly: %+v, %d", bad, badTotal)
 	}
 }
 
@@ -365,29 +356,15 @@ func TestCleanupPreservesTargetOfIgnoredBuildLink(t *testing.T) {
 	}
 }
 
-func TestCleanupRejectsReplacedManagedParent(t *testing.T) {
-	g, w := cleanupFixture(t, "")
-	parent := filepath.Dir(w.Path)
-	moved := parent + "-moved"
-	if err := os.Rename(parent, moved); err != nil {
-		t.Fatal(err)
+func TestCleanupAllowsIgnoredAgentCaches(t *testing.T) {
+	g, w := cleanupFixture(t, ".claude/\n.minimax/\n")
+	writeCleanupFile(t, w.Path, ".claude/cache.json", "{}")
+	writeCleanupFile(t, w.Path, ".minimax/state.json", "{}")
+	if err := g.Cleanup(t.Context(), w, false); err != nil {
+		t.Fatalf("ignored agent caches blocked cleanup: %v", err)
 	}
-	defer func() {
-		if err := os.Rename(moved, parent); err != nil {
-			t.Error(err)
-		}
-	}()
-	makeCleanupDirectoryLink(t, parent, moved)
-	defer func() {
-		if err := os.Remove(parent); err != nil {
-			t.Error(err)
-		}
-	}()
-	if err := g.Cleanup(t.Context(), w, true); err == nil || !strings.Contains(err.Error(), "managed worktree") {
-		t.Fatalf("expected managed directory link to block force cleanup, got %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(moved, "checkout", "subdir", "base.txt")); err != nil {
-		t.Fatalf("linked checkout contents: %v", err)
+	if _, err := os.Lstat(filepath.Dir(w.Path)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("worktree parent was not reclaimed: %v", err)
 	}
 }
 

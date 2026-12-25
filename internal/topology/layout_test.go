@@ -68,26 +68,29 @@ func TestDirectoryTopologyIndexAndContract(t *testing.T) {
 	layoutFile(t, root, a, `{"parent":"a","nodes":[{"id":"first","name":"First","code_anchors":[{"path":"a.go","symbols":["Helper1","Helper2","Helper3","Helper4","Helper5","Helper6","Helper7","Helper8","First"]}]}],"edges":[{"from":"first","to":"second","direction":"roundtrip"}]}`)
 	layoutFile(t, root, b, `{"parent":"b","nodes":[{"id":"other","name":"Other"}]}`)
 	layoutFile(t, root, nested, `{"parent":"a","nodes":[{"id":"second","name":"Second"}]}`)
+	layoutFile(t, root, LeavesDir+"/.DS_Store", "mac metadata")
+	layoutFile(t, root, LeavesDir+"/a.json.swp", "vim swap")
+	layoutFile(t, root, LeavesDir+"/README.md", "notes")
 	idx := loadIndexForTest(t, &cache, root)
 	tree := idx.Tree()
 	if idx.Stats().ShardCount != 3 || idx.Stats().Layout != "directory" || tree.SourceFile("first") != a ||
 		!slices.Equal(tree.SubtreeShards("a"), []string{a, nested}) || idx.ByID["a"].Children[1].ID != "second" {
 		t.Fatalf("unexpected topology: %+v", idx.Stats())
 	}
-	q, err := idx.Query(QueryOptions{Mode: "lookup", Symbol: "First"}, nil, nil, ProbeDocument{})
-	if err != nil || len(q.Matches) != 1 || q.Matches[0].SourceFile != a {
-		t.Fatalf("lookup: %+v, %v", q, err)
+	q := runIndexQuery(t, idx, QueryOptions{Mode: "lookup", Symbol: "First"}, nil, nil)
+	if len(q.Matches) != 1 || q.Matches[0].SourceFile != a {
+		t.Fatalf("lookup: %+v", q)
 	}
-	q, err = idx.Query(QueryOptions{Mode: "lookup", Query: "First"}, nil, nil, ProbeDocument{})
-	if err != nil || len(q.Matches) != 1 || q.Matches[0].Anchor == nil || len(q.Matches[0].Anchor.Symbols) == 0 || q.Matches[0].Anchor.Symbols[0] != "First" {
-		t.Fatalf("keyword lookup omitted the matching symbol: %+v, %v", q, err)
+	q = runIndexQuery(t, idx, QueryOptions{Mode: "lookup", Query: "First"}, nil, nil)
+	if len(q.Matches) != 1 || q.Matches[0].Anchor == nil || len(q.Matches[0].Anchor.Symbols) == 0 || q.Matches[0].Anchor.Symbols[0] != "First" {
+		t.Fatalf("keyword lookup omitted the matching symbol: %+v", q)
 	}
 	if loadIndexForTest(t, &cache, root) != idx {
 		t.Fatal("unchanged directory should hit cache")
 	}
-	projection, err := idx.Query(QueryOptions{NodeID: "a", Depth: 1}, nil, nil, ProbeDocument{})
-	if err != nil || len(projection.Edges) != 1 || projection.Edges[0].From != "first" || projection.Edges[0].To != "second" {
-		t.Fatalf("projection across shards: %+v, %v", projection, err)
+	projection := runIndexQuery(t, idx, QueryOptions{NodeID: "a", Depth: 1}, nil, nil)
+	if len(projection.Edges) != 1 || projection.Edges[0].From != "first" || projection.Edges[0].To != "second" {
+		t.Fatalf("projection across shards: %+v", projection)
 	}
 	contract, _, _, err := tree.BuildTaskContext([]string{"a"}, 64)
 	if err != nil || !slices.Equal(contract.TopologyShards, []string{a, nested}) ||

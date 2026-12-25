@@ -6,16 +6,13 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"unicode/utf8"
+
+	"cc-gateway/internal/textutil"
 )
 
 const (
-	MaxQueryBytes    = 32 << 10
-	maxQueryLimit    = 50
-	queryPayloadSize = MaxQueryBytes - 1024
-	queryEdgeBytes   = 7 << 10
-	queryAnchorBytes = 5 << 10
-	maxQueryNodeIDs  = 16
+	maxQueryLimit   = 50
+	maxQueryNodeIDs = 16
 )
 
 type QueryOptions struct {
@@ -44,17 +41,8 @@ func (opts QueryOptions) Normalized() (QueryOptions, error) {
 	if opts.Mode == "" {
 		opts.Mode = "shallow"
 	}
-	if opts.Depth == 0 {
-		opts.Depth = 1
-		if opts.Mode == "shallow" && opts.NodeID == "" {
-			opts.Depth = 2
-		}
-	}
 	if opts.Limit == 0 {
 		opts.Limit = 20
-	}
-	if opts.Depth < 1 || opts.Depth > 3 {
-		return QueryOptions{}, errors.New("depth must be between 1 and 3")
 	}
 	if opts.Limit < 1 || opts.Limit > maxQueryLimit {
 		return QueryOptions{}, errors.New("limit must be between 1 and 50")
@@ -62,83 +50,72 @@ func (opts QueryOptions) Normalized() (QueryOptions, error) {
 	if opts.Offset < 0 || opts.Line < 0 {
 		return QueryOptions{}, errors.New("offset and line must be non-negative")
 	}
-	if opts.NodeID != "" && blank(opts.NodeID) {
-		return QueryOptions{}, errors.New("node_id must not be blank")
-	}
-	if len(opts.NodeIDs) > 0 {
-		if opts.Mode != "node" {
-			return QueryOptions{}, errors.New("node_ids is only supported for node mode")
-		}
-		if len(opts.NodeIDs) > maxQueryNodeIDs {
-			return QueryOptions{}, errors.New("node_ids accepts at most 16 entries")
-		}
-		var ids []string
-		if opts.NodeID != "" {
-			ids = append(ids, opts.NodeID)
-		}
-		for _, id := range opts.NodeIDs {
-			if blank(id) {
-				return QueryOptions{}, errors.New("node_ids entries must not be blank")
-			}
-			if !slices.Contains(ids, id) {
-				ids = append(ids, id)
-			}
-		}
-		if len(ids) > maxQueryNodeIDs {
-			return QueryOptions{}, errors.New("node mode accepts at most 16 node IDs")
-		}
-		opts.NodeID, opts.NodeIDs = ids[0], nil
-		if len(ids) > 1 {
-			opts.NodeIDs = ids
-		}
-	}
-	if opts.Mode == "coverage" {
-		switch opts.Quadrant {
-		case "", "all":
-			opts.Quadrant = "all"
-		case "dead_unowned", "dead_owned", "unowned_active", "healthy":
-		default:
-			return QueryOptions{}, errors.New("invalid coverage quadrant")
-		}
-	} else if opts.Quadrant != "" {
-		return QueryOptions{}, errors.New("quadrant is only supported for coverage mode")
-	}
-	if opts.Mode != "deps" && opts.Kind != "" {
-		return QueryOptions{}, errors.New("kind is only supported for deps mode")
-	}
-	selectors := 0
-	for _, value := range []string{opts.Path, opts.Symbol, opts.Query} {
-		if value != "" {
-			selectors++
-		}
-	}
 	switch opts.Mode {
-	case "shallow", "node":
-		if opts.Mode == "node" && opts.NodeID == "" {
+	case "shallow":
+		if opts.NodeID != "" && blank(opts.NodeID) {
+			return QueryOptions{}, errors.New("node_id must not be blank")
+		}
+		opts.NodeID = strings.TrimSpace(opts.NodeID)
+		if opts.Depth == 0 {
+			opts.Depth = 1
+			if opts.NodeID == "" {
+				opts.Depth = 2
+			}
+		}
+		if opts.Depth < 1 || opts.Depth > 3 {
+			return QueryOptions{}, errors.New("depth must be between 1 and 3")
+		}
+		opts.NodeIDs, opts.Path, opts.Line, opts.Symbol, opts.Query, opts.Quadrant, opts.Kind = nil, "", 0, "", "", "", ""
+	case "node":
+		if opts.NodeID != "" && blank(opts.NodeID) {
+			return QueryOptions{}, errors.New("node_id must not be blank")
+		}
+		opts.NodeID = strings.TrimSpace(opts.NodeID)
+		if opts.Depth == 0 {
+			opts.Depth = 1
+		}
+		if opts.Depth < 1 || opts.Depth > 3 {
+			return QueryOptions{}, errors.New("depth must be between 1 and 3")
+		}
+		if len(opts.NodeIDs) > 0 {
+			if len(opts.NodeIDs) > maxQueryNodeIDs {
+				return QueryOptions{}, errors.New("node_ids accepts at most 16 entries")
+			}
+			var ids []string
+			if opts.NodeID != "" {
+				ids = append(ids, opts.NodeID)
+			}
+			for _, id := range opts.NodeIDs {
+				if blank(id) {
+					return QueryOptions{}, errors.New("node_ids entries must not be blank")
+				}
+				id = strings.TrimSpace(id)
+				if !slices.Contains(ids, id) {
+					ids = append(ids, id)
+				}
+			}
+			if len(ids) > maxQueryNodeIDs {
+				return QueryOptions{}, errors.New("node mode accepts at most 16 node IDs")
+			}
+			opts.NodeID, opts.NodeIDs = ids[0], nil
+			if len(ids) > 1 {
+				opts.NodeIDs = ids
+			}
+		}
+		if opts.NodeID == "" {
 			return QueryOptions{}, errors.New("node mode requires node_id or node_ids")
 		}
+		opts.Path, opts.Line, opts.Symbol, opts.Query, opts.Quadrant, opts.Kind = "", 0, "", "", "", ""
 	case "schema":
-		if opts.NodeID != "" || opts.Depth != 1 || opts.Offset != 0 {
-			return QueryOptions{}, errors.New("schema mode does not accept node_id, depth, or offset")
+		opts.NodeID, opts.NodeIDs, opts.Depth, opts.Path, opts.Line, opts.Symbol, opts.Query, opts.Quadrant, opts.Kind, opts.Offset =
+			"", nil, 1, "", 0, "", "", "", "", 0
+	case "lookup":
+		selectors := 0
+		for _, value := range []string{opts.Path, opts.Symbol, opts.Query} {
+			if value != "" {
+				selectors++
+			}
 		}
-	case "lookup", "coverage":
-		if opts.NodeID != "" || opts.Depth != 1 {
-			return QueryOptions{}, errors.New("node_id and depth are only supported for structural queries")
-		}
-	case "deps":
-		if opts.Depth != 1 {
-			return QueryOptions{}, errors.New("deps mode does not support depth")
-		}
-		if opts.Path != "" || opts.Symbol != "" || opts.Line != 0 {
-			return QueryOptions{}, errors.New("deps mode supports only node_id, kind, query, limit, and offset")
-		}
-		if opts.Kind != "" && !dependencyKinds[opts.Kind] {
-			return QueryOptions{}, errors.New("kind must be runtime, native_lib, library, cli, service, or env")
-		}
-	default:
-		return QueryOptions{}, errors.New("mode must be shallow, node, lookup, coverage, deps, or schema")
-	}
-	if opts.Mode == "lookup" {
 		if selectors != 1 || opts.Line > 0 && opts.Path == "" {
 			return QueryOptions{}, errors.New("lookup requires exactly one of path, symbol, or query; line requires path")
 		}
@@ -148,12 +125,30 @@ func (opts QueryOptions) Normalized() (QueryOptions, error) {
 		if len(opts.Query) > 512 {
 			return QueryOptions{}, errors.New("query must be at most 512 bytes")
 		}
-	} else if opts.Mode == "deps" {
+		opts.NodeID, opts.NodeIDs, opts.Depth, opts.Quadrant, opts.Kind = "", nil, 1, "", ""
+	case "coverage":
+		switch opts.Quadrant {
+		case "", "all":
+			opts.Quadrant = "all"
+		case "dead_unowned", "dead_owned", "unowned_active", "healthy":
+		default:
+			return QueryOptions{}, errors.New("invalid coverage quadrant")
+		}
+		opts.NodeID, opts.NodeIDs, opts.Depth, opts.Path, opts.Line, opts.Symbol, opts.Query, opts.Kind = "", nil, 1, "", 0, "", "", ""
+	case "deps":
+		if opts.NodeID != "" && blank(opts.NodeID) {
+			return QueryOptions{}, errors.New("node_id must not be blank")
+		}
+		opts.NodeID = strings.TrimSpace(opts.NodeID)
+		if opts.Kind != "" && !dependencyKinds[opts.Kind] {
+			return QueryOptions{}, errors.New("kind must be runtime, native_lib, library, cli, service, or env")
+		}
 		if len(opts.Query) > 512 {
 			return QueryOptions{}, errors.New("query must be at most 512 bytes")
 		}
-	} else if selectors != 0 || opts.Line != 0 {
-		return QueryOptions{}, errors.New("path, line, symbol, and query require lookup mode")
+		opts.NodeIDs, opts.Depth, opts.Path, opts.Line, opts.Symbol, opts.Quadrant = nil, 1, "", 0, "", ""
+	default:
+		return QueryOptions{}, errors.New("mode must be shallow, node, lookup, coverage, deps, or schema")
 	}
 	return opts, nil
 }
@@ -260,13 +255,13 @@ type QueryResult struct {
 	SourceUnavailable bool             `json:"source_unavailable,omitempty"`
 }
 
+// Query executes a normalized topology query against the index.
 func (idx *Index) Query(opts QueryOptions, occupied func(string) bool, load func(string) (*Source, error), probes ProbeDocument) (QueryResult, error) {
-	opts, err := opts.Normalized()
-	if err != nil {
-		return QueryResult{}, err
-	}
 	if opts.Mode == "schema" {
 		return QuerySchema(), nil
+	}
+	if opts.Mode == "coverage" {
+		return QueryResult{}, errors.New("coverage requires repository state; use the topology query manager")
 	}
 	if load != nil && (opts.Mode == "node" || opts.Mode == "lookup") {
 		type sourceResult struct {
@@ -289,37 +284,28 @@ func (idx *Index) Query(opts QueryOptions, occupied func(string) bool, load func
 		idx.queryMatches(&result, opts, occupied, load)
 		return result, nil
 	}
-	if opts.Mode == "coverage" {
-		return QueryResult{}, errors.New("coverage requires repository state; use the topology query manager")
-	}
 	parent := idx.position(opts.NodeID)
 	if opts.NodeID != "" && parent < 0 {
-		return QueryResult{}, fmt.Errorf("unknown node %q", clipQueryText(opts.NodeID, 256, nil))
+		return QueryResult{}, fmt.Errorf("unknown node %q", textutil.Clip(opts.NodeID, 256))
 	}
 	if opts.Mode == "deps" {
 		idx.queryDependencies(&result, opts)
 		return result, nil
 	}
-	budget := queryBudget(queryPayloadSize)
 	if len(opts.NodeIDs) > 1 {
 		ordinals := make([]int, 0, len(opts.NodeIDs))
 		for _, id := range opts.NodeIDs {
 			ordinal := idx.position(id)
 			if ordinal < 0 {
-				return QueryResult{}, fmt.Errorf("unknown node %q", clipQueryText(id, 256, nil))
+				return QueryResult{}, fmt.Errorf("unknown node %q", textutil.Clip(id, 256))
 			}
 			ordinals = append(ordinals, ordinal)
 		}
 		first := min(opts.Offset, len(ordinals))
+		last := first + min(opts.Limit, len(ordinals)-first)
 		result.Total = len(ordinals)
-		for _, ordinal := range ordinals[first:] {
-			if len(result.NodeDetails) == opts.Limit {
-				break
-			}
+		for _, ordinal := range ordinals[first:last] {
 			detail := idx.queryNode(ordinal, opts.Limit, occupied, load, probes)
-			if !budget.take(detail) {
-				break
-			}
 			result.NodeDetails = append(result.NodeDetails, *detail)
 			result.Truncated = result.Truncated || detail.Truncated
 		}
@@ -336,15 +322,15 @@ func (idx *Index) Query(opts QueryOptions, occupied func(string) bool, load func
 		} else if parent >= 0 || opts.Depth != 1 {
 			projection, capped = idx.projectEdges(parent, opts.Depth, opts.Limit)
 		}
-		result.Edges = queryList(projection, opts.Limit, queryEdgeBytes, &result.EdgesTruncated, func(edge indexProjectedEdge, truncated *bool) QueryEdge {
-			return idx.compactProjectedEdge(edge, truncated)
-		})
-		result.EdgesTruncated = result.EdgesTruncated || capped
+		count := min(opts.Limit, len(projection))
+		result.Edges = make([]QueryEdge, 0, count)
+		for _, edge := range projection[:count] {
+			result.Edges = append(result.Edges, idx.compactProjectedEdge(edge))
+		}
+		result.EdgesTruncated = capped || count < len(projection)
 		result.Truncated = result.EdgesTruncated
-		budget.take(result.Edges)
 	} else {
 		result.Node = idx.queryNode(parent, opts.Limit, occupied, load, probes)
-		budget.take(result.Node)
 		result.Truncated = result.Node.Truncated
 	}
 	levels := idx.visibleLevels(parent, opts.Depth)
@@ -370,11 +356,7 @@ page:
 			if len(result.Nodes) == opts.Limit {
 				break page
 			}
-			row := idx.summary(ordinal, occupied, &result.Truncated)
-			if !budget.take(row) {
-				break page
-			}
-			result.Nodes = append(result.Nodes, row)
+			result.Nodes = append(result.Nodes, idx.summary(ordinal, occupied))
 		}
 		offset = 0
 	}
@@ -401,9 +383,11 @@ func (idx *Index) queryDependencies(result *QueryResult, opts QueryOptions) {
 	result.Total = len(filtered)
 	source := idx.depsSource()
 	start := min(opts.Offset, len(filtered))
-	result.Dependencies = queryList(filtered[start:], opts.Limit, queryPayloadSize, &result.Truncated, func(dep Dependency, truncated *bool) DependencyView {
-		return idx.compactDependencyView(dep, source, truncated)
-	})
+	end := start + min(opts.Limit, len(filtered)-start)
+	result.Dependencies = make([]DependencyView, 0, end-start)
+	for _, dep := range filtered[start:end] {
+		result.Dependencies = append(result.Dependencies, idx.compactDependencyView(dep, source))
+	}
 	result.finishPage(len(result.Dependencies))
 }
 
@@ -421,49 +405,28 @@ func dependencyMatches(dep Dependency, keyword string) bool {
 	return false
 }
 
-func (idx *Index) compactDependencyView(dep Dependency, source string, truncated *bool) DependencyView {
-	view := DependencyView{Dependency: compactDependency(dep, truncated), SourceFile: source}
-	budget := queryBudget(4 << 10)
+func (idx *Index) compactDependencyView(dep Dependency, source string) DependencyView {
+	view := DependencyView{Dependency: compactDependency(dep), SourceFile: source}
 	seen := make(map[string]bool, len(dep.Consumers))
 	for _, consumer := range dep.Consumers {
 		if seen[consumer] {
 			continue
 		}
 		seen[consumer] = true
-		if len(view.ConsumerNodes) == 16 {
-			*truncated = true
-			break
-		}
 		ref := externalRef(consumer)
 		if node := idx.ByID[consumer]; node != nil {
-			ref = NodeRef{
-				ID: clipQueryText(node.ID, 256, truncated), Name: clipQueryText(node.Name, 128, truncated),
-				Kind: clipQueryText(node.Kind, 64, truncated),
-			}
-		}
-		if !budget.take(ref) {
-			*truncated = true
-			break
+			ref = NodeRef{ID: node.ID, Name: node.Name, Kind: node.Kind}
 		}
 		view.ConsumerNodes = append(view.ConsumerNodes, ref)
 	}
 	return view
 }
 
-func compactDependency(dep Dependency, truncated *bool) Dependency {
-	out := Dependency{
-		ID: clipQueryText(dep.ID, 256, truncated), Kind: clipQueryText(dep.Kind, 64, truncated),
-		Name: clipQueryText(dep.Name, 256, truncated), Version: clipQueryText(dep.Version, 128, truncated),
-		Phase: clipQueryText(dep.Phase, 64, truncated), Optional: dep.Optional,
-		Manifest: clipQueryText(dep.Manifest, 512, truncated), Probeability: clipQueryText(dep.Probeability, 64, truncated),
-		Note: clipQueryText(dep.Note, 512, truncated),
-	}
-	out.Platforms = queryList(dep.Platforms, 8, 256, truncated, func(platform string, truncated *bool) string {
-		return clipQueryText(platform, 32, truncated)
-	})
-	out.Consumers = queryList(dep.Consumers, 16, 1<<10, truncated, func(consumer string, truncated *bool) string {
-		return clipQueryText(consumer, 256, truncated)
-	})
+func compactDependency(dep Dependency) Dependency {
+	out := dep
+	out.Note = textutil.Clip(dep.Note, 512)
+	out.Platforms = slices.Clone(dep.Platforms)
+	out.Consumers = slices.Clone(dep.Consumers)
 	return out
 }
 
@@ -486,14 +449,17 @@ func (idx *Index) queryMatches(result *QueryResult, opts QueryOptions, occupied 
 	case opts.Line > 0:
 		kind = "line"
 	}
-	result.Matches = queryList(hits[min(opts.Offset, len(hits)):], opts.Limit, queryPayloadSize, &result.Truncated, func(hit indexHit, truncated *bool) LookupMatch {
+	start := min(opts.Offset, len(hits))
+	end := start + min(opts.Limit, len(hits)-start)
+	result.Matches = make([]LookupMatch, 0, end-start)
+	for _, hit := range hits[start:end] {
 		match := LookupMatch{
-			Node: idx.summary(hit.ordinal, occupied, truncated), Ancestors: idx.compactAncestors(hit.ordinal, truncated),
+			Node: idx.summary(hit.ordinal, occupied), Ancestors: idx.compactAncestors(hit.ordinal),
 			MatchKind: kind, MatchedLines: hit.span,
 		}
 		match.SourceFile = match.Node.SourceFile
 		if hit.anchor != nil {
-			anchor := compactQueryAnchor(*hit.anchor, hit.symbol, hit.path, load, truncated)
+			anchor := compactQueryAnchor(*hit.anchor, hit.symbol, hit.path, load)
 			match.Anchor = &anchor
 			if hit.symbol != "" && match.MatchedLines == [2]int{} && len(anchor.SymbolLocations) != 0 {
 				location := anchor.SymbolLocations[0]
@@ -502,8 +468,8 @@ func (idx *Index) queryMatches(result *QueryResult, opts QueryOptions, occupied 
 				}
 			}
 		}
-		return match
-	})
+		result.Matches = append(result.Matches, match)
+	}
 	result.finishPage(len(result.Matches))
 }
 
@@ -511,14 +477,28 @@ func (idx *Index) queryNode(ordinal, limit int, occupied func(string) bool, load
 	entry := idx.nodes[ordinal]
 	node := entry.node
 	detail := &QueryNode{}
-	detail.NodeSummary = idx.summary(ordinal, occupied, &detail.Truncated)
-	detail.Ancestors = idx.compactAncestors(ordinal, &detail.Truncated)
-	detail.Constraints = queryList(node.Constraints, limit, 1<<10, &detail.Truncated, func(text string, truncated *bool) string {
-		return clipQueryText(text, 256, truncated)
-	})
-	detail.Anchors = queryList(node.Anchors, limit, queryAnchorBytes, &detail.Truncated, func(anchor Anchor, truncated *bool) QueryAnchor {
-		return compactQueryAnchor(anchor, "", "", load, truncated)
-	})
+	detail.NodeSummary = idx.summary(ordinal, occupied)
+	detail.Ancestors = idx.compactAncestors(ordinal)
+	if len(node.Constraints) > 0 {
+		count := min(limit, len(node.Constraints))
+		detail.Constraints = make([]string, 0, count)
+		for _, text := range node.Constraints[:count] {
+			detail.Constraints = append(detail.Constraints, textutil.Clip(text, 512))
+		}
+		if count < len(node.Constraints) {
+			detail.Truncated = true
+		}
+	}
+	if len(node.Anchors) > 0 {
+		count := min(limit, len(node.Anchors))
+		detail.Anchors = make([]QueryAnchor, 0, count)
+		for _, anchor := range node.Anchors[:count] {
+			detail.Anchors = append(detail.Anchors, compactQueryAnchor(anchor, "", "", load))
+		}
+		if count < len(node.Anchors) {
+			detail.Truncated = true
+		}
+	}
 	detail.Verify = compactQueryVerify(node.Verify, limit, &detail.Truncated)
 	if plan, err := idx.tree.ResolveTaskVerifyPlan([]string{node.ID}); err == nil && len(plan) > 0 {
 		detail.VerifyInherited = true
@@ -537,63 +517,52 @@ func (idx *Index) queryNode(ordinal, limit int, occupied func(string) bool, load
 	}
 	probe := probes.Nodes[node.ID]
 	if probe.Valid() {
-		detail.Probe = &ProbeSpec{Status: probe.Status, Note: clipQueryText(probe.Note, 256, &detail.Truncated)}
+		detail.Probe = &ProbeSpec{Status: probe.Status, Note: textutil.Clip(probe.Note, 256)}
 	}
 	detail.RelatedEdges = make([]QueryEdge, 0)
-	budget := queryBudget(queryEdgeBytes)
 	idx.visitEdges(ordinal, entry.end, func(number int) bool {
 		if len(detail.RelatedEdges) < limit {
-			edge := compactQueryEdge(idx.tree.Edges[number], number, &detail.RelatedEdgesTruncated)
-			if budget.take(edge) {
-				detail.RelatedEdges = append(detail.RelatedEdges, edge)
-				return true
-			}
+			detail.RelatedEdges = append(detail.RelatedEdges, compactQueryEdge(idx.tree.Edges[number], number))
+			return true
 		}
 		detail.RelatedEdgesTruncated = true
 		return false
 	})
-	detail.Dependencies = queryList(idx.SubtreeDeps(node.ID), limit, 4<<10, &detail.DependenciesTruncated, func(dep Dependency, truncated *bool) NodeDependency {
-		direct := slices.ContainsFunc(dep.Consumers, func(consumer string) bool {
-			pos := idx.position(consumer)
-			return pos >= ordinal && pos < entry.end
-		})
-		return NodeDependency{Dependency: compactDependency(dep, truncated), Inherited: !direct}
-	})
-	detail.Truncated = detail.Truncated || detail.RelatedEdgesTruncated || detail.DependenciesTruncated
-	budget = queryBudget(queryPayloadSize)
-	if !budget.take(detail) {
-		detail.Shards, detail.SourceFile, detail.Summary = nil, "", ""
-		detail.Truncated = true
+	deps := idx.SubtreeDeps(node.ID)
+	depCount := min(limit, len(deps))
+	if depCount > 0 {
+		detail.Dependencies = make([]NodeDependency, 0, depCount)
+		for _, dep := range deps[:depCount] {
+			direct := slices.ContainsFunc(dep.Consumers, func(consumer string) bool {
+				pos := idx.position(consumer)
+				return pos >= ordinal && pos < entry.end
+			})
+			detail.Dependencies = append(detail.Dependencies, NodeDependency{Dependency: compactDependency(dep), Inherited: !direct})
+		}
 	}
+	if depCount < len(deps) {
+		detail.DependenciesTruncated = true
+	}
+	detail.Truncated = detail.Truncated || detail.RelatedEdgesTruncated || detail.DependenciesTruncated
 	return detail
 }
 
-func (idx *Index) summary(ordinal int, occupied func(string) bool, truncated *bool) NodeSummary {
+func (idx *Index) summary(ordinal int, occupied func(string) bool) NodeSummary {
 	entry := idx.nodes[ordinal]
 	node := entry.node
 	return NodeSummary{
 		SourceFile: idx.tree.SourceFile(node.ID), Shards: idx.nodeShards(node.ID),
-		ID: clipQueryText(node.ID, 256, truncated), Name: clipQueryText(node.Name, 128, truncated),
-		Kind: clipQueryText(node.Kind, 64, truncated), Summary: clipQueryText(node.Summary, 512, truncated),
+		ID: node.ID, Name: node.Name, Kind: node.Kind, Summary: textutil.Clip(node.Summary, 512),
 		HasChildren: len(node.Children) > 0, ChildCount: len(node.Children), LeafCount: entry.leaves,
 		AnchorCount: entry.anchors, Occupied: occupied != nil && occupied(node.ID),
 	}
 }
 
-func (idx *Index) compactAncestors(ordinal int, truncated *bool) []NodeRef {
+func (idx *Index) compactAncestors(ordinal int) []NodeRef {
 	refs := make([]NodeRef, 0, idx.nodes[ordinal].depth-1)
-	budget := queryBudget(4 << 10)
 	for parent := idx.nodes[ordinal].parent; parent >= 0; parent = idx.nodes[parent].parent {
 		node := idx.nodes[parent].node
-		ref := NodeRef{
-			ID: clipQueryText(node.ID, 256, truncated), Name: clipQueryText(node.Name, 128, truncated),
-			Kind: clipQueryText(node.Kind, 64, truncated),
-		}
-		if !budget.take(ref) {
-			*truncated = true
-			break
-		}
-		refs = append(refs, ref)
+		refs = append(refs, NodeRef{ID: node.ID, Name: node.Name, Kind: node.Kind})
 	}
 	slices.Reverse(refs)
 	return refs
@@ -617,10 +586,8 @@ func (idx *Index) depsSource() string {
 	return ""
 }
 
-func compactQueryAnchor(anchor Anchor, preferred, sourcePath string, load func(string) (*Source, error), truncated *bool) QueryAnchor {
-	out := QueryAnchor{Anchor: Anchor{Path: clipQueryText(anchor.Path, 512, truncated), Note: clipQueryText(anchor.Note, 96, truncated)}}
-	budget := queryBudget(queryAnchorBytes - 96)
-	budget.take(out)
+func compactQueryAnchor(anchor Anchor, preferred, sourcePath string, load func(string) (*Source, error)) QueryAnchor {
+	out := QueryAnchor{Anchor: Anchor{Path: anchor.Path, Note: textutil.Clip(anchor.Note, 512)}}
 	if sourcePath == "" && !strings.ContainsAny(anchor.Path, "*?") && ValidateRelative(anchor.Path) {
 		sourcePath = anchor.Path
 	}
@@ -628,31 +595,20 @@ func compactQueryAnchor(anchor Anchor, preferred, sourcePath string, load func(s
 	if len(anchor.Symbols) > 0 && sourcePath != "" && load != nil {
 		source, _ = load(sourcePath)
 	}
-	addSymbol := func(name string) bool {
-		label := clipQueryText(name, 128, truncated)
-		if len(out.Symbols) == 8 || !budget.take(label) {
-			*truncated = true
-			return false
-		}
-		out.Symbols = append(out.Symbols, label)
+	addSymbol := func(name string) {
+		out.Symbols = append(out.Symbols, name)
 		if source != nil {
 			for _, span := range source.SymbolSpans(name) {
-				location := SymbolLocation{Symbol: label, StartLine: span[0], EndLine: span[1]}
-				if !budget.take(location) {
-					*truncated = true
-					break
-				}
-				out.SymbolLocations = append(out.SymbolLocations, location)
+				out.SymbolLocations = append(out.SymbolLocations, SymbolLocation{Symbol: name, StartLine: span[0], EndLine: span[1]})
 			}
 		}
-		return true
 	}
 	if preferred != "" {
 		addSymbol(preferred)
 	}
 	for _, name := range anchor.Symbols {
-		if name != preferred && !addSymbol(name) {
-			break
+		if name != preferred {
+			addSymbol(name)
 		}
 	}
 	return out
@@ -663,22 +619,9 @@ func compactQueryVerify(spec *VerifySpec, limit int, truncated *bool) *VerifySpe
 		return nil
 	}
 	out := &VerifySpec{InheritRoot: cloneQueryPointer(spec.InheritRoot), Steps: []VerifyStep{}}
-	budget := queryBudget(2 << 10)
 	count := min(limit, MaxVerifySteps, len(spec.Steps))
 	*truncated = *truncated || count < len(spec.Steps)
 	for _, step := range spec.Steps[:count] {
-		length := len(step.Name) + len(step.Command) + len(step.WorkdirRel)
-		if len(step.Argv) > 64 {
-			*truncated = true
-			continue
-		}
-		for _, arg := range step.Argv {
-			length += len(arg)
-		}
-		if length > int(budget) || !budget.take(step) {
-			*truncated = true
-			continue
-		}
 		step.Argv = slices.Clone(step.Argv)
 		step.TimeoutSec, step.Required = cloneQueryPointer(step.TimeoutSec), cloneQueryPointer(step.Required)
 		out.Steps = append(out.Steps, step)
@@ -694,103 +637,25 @@ func cloneQueryPointer[Value any](pointer *Value) *Value {
 	return &value
 }
 
-func compactQueryEdge(raw Edge, number int, truncated *bool) QueryEdge {
-	from, to := clipQueryText(raw.From, 256, truncated), clipQueryText(raw.To, 256, truncated)
-	layer, direction := clipQueryText(queryEdgeLayer(raw), 64, truncated), clipQueryText(queryEdgeDirection(raw), 64, truncated)
+func compactQueryEdge(raw Edge, number int) QueryEdge {
+	layer, direction := queryEdgeLayer(raw), queryEdgeDirection(raw)
 	id := raw.ID
 	if id == "" {
-		id = fmt.Sprintf("%s->%s@%s#%d", from, to, layer, number)
+		id = fmt.Sprintf("%s->%s@%s#%d", raw.From, raw.To, layer, number)
 	}
 	return QueryEdge{
-		ID: clipQueryText(id, 192, truncated), From: from, To: to, Layer: layer, Direction: direction, Count: 1,
-		Label: clipQueryText(raw.Label, 128, truncated), Response: clipQueryText(raw.Response, 128, truncated),
+		ID: id, From: raw.From, To: raw.To, Layer: layer, Direction: direction, Count: 1,
+		Label: textutil.Clip(raw.Label, 128), Response: textutil.Clip(raw.Response, 128),
 	}
 }
 
-func (idx *Index) compactProjectedEdge(projected indexProjectedEdge, truncated *bool) QueryEdge {
+func (idx *Index) compactProjectedEdge(projected indexProjectedEdge) QueryEdge {
 	if !projected.rolledUp {
-		return compactQueryEdge(idx.tree.Edges[projected.edge], projected.edge, truncated)
+		return compactQueryEdge(idx.tree.Edges[projected.edge], projected.edge)
 	}
 	key := projected.key
-	from, to := clipQueryText(key[0], 256, truncated), clipQueryText(key[1], 256, truncated)
-	layer, direction := clipQueryText(key[2], 64, truncated), clipQueryText(key[3], 64, truncated)
 	return QueryEdge{
-		ID: fmt.Sprintf("group:%d", projected.edge), From: from, To: to, Layer: layer, Direction: direction,
+		ID: fmt.Sprintf("group:%d", projected.edge), From: key[0], To: key[1], Layer: key[2], Direction: key[3],
 		Count: projected.count, RolledUp: true,
 	}
-}
-
-type queryBudget int
-
-func (budget *queryBudget) take(value any) bool {
-	var size int
-	switch item := value.(type) {
-	case string:
-		size = queryStringSize(item)
-	case [2]int:
-		size = 2*20 + 3 // Two signed 64-bit integers, brackets and comma.
-	default:
-		data, err := json.Marshal(value)
-		if err != nil {
-			return false
-		}
-		size = len(data)
-	}
-	if size+1 > int(*budget) {
-		return false
-	}
-	*budget -= queryBudget(size + 1)
-	return true
-}
-
-func queryStringSize(text string) int {
-	size := len(text) + 2
-	for offset, char := range text {
-		switch char {
-		case '"', '\\', '\b', '\f', '\n', '\r', '\t':
-			size++
-		case '<', '>', '&':
-			size += 5
-		case '\u2028', '\u2029':
-			size += 3
-		case utf8.RuneError:
-			if _, width := utf8.DecodeRuneInString(text[offset:]); width == 1 {
-				size += 5
-			}
-		default:
-			if char < ' ' {
-				size += 5
-			}
-		}
-	}
-	return size
-}
-
-func queryList[Input, Output any](items []Input, limit, size int, truncated *bool, pack func(Input, *bool) Output) []Output {
-	maxItems := min(limit, len(items))
-	out := make([]Output, 0, maxItems)
-	budget := queryBudget(size)
-	for _, item := range items[:maxItems] {
-		value := pack(item, truncated)
-		if !budget.take(value) {
-			break
-		}
-		out = append(out, value)
-	}
-	*truncated = *truncated || len(out) < len(items)
-	return out
-}
-
-func clipQueryText(text string, limit int, truncated *bool) string {
-	if len(text) <= limit {
-		return text
-	}
-	if truncated != nil {
-		*truncated = true
-	}
-	end := limit - len("...")
-	for end > 0 && !utf8.RuneStart(text[end]) {
-		end--
-	}
-	return text[:end] + "..."
 }

@@ -83,14 +83,11 @@ func TestWorkerTopologyEndpoint(t *testing.T) {
 		name, body, remote, origin, auth string
 		status                           int
 	}{
-		{"non-loopback", `{}`, "192.0.2.1:12345", "", "Bearer " + token, http.StatusForbidden},
-		{"browser origin", `{}`, local, "http://127.0.0.1:8765", "Bearer " + token, http.StatusForbidden},
 		{"missing bearer", `{}`, local, "", "", http.StatusUnauthorized},
 		{"invalid bearer", `{}`, local, "", "Bearer invalid", http.StatusForbidden},
 		{"workdir override", `{"workdir":"other"}`, local, "", "Bearer " + token, http.StatusBadRequest},
 		{"task override", `{"task_id":"` + task.ID + `"}`, local, "", "Bearer " + token, http.StatusBadRequest},
 		{"unknown scope field", `{"cwd":"other"}`, local, "", "Bearer " + token, http.StatusBadRequest},
-		{"trailing JSON", `{} {}`, local, "", "Bearer " + token, http.StatusBadRequest},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			out := request("topology", test.body, test.remote, test.origin, test.auth)

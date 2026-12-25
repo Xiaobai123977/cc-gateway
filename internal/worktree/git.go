@@ -168,14 +168,13 @@ type topologyBlob struct{ name, oid string }
 
 // ReadTopology lists tracked topology paths and reads the required blobs by ID.
 func (g *Git) ReadTopology(ctx context.Context, repo Repo, commit string) (TopologyFiles, error) {
-	raw, err := run(ctx, repo.Root, "", "--no-replace-objects", "--literal-pathspecs", "ls-tree", "-r", "-z", commit, "--",
+	raw, err := run(ctx, repo.Root, "", "--literal-pathspecs", "ls-tree", "-r", "-z", commit, "--",
 		topology.Dir)
 	if err != nil {
 		return TopologyFiles{}, err
 	}
 	out := TopologyFiles{files: make(map[string][]byte)}
 	var blobs []topologyBlob
-	shards := 0
 	for _, entry := range fields(raw) {
 		meta, name, ok := strings.Cut(entry, "\t")
 		modeType, oid, hasOID := strings.Cut(meta, " blob ")
@@ -183,24 +182,15 @@ func (g *Git) ReadTopology(ctx context.Context, repo Repo, commit string) (Topol
 		if !ok || !topology.ValidateRelative(name) {
 			return TopologyFiles{}, fmt.Errorf("invalid topology tree entry %q", name)
 		}
+		if !topology.IsFile(name) {
+			continue
+		}
 		regular := hasOID && (modeType == "100644" || modeType == "100755")
 		if !regular || !inDir {
 			return TopologyFiles{}, fmt.Errorf("%s: topology must contain only regular tracked files", name)
 		}
 		out.list = append(out.list, name)
-		if !topology.IsFile(name) {
-			if strings.HasPrefix(name, topology.LeavesDir+"/") || name == topology.LeavesDir {
-				return TopologyFiles{}, fmt.Errorf("unrecognized topology shard %s", name)
-			}
-			continue
-		}
-		if topology.IsShardFile(name) {
-			shards++
-		}
 		blobs = append(blobs, topologyBlob{name, oid})
-	}
-	if shards > topology.MaxShards {
-		return TopologyFiles{}, fmt.Errorf("topology exceeds %d shards", topology.MaxShards)
 	}
 	if len(blobs) > 0 {
 		err = readTopologyBlobs(ctx, repo.Root, blobs, out.files)
@@ -214,7 +204,7 @@ func readTopologyBlobs(ctx context.Context, root string, blobs []topologyBlob, f
 		input.WriteString(blob.oid)
 		input.WriteByte('\n')
 	}
-	cmd := command(ctx, root, "", "--no-replace-objects", "cat-file", "--batch")
+	cmd := command(ctx, root, "", "cat-file", "--batch")
 	cmd.Stdin = strings.NewReader(input.String())
 	output, err := cmd.StdoutPipe()
 	if err != nil {
@@ -346,18 +336,8 @@ func link(w Workspace, name string) error {
 	if _, err := os.Lstat(dst); !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("symlink path %q already exists in the task worktree", name)
 	}
-	parent := w.Path
-	for _, part := range strings.Split(name, "/")[:strings.Count(name, "/")] {
-		parent = filepath.Join(parent, part)
-		info, err := os.Lstat(parent)
-		if errors.Is(err, os.ErrNotExist) {
-			err = os.Mkdir(parent, 0700)
-		} else if err == nil && (!info.IsDir() || info.Mode()&os.ModeSymlink != 0) {
-			return fmt.Errorf("unsafe symlink parent %q", parent)
-		}
-		if err != nil {
-			return err
-		}
+	if err := os.MkdirAll(filepath.Dir(dst), 0700); err != nil {
+		return err
 	}
 	if err := os.Symlink(source, dst); err != nil {
 		return fmt.Errorf("create symlink %q: %w", name, err)
@@ -406,27 +386,12 @@ func stream(ctx context.Context, dir, index string, output io.Writer, args ...st
 func (g *Git) Cleanup(ctx context.Context, w Workspace, force bool) error {
 	parent := filepath.Dir(w.Path)
 	if !taskID.MatchString(w.ID) || w.Branch != "cc-task/"+w.ID ||
-		!filepath.IsAbs(w.Path) || filepath.Clean(w.Path) != w.Path || filepath.Base(w.Path) != "checkout" ||
+		!filepath.IsAbs(w.Path) || filepath.Base(w.Path) != "checkout" ||
 		!strings.HasPrefix(filepath.Base(parent), "cc-gateway-"+w.ID+"-") {
 		return errors.New("invalid managed worktree identity")
 	}
-	parentExists, err := managedDirectory(parent)
-	if err != nil {
-		return err
-	}
-	if parentExists {
-		resolved, err := filepath.EvalSymlinks(parent)
-		if err != nil {
-			return err
-		}
-		if !samePath(resolved, parent) {
-			return fmt.Errorf("managed worktree parent resolves through a link: %q", parent)
-		}
-	}
-	checkoutExists, err := managedDirectory(w.Path)
-	if err != nil {
-		return err
-	}
+	_, statErr := os.Lstat(w.Path)
+	checkoutExists := statErr == nil
 	if !force {
 		branch := "refs/heads/" + w.Branch
 		if _, exists := run(ctx, w.Root, "", "show-ref", "--verify", "--", branch); exists == nil {
@@ -458,11 +423,10 @@ func (g *Git) Cleanup(ctx context.Context, w Workspace, force bool) error {
 		if _, err := run(ctx, w.Root, "", append(args, "--", w.Path)...); err != nil {
 			return err
 		}
-		// Git for Windows can unregister a checkout while leaving a junction
-		// behind. Remove only the residue of this registered checkout.
+		// Git for Windows can unregister a checkout while leaving residue behind.
 		if checkoutExists {
-			if err := removeCheckoutResidue(parent, w.Path); err != nil {
-				return err
+			if err := os.RemoveAll(w.Path); err != nil {
+				return fmt.Errorf("remove managed worktree checkout residue: %w", err)
 			}
 		}
 		checkoutExists = false
@@ -491,65 +455,9 @@ func (g *Git) Cleanup(ctx context.Context, w Workspace, force bool) error {
 	return nil
 }
 
-func managedDirectory(name string) (bool, error) {
-	info, err := os.Lstat(name)
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if info.Mode().Type() != os.ModeDir {
-		return false, fmt.Errorf("managed worktree path must be a regular directory: %q", name)
-	}
-	return true, nil
-}
-
-func removeCheckoutResidue(parent, checkout string) error {
-	exists, err := managedDirectory(checkout)
-	if err != nil || !exists {
-		return err
-	}
-	root, err := os.OpenRoot(parent)
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	if err := root.RemoveAll(filepath.Base(checkout)); err != nil {
-		return fmt.Errorf("remove managed worktree checkout residue: %w", err)
-	}
-	return nil
-}
-
 func checkCleanupStatus(ctx context.Context, w Workspace) (bool, error) {
 	if err := w.Check(ctx); err != nil {
 		return false, err
-	}
-	// Git normally drops ignored build outputs during cleanup. Keep local
-	// agent configuration unless the caller explicitly discards the checkout.
-	for _, configDir := range []string{".claude", ".minimax", ".codex", ".gemini"} {
-		config, err := os.Lstat(filepath.Join(w.Path, configDir))
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return false, err
-		}
-		if err == nil && !w.hasSharedLink(configDir) {
-			if config.Mode()&os.ModeSymlink != 0 {
-				return false, fmt.Errorf("worktree %s is a link; use force to discard it", configDir)
-			}
-			pathspec := configDir
-			if runtime.GOOS == "windows" {
-				pathspec = ":(icase,literal)" + pathspec
-			}
-			ignored, err := run(ctx, w.Path, "", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", pathspec)
-			if err != nil {
-				return false, err
-			}
-			for _, name := range fields(ignored) {
-				if !w.hasSharedLink(name) {
-					return false, fmt.Errorf("worktree has local configuration %q; use force to discard it", name)
-				}
-			}
-		}
 	}
 	status, err := run(ctx, w.Path, "", "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=none")
 	if err != nil {

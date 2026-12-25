@@ -25,7 +25,7 @@ const querySchema = `{
   "edge":{"fields":"from,to:ID|external,id?,label?,response?,description?,meta?:object","layer":"string?=default","direction":["oneway","roundtrip"]},
   "anchor":"path:relative glob,symbols?:string[],note?",
   "verify":"steps:step[] (max 24),inherit_root?:bool=true",
-  "step":"name,command xor argv:string[],workdir_rel?:repo-relative,timeout_sec?:1..300=60,required?:bool=true",
+  "step":"name,command xor argv:string[],workdir_rel?:repo-relative,timeout_sec?:1..3600=60,required?:bool=true",
   "dependency":{"fields":"id,name,kind,version?,note?,phase?,probeability?,platforms?:string[],optional?:bool,manifest?:path,consumers?:ID[]","kind":["runtime","native_lib","library","cli","service","env"],"phase":["runtime","build","dev","both"],"probeability":["local","platform_only","external_required","mock_only"]},
   "probe":{"status":["probed","unprobeable"],"note":"nonblank"},
   "coverage":{

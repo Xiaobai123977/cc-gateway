@@ -147,7 +147,7 @@ func ValidateVerifySteps(steps []VerifyStep) error {
 		if blank(s.Name) || len(s.Name) > 160 || strings.ContainsAny(s.Name, "\x00\r\n") {
 			return fmt.Errorf("%s requires a nonempty single-line name of at most 160 bytes", prefix)
 		}
-		if (s.Command != "") == (s.Argv != nil) || s.Command != "" && (blank(s.Command) || strings.ContainsAny(s.Command, "\x00\r\n")) {
+		if (s.Command != "") == (s.Argv != nil) || s.Command != "" && (blank(s.Command) || strings.ContainsRune(s.Command, 0)) {
 			return fmt.Errorf("%s requires exactly one valid command or argv", prefix)
 		}
 		if s.Argv != nil {
@@ -163,8 +163,8 @@ func ValidateVerifySteps(steps []VerifyStep) error {
 		if s.WorkdirRel != "" && s.WorkdirRel != "." && !ValidateRelative(s.WorkdirRel) {
 			return fmt.Errorf("%s workdir_rel must stay within the workspace", prefix)
 		}
-		if n := s.Timeout(); n < 1 || n > 300 {
-			return fmt.Errorf("%s timeout_sec must be between 1 and 300", prefix)
+		if n := s.Timeout(); n < 1 || n > 3600 {
+			return fmt.Errorf("%s timeout_sec must be between 1 and 3600", prefix)
 		}
 	}
 	return nil

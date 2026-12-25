@@ -30,7 +30,7 @@ func serve(ctx context.Context, options serviceOptions) error {
 	if err != nil {
 		return err
 	}
-	listener, err := listenGateway(requested)
+	listener, err := net.ListenTCP("tcp", requested)
 	if err != nil {
 		return err
 	}
@@ -102,17 +102,4 @@ func serve(ctx context.Context, options serviceOptions) error {
 		err = errors.Join(err, serveErr)
 	}
 	return err
-}
-
-func listenGateway(addr *net.TCPAddr) (*net.TCPListener, error) {
-	if addr.IP == nil || addr.IP.IsUnspecified() || addr.IP.IsLoopback() {
-		return net.ListenTCP("tcp", addr)
-	}
-	// A wildcard socket can receive both the selected address and loopback
-	// on one port. localRequests checks the actual destination of each request.
-	network := "tcp6"
-	if addr.IP.To4() != nil {
-		network = "tcp4"
-	}
-	return net.ListenTCP(network, &net.TCPAddr{Port: addr.Port})
 }

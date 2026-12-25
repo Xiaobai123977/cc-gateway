@@ -12,12 +12,11 @@ import (
 )
 
 type mergeArgs struct {
-	ID                  string `json:"task_id"`
-	Message             string `json:"commit_message,omitempty"`
-	ApproveVerifyChange string `json:"approve_verify_change,omitempty" jsonschema:"Authorize a verification policy change on the exact tree_hash returned by the gate."`
-	Cleanup             *bool  `json:"cleanup,omitempty"`
-	Abandon             bool   `json:"abandon,omitempty"`
-	Force               bool   `json:"force,omitempty"`
+	ID      string `json:"task_id"`
+	Message string `json:"commit_message,omitempty"`
+	Cleanup *bool  `json:"cleanup,omitempty"`
+	Abandon bool   `json:"abandon,omitempty"`
+	Force   bool   `json:"force,omitempty"`
 }
 
 type warning struct {
@@ -30,7 +29,7 @@ type warning struct {
 
 type mergeResult struct {
 	TreeHash              string                 `json:"tree_hash,omitempty"`
-	VerifyChange          bool                   `json:"verify_change_approval_required,omitempty"`
+	VerifyPlanChanged     bool                   `json:"verify_plan_changed,omitempty"`
 	Steps                 []verifyStep           `json:"verify_steps,omitempty"`
 	DebtDelta             gate.DebtDelta         `json:"debt_delta"`
 	BlockingDebt          []gate.DebtEntry       `json:"blocking_debt,omitempty"`
@@ -60,11 +59,10 @@ type reusedVerify struct {
 }
 
 type verifyArgs struct {
-	ID                  string                `json:"task_id"`
-	ForceRerun          bool                  `json:"force_rerun,omitempty"`
-	ExtraCommands       []string              `json:"extra_commands,omitempty"`
-	Steps               []topology.VerifyStep `json:"verify_steps,omitempty"`
-	ApproveVerifyChange string                `json:"approve_verify_change,omitempty" jsonschema:"After inspecting the changed candidate verification policy, pass the exact tree_hash to authorize it."`
+	ID            string                `json:"task_id"`
+	ForceRerun    bool                  `json:"force_rerun,omitempty"`
+	ExtraCommands []string              `json:"extra_commands,omitempty"`
+	Steps         []topology.VerifyStep `json:"verify_steps,omitempty"`
 }
 
 type verifyStep struct {
@@ -75,20 +73,20 @@ type verifyStep struct {
 }
 
 type verifyResult struct {
-	VerifyChange     bool             `json:"verify_change_approval_required,omitempty"`
-	DebtDelta        gate.DebtDelta   `json:"debt_delta"`
-	BlockingDebt     []gate.DebtEntry `json:"blocking_debt,omitempty"`
-	TouchedModules   []string         `json:"touched_modules,omitempty"`
-	ID               string           `json:"task_id"`
-	TreeHash         string           `json:"tree_hash"`
-	PlanHash         string           `json:"plan_hash"`
-	Cached           bool             `json:"cached"`
-	VerifyStatus     string           `json:"verify_status"`
-	VerifySource     string           `json:"verify_source,omitempty"`
-	OpenWarningCount int              `json:"open_warning_count"`
-	HardErrors       []string         `json:"hard_errors"`
-	Warnings         []warning        `json:"warnings"`
-	Steps            []verifyStep     `json:"verify_steps"`
+	VerifyPlanChanged bool             `json:"verify_plan_changed,omitempty"`
+	DebtDelta         gate.DebtDelta   `json:"debt_delta"`
+	BlockingDebt      []gate.DebtEntry `json:"blocking_debt,omitempty"`
+	TouchedModules    []string         `json:"touched_modules,omitempty"`
+	ID                string           `json:"task_id"`
+	TreeHash          string           `json:"tree_hash"`
+	PlanHash          string           `json:"plan_hash"`
+	Cached            bool             `json:"cached"`
+	VerifyStatus      string           `json:"verify_status"`
+	VerifySource      string           `json:"verify_source,omitempty"`
+	OpenWarningCount  int              `json:"open_warning_count"`
+	HardErrors        []string         `json:"hard_errors"`
+	Warnings          []warning        `json:"warnings"`
+	Steps             []verifyStep     `json:"verify_steps"`
 }
 
 func warningsForMCP(items []gate.Warning) []warning {
@@ -106,11 +104,10 @@ func warningsForMCP(items []gate.Warning) []warning {
 
 func registerReview(s *sdk.Server, tasks *manager.Manager) {
 	add(s, "verify", "cc-gateway: Verify a task tree and report blocking findings and step results.", func(ctx context.Context, _ *sdk.CallToolRequest, args verifyArgs) (verifyResult, error) {
-		r, err := tasks.Verify(ctx, args.ID, manager.VerifyOptions{ForceRerun: args.ForceRerun, ExtraCommands: args.ExtraCommands, Steps: args.Steps,
-			ApproveVerifyChange: args.ApproveVerifyChange})
+		r, err := tasks.Verify(ctx, args.ID, manager.VerifyOptions{ForceRerun: args.ForceRerun, ExtraCommands: args.ExtraCommands, Steps: args.Steps})
 		out := verifyResult{ID: args.ID, TreeHash: r.TreeHash, PlanHash: r.PlanHash, Cached: r.Cached, VerifyStatus: r.VerifyStatus,
 			DebtDelta: r.DebtDelta, BlockingDebt: debtPreview(r.BlockingDebt), TouchedModules: r.TouchedModules,
-			VerifySource: r.VerifySource, VerifyChange: r.VerifyChange && !r.VerifyApproved,
+			VerifySource: r.VerifySource, VerifyPlanChanged: r.VerifyPlanChanged,
 			OpenWarningCount: r.OpenWarningCount,
 			HardErrors:       append([]string{}, r.HardErrors...), Warnings: warningsForMCP(r.Warnings)}
 		out.Steps = verificationSteps(tasks, args.ID, r)
@@ -121,15 +118,14 @@ func registerReview(s *sdk.Server, tasks *manager.Manager) {
 			err := tasks.Cleanup(ctx, args.ID, args.Force)
 			return mergeResult{Status: "abandoned", Cleaned: err == nil}, err
 		}
-		r, err := tasks.Merge(ctx, args.ID, args.Message, manager.MergeOptions{Cleanup: args.Cleanup == nil || *args.Cleanup,
-			ApproveVerifyChange: args.ApproveVerifyChange})
+		r, err := tasks.Merge(ctx, args.ID, args.Message, manager.MergeOptions{Cleanup: args.Cleanup == nil || *args.Cleanup})
 		out := mergeResult{Status: r.Status, Commit: r.Commit, Cleaned: r.Cleaned, CleanupError: textutil.Clip(r.CleanupError, 512),
 			HardErrors: r.HardErrors, OpenWarnings: warningsForMCP(r.OpenWarnings)}
 		if r.Gate != nil {
 			out.OpenWarningCount = r.Gate.OpenWarningCount
 			out.DebtDelta, out.BlockingDebt, out.TouchedModules = r.Gate.DebtDelta, debtPreview(r.Gate.BlockingDebt), r.Gate.TouchedModules
 			out.VerifyStatus, out.TreeHash = r.Gate.VerifyStatus, r.Gate.TreeHash
-			out.VerifyChange = r.Gate.VerifyChange && !r.Gate.VerifyApproved
+			out.VerifyPlanChanged = r.Gate.VerifyPlanChanged
 			out.Steps = verificationSteps(tasks, args.ID, *r.Gate)
 		}
 		if r.Status == "merged" {

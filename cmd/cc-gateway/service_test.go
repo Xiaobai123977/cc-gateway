@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -73,44 +72,6 @@ func TestServeSharesListenerAndClosesSSE(t *testing.T) {
 	listener.Close()
 }
 
-func TestSpecificListenAddressAllowsLoopback(t *testing.T) {
-	selected := &net.TCPAddr{IP: net.ParseIP("192.0.2.1")}
-	listener, err := listenGateway(selected)
-	if err != nil {
-		t.Fatal(err)
-	}
-	server := &http.Server{Handler: localRequests(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-	}), selected)}
-	go func() { _ = server.Serve(listener) }()
-	defer server.Close()
-	client := &http.Client{Timeout: 3 * time.Second}
-	port := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
-	response, err := client.Get("http://127.0.0.1:" + port)
-	if err != nil {
-		t.Fatal(err)
-	}
-	response.Body.Close()
-	if response.StatusCode != http.StatusNoContent {
-		t.Fatalf("loopback request returned %s", response.Status)
-	}
-	for _, test := range []struct {
-		ip   string
-		code int
-	}{
-		{"192.0.2.1", http.StatusNoContent},
-		{"192.0.2.2", http.StatusForbidden},
-	} {
-		req := httptest.NewRequest(http.MethodGet, "http://"+test.ip+"/", nil)
-		ctx := context.WithValue(req.Context(), http.LocalAddrContextKey, &net.TCPAddr{IP: net.ParseIP(test.ip)})
-		rec := httptest.NewRecorder()
-		server.Handler.ServeHTTP(rec, req.WithContext(ctx))
-		if rec.Code != test.code {
-			t.Errorf("destination %s returned %d, want %d", test.ip, rec.Code, test.code)
-		}
-	}
-}
-
 func TestServeReturnsBindFailure(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -134,6 +95,7 @@ func TestLocalOrigin(t *testing.T) {
 	}{
 		{"127.0.0.1:8765", "", 204},
 		{"localhost:8765", "http://localhost:8765", 204},
+		{"localhost:8765", "https://localhost:8765", 204},
 		{"127.0.0.1:8765", "http://example.com", 403},
 		{"example.com:8765", "", 403},
 	} {

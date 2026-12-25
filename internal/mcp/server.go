@@ -277,7 +277,7 @@ func add[In, Out any](s *sdk.Server, name, description string, invoke func(conte
 	sdk.AddTool(s, &sdk.Tool{Name: name, Description: description}, func(ctx context.Context, req *sdk.CallToolRequest, in In) (*sdk.CallToolResult, any, error) {
 		out, err := invoke(ctx, req, in)
 		if err != nil {
-			data, _ := json.Marshal(map[string]string{"error": textutil.Clip(err.Error(), 512)})
+			data, _ := json.Marshal(map[string]string{"error": textutil.Clip(err.Error(), 2048)})
 			return &sdk.CallToolResult{IsError: true, StructuredContent: json.RawMessage(data),
 				Content: []sdk.Content{&sdk.TextContent{Text: string(data)}}}, nil, nil
 		}
