@@ -74,7 +74,7 @@ func fixture(t *testing.T, history string) (*Manager, mockRunner, context.Contex
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	t.Cleanup(cancel)
 	executor := make(mockRunner, 8)
-	m, err := New(executor, history, "")
+	m, err := New(executor, history)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -462,7 +462,7 @@ func (stressRunner) Run(ctx context.Context, req runner.Request, emit func(runne
 
 func TestManagerConcurrentStressAndAsyncHistory(t *testing.T) {
 	historyPath := filepath.Join(t.TempDir(), "stress.jsonl")
-	m, err := New(stressRunner{}, historyPath, "")
+	m, err := New(stressRunner{}, historyPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -536,7 +536,7 @@ func TestManagerConcurrentStressAndAsyncHistory(t *testing.T) {
 	readerWG.Wait()
 	m.Close()
 
-	reopened, err := New(stressRunner{}, historyPath, "")
+	reopened, err := New(stressRunner{}, historyPath)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -29,18 +29,14 @@
           "path": "internal/runner/process_unix.go",
           "symbols": [
             "resolveCommand",
-            "configureProcess",
-            "softStop",
-            "hardStop"
+            "softStop"
           ]
         },
         {
           "path": "internal/runner/process_windows.go",
           "symbols": [
             "resolveCommand",
-            "configureProcess",
-            "softStop",
-            "hardStop"
+            "softStop"
           ]
         }
       ]
@@ -72,11 +68,11 @@
       "label": "解析代理命令并管理进程退出"
     },
     {
-      "from": "acp-runner-process",
+      "from": "acp-runner-client",
       "to": "subprocess-process-tree",
       "layer": "control",
       "direction": "roundtrip",
-      "label": "配置平台子进程窗口"
+      "label": "通过 Job Object / 进程组启动并终止 ACP 子进程树"
     }
   ]
 }

@@ -9,8 +9,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-
-	"cc-gateway/internal/subprocess"
 )
 
 var npmShimPattern = regexp.MustCompile(`"%_prog%"\s+"%dp0%\\([^"]+)"\s+%\*`)
@@ -60,10 +58,4 @@ func resolveNPMShim(cmdPath string) (string, string, bool) {
 	return nodeExe, script, true
 }
 
-func configureProcess(cmd *exec.Cmd) { subprocess.HideWindow(cmd) }
-func softStop(*exec.Cmd)             {}
-func hardStop(cmd *exec.Cmd) {
-	if cmd != nil && cmd.Process != nil {
-		_ = cmd.Process.Kill()
-	}
-}
+func softStop(*exec.Cmd) {}

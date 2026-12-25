@@ -37,7 +37,7 @@ func TestDashboardTopologyAndCoverage(t *testing.T) {
 	write("orphan.go", "package fixture\n\nfunc Orphan() {}\n")
 	write("orphan2.go", "package fixture\n\nfunc Orphan2() {}\n")
 	write("notes.txt", "unowned\n")
-	tasks, err := manager.New(nil, "", "")
+	tasks, err := manager.New(nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}

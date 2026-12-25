@@ -13,7 +13,7 @@ import (
 )
 
 func TestServeSharesListenerAndClosesSSE(t *testing.T) {
-	options := serviceOptions{addr: "0.0.0.0:0", dataDir: t.TempDir(), openDashboard: true}
+	options := serviceOptions{addr: "0.0.0.0:0", openDashboard: true}
 	opened := make(chan string, 1)
 	previous := openBrowser
 	openBrowser = func(address string) error {
@@ -80,7 +80,7 @@ func TestServeReturnsBindFailure(t *testing.T) {
 	defer listener.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	if err := serve(ctx, serviceOptions{addr: listener.Addr().String(), dataDir: t.TempDir()}); err == nil {
+	if err := serve(ctx, serviceOptions{addr: listener.Addr().String()}); err == nil {
 		t.Fatal("gateway started on an occupied port")
 	}
 }

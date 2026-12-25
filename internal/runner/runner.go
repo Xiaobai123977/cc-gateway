@@ -7,14 +7,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"cc-gateway/internal/subprocess"
 )
 
 const DefaultCommand = "mcode acp"
@@ -27,7 +29,6 @@ type Request struct {
 	Mode           string
 	Model          string
 	ThoughtLevel   string
-	ConfigOptions  map[string]string
 	MaxTurns       int
 	SystemPrompt   string
 	WorkerURL      string
@@ -128,6 +129,43 @@ func (a ACP) Run(ctx context.Context, req Request, emit func(Event)) error {
 	return a.run(ctx, cmd, req, emit)
 }
 
+var probeCacheTTL = 60 * time.Second
+
+const probeCacheMaxEntries = 64
+
+type probeCacheKey struct {
+	command string
+	workdir string
+}
+
+type probeCacheEntry struct {
+	caps    Capabilities
+	expires time.Time
+}
+
+type probeCall struct {
+	done    chan struct{}
+	cancel  context.CancelFunc
+	waiters int
+	caps    Capabilities
+	err     error
+}
+
+var probeCache = struct {
+	mu       sync.Mutex
+	entries  map[probeCacheKey]probeCacheEntry
+	inflight map[probeCacheKey]*probeCall
+}{
+	entries:  make(map[probeCacheKey]probeCacheEntry),
+	inflight: make(map[probeCacheKey]*probeCall),
+}
+
+func clearProbeCache() {
+	probeCache.mu.Lock()
+	clear(probeCache.entries)
+	probeCache.mu.Unlock()
+}
+
 func (a ACP) Probe(ctx context.Context, workdir string) (Capabilities, error) {
 	if err := ctx.Err(); err != nil {
 		return Capabilities{}, err
@@ -143,11 +181,82 @@ func (a ACP) Probe(ctx context.Context, workdir string) (Capabilities, error) {
 	if err != nil {
 		return Capabilities{}, err
 	}
-	caps, err := a.probe(ctx, cmd, workdir)
-	if err == nil && caps.Command == "" {
-		caps.Command = label
+	key := probeCacheKey{command: label, workdir: filepath.Clean(workdir)}
+
+	probeCache.mu.Lock()
+	ttl := probeCacheTTL
+	if ttl > 0 {
+		if entry, ok := probeCache.entries[key]; ok {
+			if time.Now().Before(entry.expires) {
+				probeCache.mu.Unlock()
+				return cloneCapabilities(entry.caps), nil
+			}
+			delete(probeCache.entries, key)
+		}
 	}
-	return caps, err
+	call, joining := probeCache.inflight[key]
+	if joining {
+		call.waiters++
+		probeCache.mu.Unlock()
+	} else {
+		probeCtx, cancel := context.WithCancel(context.Background())
+		call = &probeCall{
+			done:    make(chan struct{}),
+			cancel:  cancel,
+			waiters: 1,
+		}
+		probeCache.inflight[key] = call
+		probeCache.mu.Unlock()
+
+		go func() {
+			defer cancel()
+			caps, err := a.probe(probeCtx, cmd, workdir)
+			if err == nil && caps.Command == "" {
+				caps.Command = label
+			}
+			probeCache.mu.Lock()
+			call.caps = caps
+			call.err = err
+			if probeCache.inflight[key] == call {
+				delete(probeCache.inflight, key)
+			}
+			if err == nil && ttl > 0 {
+				now := time.Now()
+				if len(probeCache.entries) >= probeCacheMaxEntries {
+					for k, e := range probeCache.entries {
+						if !now.Before(e.expires) {
+							delete(probeCache.entries, k)
+						}
+					}
+					if len(probeCache.entries) >= probeCacheMaxEntries {
+						clear(probeCache.entries)
+					}
+				}
+				probeCache.entries[key] = probeCacheEntry{
+					caps:    cloneCapabilities(caps),
+					expires: now.Add(ttl),
+				}
+			}
+			close(call.done)
+			probeCache.mu.Unlock()
+		}()
+	}
+
+	select {
+	case <-call.done:
+		return cloneCapabilities(call.caps), call.err
+	case <-ctx.Done():
+		probeCache.mu.Lock()
+		call.waiters--
+		if call.waiters == 0 {
+			if probeCache.inflight[key] == call {
+				delete(probeCache.inflight, key)
+			}
+			call.cancel()
+		}
+		probeCache.mu.Unlock()
+		return Capabilities{}, ctx.Err()
+	}
 }
 
 func (a ACP) probe(ctx context.Context, cmd *exec.Cmd, workdir string) (Capabilities, error) {
@@ -294,7 +403,7 @@ func (a ACP) run(ctx context.Context, cmd *exec.Cmd, req Request, emit func(Even
 		case <-proc.exited:
 		case <-timer.C:
 			softStop(cmd)
-			hardStop(cmd)
+			proc.killTree()
 		}
 	}()
 
@@ -504,34 +613,6 @@ func (a ACP) applySessionConfig(ctx context.Context, conn *acpConn, sessionID st
 		}
 	}
 
-	// 5. Generic arbitrary ACP config_options overrides.
-	if len(req.ConfigOptions) > 0 {
-		keys := slices.Sorted(maps.Keys(req.ConfigOptions))
-		for _, key := range keys {
-			value := req.ConfigOptions[key]
-			opt := findConfigOption(state.ConfigOptions, key, key)
-			if opt == nil {
-				if err := applyConfig(key, value); err != nil {
-					return "", "", "", err
-				}
-				continue
-			}
-			resolved := value
-			if len(opt.Options) > 0 {
-				var ok bool
-				resolved, ok = matchOptionValue(opt.Options, value)
-				if !ok {
-					return "", "", "", fmt.Errorf("unsupported value %q for config option %q; available options: %s", value, opt.ID, strings.Join(optionValues(opt.Options), ", "))
-				}
-			}
-			if resolved != opt.CurrentValue {
-				if err := applyConfig(opt.ID, resolved); err != nil {
-					return "", "", "", err
-				}
-			}
-		}
-	}
-
 	model, thought, mode = currentSessionSelections(state)
 	return model, thought, mode, nil
 }
@@ -539,13 +620,14 @@ func (a ACP) applySessionConfig(ctx context.Context, conn *acpConn, sessionID st
 // --- Process & JSON-RPC transport ---
 
 type acpProcess struct {
-	cmd    *exec.Cmd
-	stdin  io.WriteCloser
-	stdout *os.File
-	stderr *limitedText
-	exited chan struct{}
-	waitCh chan error
-	closed sync.Once
+	cmd      *exec.Cmd
+	killTree func()
+	stdin    io.WriteCloser
+	stdout   *os.File
+	stderr   *limitedText
+	exited   chan struct{}
+	waitCh   chan error
+	closed   sync.Once
 }
 
 func (a ACP) startProcess(cmd *exec.Cmd, req Request, onNotify func(string, json.RawMessage)) (*acpProcess, *acpConn, error) {
@@ -568,7 +650,6 @@ func (a ACP) startProcess(cmd *exec.Cmd, req Request, onNotify func(string, json
 			"CC_GATEWAY_WORKER_TOKEN="+req.WorkerToken,
 		)
 	}
-	configureProcess(cmd)
 	stderr := &limitedText{}
 	cmd.Stderr = stderr
 	cmd.WaitDelay = time.Second
@@ -582,7 +663,8 @@ func (a ACP) startProcess(cmd *exec.Cmd, req Request, onNotify func(string, json
 		return nil, nil, err
 	}
 	cmd.Stdout = stdout
-	if err := cmd.Start(); err != nil {
+	killTree, err := subprocess.StartTree(cmd)
+	if err != nil {
 		stdout.Close()
 		output.Close()
 		stdin.Close()
@@ -591,12 +673,13 @@ func (a ACP) startProcess(cmd *exec.Cmd, req Request, onNotify func(string, json
 	stdout.Close()
 
 	proc := &acpProcess{
-		cmd:    cmd,
-		stdin:  stdin,
-		stdout: output,
-		stderr: stderr,
-		exited: make(chan struct{}),
-		waitCh: make(chan error, 1),
+		cmd:      cmd,
+		killTree: killTree,
+		stdin:    stdin,
+		stdout:   output,
+		stderr:   stderr,
+		exited:   make(chan struct{}),
+		waitCh:   make(chan error, 1),
 	}
 	go func() {
 		proc.waitCh <- cmd.Wait()
@@ -614,6 +697,7 @@ func (a ACP) startProcess(cmd *exec.Cmd, req Request, onNotify func(string, json
 
 func (p *acpProcess) stop(grace time.Duration) {
 	p.closed.Do(func() {
+		defer p.killTree()
 		_ = p.stdin.Close()
 		_ = p.stdout.Close()
 		if grace <= 0 || grace > time.Second {
@@ -625,7 +709,7 @@ func (p *acpProcess) stop(grace time.Duration) {
 		case <-p.exited:
 		case <-timer.C:
 			softStop(p.cmd)
-			hardStop(p.cmd)
+			p.killTree()
 			<-p.exited
 		}
 	})
@@ -1099,6 +1183,28 @@ func buildCapabilities(initResp acpInitResponse, sess acpSessionResponse) Capabi
 		}
 	}
 	return caps
+}
+
+func cloneCapabilities(c Capabilities) Capabilities {
+	c.Modes = slices.Clone(c.Modes)
+	c.ThoughtLevels = slices.Clone(c.ThoughtLevels)
+	if len(c.Models) > 0 {
+		models := make([]ModelChoice, len(c.Models))
+		for i, m := range c.Models {
+			m.EffortOptions = slices.Clone(m.EffortOptions)
+			models[i] = m
+		}
+		c.Models = models
+	}
+	if len(c.ConfigOptions) > 0 {
+		opts := make([]ConfigOption, len(c.ConfigOptions))
+		for i, o := range c.ConfigOptions {
+			o.Options = slices.Clone(o.Options)
+			opts[i] = o
+		}
+		c.ConfigOptions = opts
+	}
+	return c
 }
 
 func extractModelEffortMeta(meta json.RawMessage) ([]string, string) {

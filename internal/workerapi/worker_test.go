@@ -47,7 +47,7 @@ func TestWorkerTopologyEndpoint(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	executor := topologyWorker{requests: make(chan runner.Request, 1)}
-	tasks, err := manager.New(executor, "", t.TempDir())
+	tasks, err := manager.New(executor, "")
 	if err != nil {
 		t.Fatal(err)
 	}

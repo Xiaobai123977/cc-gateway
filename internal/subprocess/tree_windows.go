@@ -6,19 +6,15 @@ import (
 	"fmt"
 	"os/exec"
 	"sync"
-	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
 
-func Shell(command string) *exec.Cmd {
-	cmd := exec.Command("cmd.exe")
-	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: `cmd.exe /D /S /C "` + command + `"`}
-	return cmd
-}
-
-func startTree(cmd *exec.Cmd) (func(), error) {
+// StartTree starts cmd inside a Windows Job Object with KILL_ON_JOB_CLOSE and
+// hidden console window. The returned stop function is idempotent and kills the
+// entire process tree (including grandchildren).
+func StartTree(cmd *exec.Cmd) (func(), error) {
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
 		return nil, err
@@ -45,7 +41,7 @@ func startTree(cmd *exec.Cmd) (func(), error) {
 		stop()
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
-		return nil, fmt.Errorf("confine verification process: %w", err)
+		return nil, fmt.Errorf("confine subprocess tree: %w", err)
 	}
 	return stop, nil
 }

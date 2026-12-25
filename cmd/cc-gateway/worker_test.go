@@ -4,13 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
-	"unicode/utf8"
 
 	"cc-gateway/internal/gate"
 	"cc-gateway/internal/topology"
@@ -169,11 +170,26 @@ func TestWorkerSubmitPrintsCompletionSignalWithPassedFindings(t *testing.T) {
 	}
 }
 
-func TestDiagnosticTailBounds(t *testing.T) {
-	for _, prefix := range []string{strings.Repeat("fixture progress\n", 80), strings.Repeat("界", 1000)} {
-		got := diagnosticTail(prefix + "\nlast failure")
-		if len(got) > 2400 || len(strings.Split(got, "\n")) > 40 || !utf8.ValidString(got) || !strings.HasSuffix(got, "last failure") {
-			t.Fatalf("unexpected diagnostic tail length %d or final line", len(got))
+func TestCallWorkerAcceptsLocalhostLoopback(t *testing.T) {
+	const id = "1234567890abcdef"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/worker/"+id+"/submit" || r.Header.Get("Authorization") != "Bearer test-token" {
+			t.Errorf("unexpected worker request: %s", r.URL.Path)
 		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"submission":{"submitted":true}}`))
+	}))
+	t.Cleanup(server.Close)
+	port := server.Listener.Addr().(*net.TCPAddr).Port
+	for _, host := range []string{"localhost", "LOCALHOST"} {
+		t.Run(host, func(t *testing.T) {
+			t.Setenv("CC_GATEWAY_URL", fmt.Sprintf("http://%s:%d", host, port))
+			t.Setenv("CC_GATEWAY_TASK_ID", id)
+			t.Setenv("CC_GATEWAY_WORKER_TOKEN", "test-token")
+			var out workerapi.WorkerResponse
+			if err := callWorker(t.Context(), "submit", struct{}{}, &out); err != nil || out.Submission == nil || !out.Submission.Submitted {
+				t.Fatalf("callWorker(%s) = %+v, %v", host, out, err)
+			}
+		})
 	}
 }

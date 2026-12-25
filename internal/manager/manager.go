@@ -223,7 +223,7 @@ type Manager struct {
 	topologySources  sourceCache
 }
 
-func New(executor Executor, historyPath, _ string) (*Manager, error) {
+func New(executor Executor, historyPath string) (*Manager, error) {
 	m := &Manager{
 		executor:    executor,
 		tasks:       make(map[string]*task),

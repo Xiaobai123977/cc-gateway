@@ -38,7 +38,7 @@
         "subprocess"
       ],
       "probeability": "local",
-      "note": "仅 Windows 构建标签文件直接导入；acp-runner 与 git-worktree 通过 subprocess.HideWindow 间接使用。"
+      "note": "仅 Windows 构建标签文件直接导入；acp-runner 通过 subprocess.StartTree、git-worktree 通过 subprocess.HideWindow 间接使用。"
     },
     {
       "id": "native-user32",
@@ -82,7 +82,7 @@
         "subprocess"
       ],
       "probeability": "platform_only",
-      "note": "托盘模块句柄与控制台附加，另有进程树 ResumeThread。"
+      "note": "托盘模块句柄与控制台附加，以及 subprocess 通过 Job Object 管理 Windows 子进程树。"
     },
     {
       "id": "cli-git",
@@ -106,35 +106,6 @@
       ],
       "probeability": "external_required",
       "note": "默认启动本机 MiniMax Code ACP 服务（mcode acp），Windows 自动解析 npm .cmd 包装到 node 入口，也可用 --agent 指定任意标准 ACP 兼容 CLI。"
-    },
-    {
-      "id": "cli-cmd-exe",
-      "kind": "cli",
-      "name": "cmd.exe",
-      "phase": "runtime",
-      "platforms": [
-        "windows"
-      ],
-      "consumers": [
-        "drift-gate"
-      ],
-      "probeability": "local",
-      "note": "Windows 下拓扑 verify 的 command 步骤通过 cmd.exe /D /S /C 执行。"
-    },
-    {
-      "id": "cli-sh",
-      "kind": "cli",
-      "name": "sh",
-      "phase": "runtime",
-      "platforms": [
-        "linux",
-        "darwin"
-      ],
-      "consumers": [
-        "drift-gate"
-      ],
-      "probeability": "platform_only",
-      "note": "非 Windows 下拓扑 verify 的 command 步骤通过 sh -c 执行。"
     },
     {
       "id": "cli-xdg-open",

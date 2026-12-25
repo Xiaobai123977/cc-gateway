@@ -259,7 +259,7 @@
       "id": "subprocess",
       "name": "共享底层工具",
       "kind": "service",
-      "summary": "提供子进程管理、Shell、窗口选项和独立的 UTF-8 文本裁剪。"
+      "summary": "提供子进程树控制、窗口选项和独立的 UTF-8 文本裁剪。"
     },
     {
       "id": "main-agent",

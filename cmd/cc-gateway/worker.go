@@ -14,7 +14,6 @@ import (
 	"os"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"cc-gateway/internal/textutil"
 	"cc-gateway/internal/topology"
@@ -111,26 +110,14 @@ func workerTopology(ctx context.Context, args []string, stdout io.Writer) error 
 	return json.NewEncoder(stdout).Encode(result)
 }
 
-func diagnosticTail(detail string) string {
-	const maxBytes, maxLines = 2400, 40
-	detail = strings.TrimSpace(detail)
-	lines := strings.Split(detail, "\n")
-	if len(lines) <= maxLines && len(detail) <= maxBytes {
-		return detail
-	}
-	detail = strings.Join(lines[max(0, len(lines)-(maxLines-1)):], "\n")
-	const omitted = "...\n"
-	start := max(0, len(detail)-maxBytes+len(omitted))
-	for start < len(detail) && !utf8.RuneStart(detail[start]) {
-		start++
-	}
-	return omitted + detail[start:]
-}
-
 func callWorker(ctx context.Context, operation string, in, out any) error {
 	base, err := url.Parse(os.Getenv("CC_GATEWAY_URL"))
 	id, token := os.Getenv("CC_GATEWAY_TASK_ID"), os.Getenv("CC_GATEWAY_WORKER_TOKEN")
-	if err != nil || base.Scheme != "http" || !net.ParseIP(base.Hostname()).IsLoopback() || base.Port() == "" || base.User != nil ||
+	isLoopback := func(u *url.URL) bool {
+		host := u.Hostname()
+		return strings.EqualFold(host, "localhost") || net.ParseIP(host).IsLoopback()
+	}
+	if err != nil || base.Scheme != "http" || !isLoopback(base) || base.Port() == "" || base.User != nil ||
 		len(id) != 16 || strings.Trim(id, "0123456789abcdef") != "" || token == "" {
 		return errors.New("worker commands require an active gateway task with loopback credentials")
 	}

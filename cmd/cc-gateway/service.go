@@ -18,9 +18,9 @@ import (
 )
 
 type serviceOptions struct {
-	addr, agent, model, thoughtLevel, mode, history, dataDir, worktreeDir string
-	cacheKeepalive                                                        time.Duration
-	desktop, openDashboard                                                bool
+	addr, agent, model, thoughtLevel, mode, history, worktreeDir string
+	cacheKeepalive                                               time.Duration
+	desktop, openDashboard                                       bool
 }
 
 var openBrowser = tray.OpenURL
@@ -46,7 +46,7 @@ func serve(ctx context.Context, options serviceOptions) error {
 		DefaultThoughtLevel: options.thoughtLevel,
 		DefaultMode:         options.mode,
 		ClientVersion:       mcp.Version,
-	}, options.history, options.dataDir)
+	}, options.history)
 	if err != nil {
 		return err
 	}

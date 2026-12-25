@@ -5,12 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -113,6 +115,16 @@ func TestACPProcess(t *testing.T) {
 		}
 		switch req.Method {
 		case "initialize":
+			if countFile := os.Getenv("CCG_TEST_PROBE_COUNT_FILE"); countFile != "" {
+				f, err := os.OpenFile(countFile, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+				if err == nil {
+					_, _ = f.WriteString("1\n")
+					_ = f.Close()
+				}
+			}
+			if mode == "probe-fail" {
+				os.Exit(11)
+			}
 			write(map[string]any{
 				"jsonrpc": "2.0", "id": req.ID,
 				"result": map[string]any{
@@ -316,6 +328,34 @@ func TestACPProcess(t *testing.T) {
 							},
 						},
 					})
+				}
+				if mode == "grandchild" {
+				exe, err := os.Executable()
+				if err != nil {
+					os.Exit(12)
+				}
+				child := exec.Command(exe)
+				child.Env = append(os.Environ(), "CCG_TEST_GRANDCHILD=1")
+				child.Stdout = os.Stdout
+				if err := child.Start(); err != nil {
+					os.Exit(13)
+				}
+				pendingPromptID = req.ID
+				continue
+			}
+			pendingPromptID = req.ID
+				continue
+			}
+			if mode == "grandchild" {
+				exe, err := os.Executable()
+				if err != nil {
+					os.Exit(12)
+				}
+				child := exec.Command(exe)
+				child.Env = append(os.Environ(), "CCG_TEST_GRANDCHILD=1")
+				child.Stdout = os.Stdout
+				if err := child.Start(); err != nil {
+					os.Exit(13)
 				}
 				pendingPromptID = req.ID
 				continue
@@ -767,9 +807,174 @@ func TestWorkerShellCommands(t *testing.T) {
 	}
 }
 
+func TestProbeCacheAndSingleflight(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "project")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	countFile := filepath.Join(t.TempDir(), "probe.count")
+	t.Setenv("CCG_TEST_PROBE_COUNT_FILE", countFile)
+	clearProbeCache()
+	t.Cleanup(clearProbeCache)
+
+	readCount := func() int {
+		data, err := os.ReadFile(countFile)
+		if err != nil {
+			return 0
+		}
+		return strings.Count(string(data), "\n")
+	}
+
+	acp := ACP{
+		Command: fmt.Sprintf("%q -test.run=^TestACPProcess$", exe),
+		Grace:   400 * time.Millisecond,
+	}
+
+	// Failed probe must not be cached.
+	t.Setenv("CCG_TEST_ACP_MODE", "probe-fail")
+	if _, err := acp.Probe(t.Context(), dir); err == nil {
+		t.Fatal("expected probe-fail error")
+	}
+	if got := readCount(); got != 1 {
+		t.Fatalf("failed probe count = %d, want 1", got)
+	}
+
+	// Concurrent probes for the same (command, workdir) coalesce into a single spawn,
+	// and subsequent probes within TTL hit the cache.
+	t.Setenv("CCG_TEST_ACP_MODE", "normal")
+	const concurrency = 4
+	results := make([]Capabilities, concurrency)
+	errs := make([]error, concurrency)
+	var wg sync.WaitGroup
+	for i := range concurrency {
+		wg.Go(func() {
+			results[i], errs[i] = acp.Probe(t.Context(), dir)
+		})
+	}
+	wg.Wait()
+	for i := range concurrency {
+		if errs[i] != nil || results[i].AgentName != "mock-acp" || len(results[i].Models) != 2 {
+			t.Fatalf("concurrent probe %d: %+v, %v", i, results[i], errs[i])
+		}
+	}
+	if got := readCount(); got != 2 {
+		t.Fatalf("singleflight probe count = %d, want 2 (1 failed + 1 shared)", got)
+	}
+
+	// Mutating returned slices must not poison cached capabilities.
+	results[0].Models[0].ID = "poisoned"
+	cached, err := acp.Probe(t.Context(), dir)
+	if err != nil || cached.Models[0].ID != "model-a" {
+		t.Fatalf("cached probe was mutated or failed: %+v, %v", cached, err)
+	}
+	if got := readCount(); got != 2 {
+		t.Fatalf("cached probe respawned process: count = %d, want 2", got)
+	}
+
+	// Expiry triggers a fresh probe.
+	probeCache.mu.Lock()
+	for k, e := range probeCache.entries {
+		e.expires = time.Now().Add(-time.Second)
+		probeCache.entries[k] = e
+	}
+	probeCache.mu.Unlock()
+
+	if _, err := acp.Probe(t.Context(), dir); err != nil {
+		t.Fatalf("post-expiry probe failed: %v", err)
+	}
+	if got := readCount(); got != 3 {
+		t.Fatalf("expired probe did not respawn: count = %d, want 3", got)
+	}
+}
+
+func TestStartTreeKillsGrandchild(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "project")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	addrFile := filepath.Join(t.TempDir(), "grandchild.addr")
+	t.Setenv("CCG_TEST_ACP_MODE", "grandchild")
+	t.Setenv("CCG_TEST_GRANDCHILD_ADDR_FILE", addrFile)
+
+	deadline, stop := context.WithTimeout(context.Background(), 8*time.Second)
+	defer stop()
+	ctx, cancel := context.WithCancel(deadline)
+	defer cancel()
+
+	var grandAddr string
+	addrReady := make(chan string, 1)
+	acp := ACP{Grace: 300 * time.Millisecond}
+	err = acp.run(ctx, exec.Command(exe, "-test.run=^TestACPProcess$"), Request{
+		Workdir: dir,
+		Prompt:  "spawn grandchild",
+	}, func(event Event) {
+		if event.Kind == Session {
+			go func() {
+				for range 60 {
+					if data, err := os.ReadFile(addrFile); err == nil && strings.TrimSpace(string(data)) != "" {
+						addrReady <- strings.TrimSpace(string(data))
+						cancel()
+						return
+					}
+					time.Sleep(50 * time.Millisecond)
+				}
+				cancel()
+			}()
+		}
+	})
+	if err != context.Canceled {
+		t.Fatalf("grandchild run: got err=%v, want context.Canceled", err)
+	}
+	select {
+	case grandAddr = <-addrReady:
+	default:
+		t.Fatal("grandchild never became ready")
+	}
+	if deadline.Err() != nil {
+		t.Fatal("run timed out waiting for grandchild tree termination")
+	}
+
+	// Verify the grandchild TCP listener is gone (process tree killed).
+	killed := false
+	for range 20 {
+		conn, dialErr := net.DialTimeout("tcp", grandAddr, 100*time.Millisecond)
+		if dialErr != nil {
+			killed = true
+			break
+		}
+		_ = conn.Close()
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !killed {
+		t.Fatalf("grandchild process at %s survived process tree kill", grandAddr)
+	}
+}
+
 func TestMain(m *testing.M) {
 	if os.Getenv("CCG_TEST_WORKER_COMMAND") == "1" {
 		fmt.Println(strings.Join(os.Args[1:], " "))
+		os.Exit(0)
+	}
+	if os.Getenv("CCG_TEST_GRANDCHILD") == "1" {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			os.Exit(20)
+		}
+		defer ln.Close()
+		if addrFile := os.Getenv("CCG_TEST_GRANDCHILD_ADDR_FILE"); addrFile != "" {
+			tmp := addrFile + ".tmp"
+			_ = os.WriteFile(tmp, []byte(ln.Addr().String()), 0600)
+			_ = os.Rename(tmp, addrFile)
+		}
+		time.Sleep(30 * time.Second)
 		os.Exit(0)
 	}
 	os.Exit(m.Run())

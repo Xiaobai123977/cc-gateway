@@ -50,7 +50,7 @@ func TestStreamableHTTPFourTools(t *testing.T) {
 	if Version != "2.1.0" {
 		t.Fatalf("Version = %q, want 2.1.0", Version)
 	}
-	tasks, err := manager.New(mockAgent{}, "", "")
+	tasks, err := manager.New(mockAgent{}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +247,7 @@ func TestLocalPRThroughMCP(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 55*time.Second)
 	defer cancel()
 	executor := heldWorker{requests: make(chan runner.Request, 1), finish: make(chan error)}
-	tasks, err := manager.New(executor, "", t.TempDir())
+	tasks, err := manager.New(executor, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -391,7 +391,7 @@ func TestNonIsolatedTaskWorkerProtocolAndFullAnchorGate(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
 	executor := heldWorker{requests: make(chan runner.Request, 1), finish: make(chan error)}
-	tasks, err := manager.New(executor, "", t.TempDir())
+	tasks, err := manager.New(executor, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -513,7 +513,7 @@ func TestWaitReturnsSummaryForUnsubmittedWorktree(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("create base commit: %v\n%s", err, out)
 	}
-	tasks, err := manager.New(mockAgent{}, "", "")
+	tasks, err := manager.New(mockAgent{}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -539,7 +539,7 @@ func TestWaitSendsHeartbeatsAndReturnsOnFailure(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	executor := heldWorker{requests: make(chan runner.Request, 1), finish: make(chan error)}
-	tasks, err := manager.New(executor, "", "")
+	tasks, err := manager.New(executor, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -610,7 +610,7 @@ func TestWaitSendsHeartbeatsAndReturnsOnFailure(t *testing.T) {
 
 func TestWaitCacheKeepalive(t *testing.T) {
 	executor := heldWorker{requests: make(chan runner.Request, 4), finish: make(chan error)}
-	tasks, err := manager.New(executor, "", "")
+	tasks, err := manager.New(executor, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -686,7 +686,7 @@ func TestWaitCacheKeepalive(t *testing.T) {
 
 func TestWaitPeekAndDisabledCacheKeepalive(t *testing.T) {
 	executor := heldWorker{requests: make(chan runner.Request, 2), finish: make(chan error)}
-	tasks, err := manager.New(executor, "", "")
+	tasks, err := manager.New(executor, "")
 	if err != nil {
 		t.Fatal(err)
 	}

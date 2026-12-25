@@ -171,3 +171,35 @@
   - 保留为极简收口按钮，只留 `task_id`、`commit_message`、`abandon` 3 个核心参数；后台自动排队免检出合并 + 核对台账 + 异步清理临时 worktree 与分支。
 - [x] **同步精简 `topology` 参数**（`internal/mcp/topology.go`）
   - 砍掉死代码相关的 `quadrant` 四象限过滤参数，保留纯语言无关的文件归属 `coverage` 供老仓库重建拓扑查漏。
+
+---
+
+## 六、外围壳子审查清单
+
+### 1. `internal/runner`（ACP 子代理执行器）& `internal/subprocess`（进程树工具）
+
+**当前结论**：`runner` 主体扎实规范；`subprocess` 中原供 `gate/verify.go` 使用的 `RunTree` 和 `Shell` 在第 2 批后已成零调用死代码，但其中的 `startTree`（Windows Job Object）恰好就是 `runner` 缺少的进程树必杀能力，合并重构一举两得。
+
+- [x] **导出 `subprocess.StartTree` 接入 `runner`，同时删除死代码 `RunTree` / `Shell`**（`internal/subprocess/tree*.go`、`internal/runner/process_*.go`、`internal/runner/runner.go`）
+  - 现状：Unix 已用进程组杀整棵树，但 Windows `runner` 的 `hardStop` 仅调 `cmd.Process.Kill()` 只杀直接子进程 `node.exe`（孙进程会变孤儿、攥着 stdout 管道导致回合卡死、并锁死 worktree 目录删不掉）；与此同时 `subprocess` 里已有现成的 Windows Job Object `startTree` 实现，而 `RunTree` 和 `Shell` 已零调用。
+  - 方向：将 `subprocess.StartTree(cmd) (stop func(), err error)` 导出直接给 `runner` 复用，删除死代码 `RunTree`、`Shell` 及 `.cc-topology/dependencies.json` 中失效的 `cli-cmd-exe`/`cli-sh` 依赖项。
+- [x] **给 `Probe()` 能力探查加轻量短缓存 + 清理 `ConfigOptions` 残留**（`internal/runner/runner.go`）
+  - 现状：每次 `list_capabilities` / `/api/capabilities` 都冷启动一次全新 `node.exe`（耗时 1~2 秒）；且上层已砍掉 `ConfigOptions` 透传，底层协商分支已成死代码。
+  - 方向：为 `Probe()` 加短 TTL 内存缓存（如 30~60 秒）；清理未使用的 `Request.ConfigOptions` 残留。
+
+### 2. `cmd/cc-gateway`（入口与子任务 CLI）
+
+**当前结论**：主体清爽，只需清理第 2 批重构留下的 3 处小尾巴。
+
+- [x] **删除死代码 `diagnosticTail` 及废弃 `dataDir` 透传**（`cmd/cc-gateway/worker.go`、`service.go`、`main.go`、`internal/manager/manager.go`）
+  - 现状：`worker.go` 中 `diagnosticTail()` 已无生产调用；`manager.New` 的 `dataDir` 参数原仅用于 `verify-logs` 已彻底失效，且 `--no-tray` 命令行模式仍会多余创建并探写空 `cc-gateway-data` 目录。
+  - 方向：删掉 `diagnosticTail` 及其测试、移除 `manager.New` 的废弃 `dataDir` 参数（仅 Windows 托盘模式写日志时才按需初始化日志目录）。
+- [x] **小细节打磨**（`cmd/cc-gateway/worker.go`、`signals_unix.go`）
+  - `callWorker` 校验回环地址时兼容 `localhost` 字面量；更新 `signals_unix.go` 中过时的 `"Claude process groups"` 注释。
+
+### 3. `internal/web`、`internal/tray`、`internal/workerapi`、`internal/textutil`
+
+**当前结论**：全部检查完毕，**零真残留，无需改动**。
+- `internal/web`：第 2 批已完整适配新字段（覆盖率待处理/已放行、`findings`/`passed_findings`/`checks`、已删 `/verify-log`），仅 `index.html` 沿用了一处无害的 CSS 类名 `class="quadrants"`。
+- `internal/tray`：纯 Windows 托盘壳子，与业务零耦合，零残留。
+- `internal/workerapi`（78 行）与 `internal/textutil`（19 行 UTF-8 安全截断）：极简干净，零残留。

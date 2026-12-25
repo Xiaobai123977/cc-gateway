@@ -74,18 +74,18 @@ func run(ctx context.Context, args []string) error {
 		}
 		defer release()
 	}
-	dir, err := dataDirectory(*dataDir)
-	if err != nil {
-		return fmt.Errorf("resolve data directory (override with --data-dir): %w", err)
-	}
 	options := serviceOptions{
 		addr: *addr, agent: *agent, model: *model, thoughtLevel: *thoughtLevel, mode: *mode,
-		history: *history, dataDir: dir, worktreeDir: *worktreeDir,
+		history: *history, worktreeDir: *worktreeDir,
 		cacheKeepalive: time.Duration(*cacheKeepalive) * time.Second,
 		desktop:        desktop, openDashboard: *open,
 	}
 	if !desktop {
 		return serve(ctx, options)
+	}
+	dir, err := dataDirectory(*dataDir)
+	if err != nil {
+		return fmt.Errorf("resolve data directory (override with --data-dir): %w", err)
 	}
 	options.openDashboard = !*silent
 	logFile, err := openLog(dir, 2<<20)
