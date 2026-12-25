@@ -455,3 +455,55 @@ func TestUnparseableTopologyPreventsVerification(t *testing.T) {
 		t.Fatalf("verification ran against a malformed topology: %v", err)
 	}
 }
+
+func TestVerifyAdvancedBaseReusesReceiptOnMerge(t *testing.T) {
+	t.Parallel()
+	m, ctx, dir, count, task := gateFixture(t, "count")
+	put(t, task.WorktreePath, "a.go", "package example\n\nfunc Alpha() int { return 2 }\n")
+	syncTopology(t, task.WorktreePath, "Returns 2")
+
+	// Advance base branch to v2 without conflicting with the task's changes.
+	put(t, dir, "b.go", "package example\n\nfunc Beta() int { return 5 }\n")
+	gitTest(t, dir, "commit", "-am", "advance base to v2")
+
+	// Verify must test T_final = v2 + task and save its receipt for Merge.
+	verified, err := m.Verify(ctx, task.ID, VerifyOptions{})
+	if err != nil || !verified.Passed || verified.Cached || verified.VerifyStatus != "passed" || verified.TreeHash == "" {
+		t.Fatalf("verify on advanced base: %+v, %v", verified, err)
+	}
+	if data, err := os.ReadFile(count); err != nil || string(data) != "run\n" {
+		t.Fatalf("verify command count = %q, %v; want 1 run", data, err)
+	}
+
+	// Merging immediately must reuse the T_final receipt without rerunning tests.
+	merged, err := m.Merge(ctx, task.ID, "", MergeOptions{Cleanup: true})
+	if err != nil || merged.Status != "merged" || !merged.Cleaned || merged.Gate == nil ||
+		!merged.Gate.Cached || merged.ReusedVerify == nil || merged.ReusedVerify.TreeHash != verified.TreeHash {
+		t.Fatalf("merge should reuse verify receipt: %+v, %v", merged, err)
+	}
+	if data, err := os.ReadFile(count); err != nil || string(data) != "run\n" {
+		t.Fatalf("command count after merge = %q, %v; want still 1 run", data, err)
+	}
+	if !strings.Contains(gitTest(t, dir, "show", "HEAD:a.go"), "return 2") ||
+		!strings.Contains(gitTest(t, dir, "show", "HEAD:b.go"), "return 5") {
+		t.Fatalf("merged HEAD missing expected changes")
+	}
+}
+
+func TestVerifyAdvancedBaseDetectsCombinedFailure(t *testing.T) {
+	t.Parallel()
+	m, ctx, dir, _, task := gateFixture(t, "combined")
+	put(t, task.WorktreePath, "a.go", "package example\n\nfunc Alpha() int { return 21 }\n")
+	syncTopology(t, task.WorktreePath, "Returns 21")
+
+	// Advance base with a logically incompatible change in another file (no Git text conflict).
+	put(t, dir, "b.go", "package example\n\nfunc Beta() int { return 22 }\n")
+	gitTest(t, dir, "commit", "-am", "advance base with conflicting logic")
+
+	report, err := m.Verify(ctx, task.ID, VerifyOptions{})
+	if err != nil || report.Passed || report.VerifyStatus != "failed" ||
+		len(report.VerifySteps) != 1 || report.VerifySteps[0].Status != "failed" ||
+		!strings.Contains(report.VerifySteps[0].FailureDigest, "conflicting values in combined tree") {
+		t.Fatalf("verify failed to detect combined-tree error: %+v, %v", report, err)
+	}
+}

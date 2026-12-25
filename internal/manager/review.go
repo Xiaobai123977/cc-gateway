@@ -198,9 +198,9 @@ func (m *Manager) finishReview(t *task) {
 	m.workers.Done()
 }
 
-func (m *Manager) review(ctx context.Context, t *task, preview bool) (worktree.Diff, gate.Report, *topology.Topology, *topology.Topology, error) {
+func (m *Manager) review(ctx context.Context, t *task) (worktree.Diff, gate.Report, *topology.Topology, *topology.Topology, error) {
 	w := *t.workspace
-	diff, err := m.git.Diff(ctx, w, preview)
+	diff, err := m.git.Diff(ctx, w)
 	if err != nil {
 		return diff, gate.Report{}, nil, nil, err
 	}
@@ -294,52 +294,42 @@ func (m *Manager) finalReview(ctx context.Context, w worktree.Workspace, base st
 	return baseTree, finalTree, changes, nil
 }
 
-func (m *Manager) checkIsolated(ctx context.Context, t *task, message string, committing bool) (worktree.Diff, gate.Report, worktree.MergeCandidate, error) {
+func (m *Manager) checkIsolated(ctx context.Context, t *task, message string, committing bool, options VerifyOptions) (worktree.Diff, gate.Report, worktree.MergeCandidate, error) {
 	w := *t.workspace
-	diff, report, original, candidate, err := m.review(ctx, t, false)
+	diff, report, original, candidate, err := m.review(ctx, t)
 	var prepared worktree.MergeCandidate
-	if err != nil || !report.Passed {
-		return diff, report, prepared, err
-	}
-	if committing {
-		if err = m.git.CommitSnapshot(ctx, w, message); err != nil {
-			return diff, report, prepared, err
-		}
-	}
-	prepared, diff.Conflict, err = m.git.PrepareMerge(ctx, w, diff.BaseHead, diff.TreeHash, message, committing)
 	if err != nil {
 		return diff, report, prepared, err
 	}
-	report.AddConflict(diff.Conflict)
-	if !report.Passed {
-		return diff, report, prepared, nil
-	}
-	target := taskTree{root: prepared.Dir, git: true, excluded: w.LinkedPaths}
-	advanced := diff.BaseHead != w.BaseCommit
-	if !advanced && prepared.Hash != diff.TreeHash {
-		return diff, report, prepared, worktree.ErrMergeChanged
-	}
+	target := taskTree{root: w.Path, git: true, excluded: w.LinkedPaths}
 	changes := diff.Files
-	if advanced {
-		report.TreeHash = prepared.Hash
-		original, candidate, changes, err = m.finalReview(ctx, w, diff.BaseHead, prepared.MergedTree, &report)
-		if err != nil || !report.Passed {
+	if report.Passed {
+		if committing {
+			if err = m.git.CommitSnapshot(ctx, w, message); err != nil {
+				return diff, report, prepared, err
+			}
+		}
+		prepared, diff.Conflict, err = m.git.PrepareMerge(ctx, w, diff.BaseHead, diff.TreeHash, message, committing)
+		if err != nil {
 			return diff, report, prepared, err
 		}
+		report.AddConflict(diff.Conflict)
+		if report.Passed {
+			target = taskTree{root: prepared.Dir, git: true, excluded: w.LinkedPaths}
+			advanced := diff.BaseHead != w.BaseCommit
+			if !advanced && prepared.Hash != diff.TreeHash {
+				return diff, report, prepared, worktree.ErrMergeChanged
+			}
+			if advanced {
+				report.TreeHash = prepared.Hash
+				original, candidate, changes, err = m.finalReview(ctx, w, diff.BaseHead, prepared.MergedTree, &report)
+				if err != nil {
+					return diff, report, prepared, err
+				}
+			}
+		}
 	}
-	plan := preparePlan(&report, original, candidate, t.NodeIDs)
-	if !report.Passed {
-		return diff, report, prepared, nil
-	}
-	var prior *gate.Receipt
-	if !report.VerifyPlanChanged && topologyOnlyChanges(changes) {
-		plan = nil
-	} else {
-		m.mu.Lock()
-		prior = t.receipt
-		m.mu.Unlock()
-	}
-	report, err = m.runVerification(ctx, t, target, report, plan, diff.BaseHead, prior)
+	report, err = m.finishVerification(ctx, t, target, report, original, candidate, diff.BaseHead, changes, options)
 	return diff, report, prepared, err
 }
 
@@ -354,7 +344,7 @@ func (m *Manager) Merge(ctx context.Context, id, message string, options MergeOp
 	defer m.finishReview(t)
 	ctx = m.reviewContext(ctx, t)
 	w := *t.workspace
-	diff, report, candidate, err := m.checkIsolated(ctx, t, message, true)
+	diff, report, candidate, err := m.checkIsolated(ctx, t, message, true, VerifyOptions{})
 	defer func() {
 		if closeErr := candidate.Close(); closeErr != nil {
 			slog.Warn("remove merge candidate", "error", closeErr)

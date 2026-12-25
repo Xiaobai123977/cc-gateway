@@ -115,20 +115,20 @@ func (g *Git) ChangedFiles(ctx context.Context, repo Repo, base, tree string) ([
 	return changes, nil
 }
 
-func diffBase(ctx context.Context, w Workspace) (base, head string, canPreflight bool, err error) {
+func diffBase(ctx context.Context, w Workspace) (base, head string, err error) {
 	baseHead, err := run(ctx, w.Path, "", "rev-parse", "--verify", baseRef(w.Repo))
 	if err != nil {
-		return "", "", false, err
+		return "", "", err
 	}
 	ancestor, err := run(ctx, w.Path, "", "merge-base", line(baseHead), "HEAD")
 	if err != nil {
 		var exit *exec.ExitError
 		if !errors.As(err, &exit) || exit.ExitCode() != 1 {
-			return "", "", false, err
+			return "", "", err
 		}
-		return w.BaseCommit, line(baseHead), false, nil
+		return w.BaseCommit, line(baseHead), nil
 	}
-	return line(ancestor), line(baseHead), true, nil
+	return line(ancestor), line(baseHead), nil
 }
 
 // DiffStat reports tracked changes and untracked paths without staging files.
@@ -136,7 +136,7 @@ func (g *Git) DiffStat(ctx context.Context, w Workspace) string {
 	if err := w.Check(ctx); err != nil {
 		return ""
 	}
-	base, _, _, err := diffBase(ctx, w)
+	base, _, err := diffBase(ctx, w)
 	if err != nil {
 		return ""
 	}
@@ -158,7 +158,7 @@ func (g *Git) DiffStat(ctx context.Context, w Workspace) string {
 	return textutil.Clip(strings.TrimRight(strings.ToValidUTF8(out.data.String(), "?"), "\r\n"), limit)
 }
 
-func (g *Git) Diff(ctx context.Context, w Workspace, preview bool) (Diff, error) {
+func (g *Git) Diff(ctx context.Context, w Workspace) (Diff, error) {
 	if err := w.Check(ctx); err != nil {
 		return Diff{}, err
 	}
@@ -167,7 +167,7 @@ func (g *Git) Diff(ctx context.Context, w Workspace, preview bool) (Diff, error)
 		return Diff{}, err
 	}
 	defer cleanup()
-	base, baseHead, canPreflight, err := diffBase(ctx, w)
+	base, baseHead, err := diffBase(ctx, w)
 	if err != nil {
 		return Diff{}, err
 	}
@@ -195,12 +195,6 @@ func (g *Git) Diff(ctx context.Context, w Workspace, preview bool) (Diff, error)
 	out.PathErrors, err = checkPaths(ctx, w, out.Files)
 	if err != nil {
 		return out, err
-	}
-	if preview && canPreflight && base != out.BaseHead && len(out.Files) > 0 && len(out.PathErrors) == 0 {
-		out.Conflict = previewMerge(ctx, w.Path, out.BaseHead, out.TreeHash)
-		if err := ctx.Err(); err != nil {
-			return out, err
-		}
 	}
 	return out, nil
 }
@@ -234,76 +228,6 @@ func checkPaths(ctx context.Context, w Workspace, changes []Change) ([]string, e
 		}
 	}
 	return hard, nil
-}
-
-// merge-tree writes Git objects without changing refs, checkouts or indexes.
-// Older Git versions fall back to the conflict check in Merge.
-func previewMerge(ctx context.Context, dir, base, tree string) *MergeResult {
-	head, err := run(ctx, dir, "", "rev-parse", "--verify", "HEAD^{tree}")
-	if err != nil {
-		return nil
-	}
-	target := "HEAD"
-	if line(head) != tree {
-		ref, err := run(ctx, dir, "", "-c", "user.name=cc-gateway", "-c", "user.email=cc-gateway@local",
-			"commit-tree", tree, "-p", "HEAD", "-m", "cc-gateway merge preview", "--no-gpg-sign")
-		if err != nil {
-			return nil
-		}
-		target = line(ref)
-	}
-	var output capped
-	output.limit = 1 << 20
-	err = stream(ctx, dir, "", &output, "merge-tree", "--write-tree", "--name-only", "--messages", "-z", base, target)
-	var exit *exec.ExitError
-	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
-		return nil
-	}
-	records := fields(output.data.Bytes())
-	if len(records) < 2 {
-		return nil
-	}
-	result := &MergeResult{Status: "conflict"}
-	i := 1
-	for ; i < len(records) && records[i] != ""; i++ {
-		result.ConflictingFiles = append(result.ConflictingFiles, records[i])
-	}
-	const summaryLimit = 6000
-	summary := capped{limit: summaryLimit}
-	for i++; i < len(records); {
-		count, err := strconv.Atoi(records[i])
-		if err != nil || count < 0 || count > len(records)-i-3 {
-			break
-		}
-		i += count + 3
-		_, _ = io.WriteString(&summary, records[i-1])
-	}
-	for _, name := range result.ConflictingFiles {
-		if summary.data.Len() >= summaryLimit {
-			break
-		}
-		var blob capped
-		blob.limit = 256 << 10
-		if err := stream(ctx, dir, "", &blob, "cat-file", "blob", records[0]+":"+name); err != nil {
-			continue
-		}
-		lines := strings.Split(blob.data.String(), "\n")
-		inConflict := false
-		for _, line := range lines {
-			if strings.HasPrefix(line, "<<<<<<< ") {
-				if !inConflict {
-					_, _ = fmt.Fprintf(&summary, "\n--- %s\n", name)
-				}
-				inConflict = true
-			}
-			if inConflict {
-				_, _ = fmt.Fprintln(&summary, line)
-				inConflict = !strings.HasPrefix(line, ">>>>>>> ")
-			}
-		}
-	}
-	result.ConflictSummary = strings.ToValidUTF8(summary.data.String(), "?")
-	return result
 }
 
 func patch(ctx context.Context, dir, index string, limit int, args ...string) (string, bool, error) {

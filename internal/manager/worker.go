@@ -96,7 +96,7 @@ func (m *Manager) SubmitWorker(ctx context.Context, id, token string) (gate.Repo
 	var report gate.Report
 	if t.workspace != nil {
 		var candidate worktree.MergeCandidate
-		diff, report, candidate, err = m.checkIsolated(ctx, t, "", false)
+		diff, report, candidate, err = m.checkIsolated(ctx, t, "", false, VerifyOptions{})
 		if closeErr := candidate.Close(); closeErr != nil {
 			slog.Warn("remove submission candidate", "error", closeErr)
 		}

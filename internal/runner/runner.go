@@ -401,9 +401,13 @@ func (a ACP) applySessionConfig(ctx context.Context, conn *acpConn, sessionID st
 	}
 
 	// 1. Permission mode (best-effort when the ACP agent exposes a permission config option).
+	// When the gateway runs in bypassPermissions mode, prefer switching the agent to
+	// client-mediated permissions ("default"/"ask") so tool calls still route through
+	// handlePermissionRequest, where normal tools are auto-approved with allow_once
+	// and recursive cc-gateway MCP calls are hard-rejected.
 	if req.PermissionMode != "" {
 		if opt := findConfigOption(state.ConfigOptions, "_permission", "permissionMode", "permission_mode"); opt != nil {
-			if value, ok := matchOptionValue(opt.Options, req.PermissionMode); ok && value != opt.CurrentValue {
+			if value, ok := resolveAgentPermissionMode(opt.Options, req.PermissionMode); ok && value != opt.CurrentValue {
 				if err := applyConfig(opt.ID, value); err != nil {
 					return "", "", "", err
 				}
@@ -897,10 +901,11 @@ type acpPromptResponse struct {
 type acpPermissionRequest struct {
 	SessionID string `json:"sessionId"`
 	ToolCall  struct {
-		ToolCallID string `json:"toolCallId"`
-		Title      string `json:"title"`
-		Name       string `json:"name"`
-		Kind       string `json:"kind"`
+		ToolCallID string          `json:"toolCallId"`
+		Title      string          `json:"title"`
+		Name       string          `json:"name"`
+		Kind       string          `json:"kind"`
+		RawInput   json.RawMessage `json:"rawInput"`
 	} `json:"toolCall"`
 	Options []struct {
 		OptionID string `json:"optionId"`
@@ -909,12 +914,23 @@ type acpPermissionRequest struct {
 	} `json:"options"`
 }
 
+func resolveAgentPermissionMode(choices []acpConfigOptChoice, requested string) (string, bool) {
+	if strings.EqualFold(strings.TrimSpace(requested), "bypassPermissions") {
+		for _, candidate := range []string{"default", "ask"} {
+			if value, ok := matchOptionValue(choices, candidate); ok {
+				return value, true
+			}
+		}
+	}
+	return matchOptionValue(choices, requested)
+}
+
 func handlePermissionRequest(params json.RawMessage) map[string]any {
 	var req acpPermissionRequest
 	if json.Unmarshal(params, &req) != nil {
 		return map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}
 	}
-	if isDisallowedGatewayMCP(req.ToolCall.Name, req.ToolCall.Title) {
+	if isDisallowedGatewayMCP(req.ToolCall.Name, req.ToolCall.Title, req.ToolCall.RawInput) {
 		for _, kind := range []string{"reject_once", "reject_always"} {
 			for _, opt := range req.Options {
 				if strings.EqualFold(opt.Kind, kind) {
@@ -924,7 +940,9 @@ func handlePermissionRequest(params json.RawMessage) map[string]any {
 		}
 		return map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}
 	}
-	for _, kind := range []string{"allow_always", "allow_once"} {
+	// Prefer allow_once over allow_always so every tool call remains subject to
+	// gateway inspection and we never persist global allow rules in the ACP agent.
+	for _, kind := range []string{"allow_once", "allow_always"} {
 		for _, opt := range req.Options {
 			if strings.EqualFold(opt.Kind, kind) {
 				return map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": opt.OptionID}}
@@ -937,10 +955,89 @@ func handlePermissionRequest(params json.RawMessage) map[string]any {
 	return map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}
 }
 
-func isDisallowedGatewayMCP(name, title string) bool {
-	for _, candidate := range []string{name, title} {
-		lower := strings.ToLower(strings.TrimSpace(candidate))
-		if strings.HasPrefix(lower, "mcp__cc-gateway") || strings.Contains(lower, "mcp__cc-gateway__") {
+func isDisallowedGatewayMCP(name, title string, rawInput json.RawMessage) bool {
+	if isGatewayMCPIdentifier(name) || isGatewayMCPIdentifier(title) {
+		return true
+	}
+	normName := strings.ToLower(strings.TrimSpace(name))
+	if normName == "" || isMCPProxyTool(normName) {
+		if rawInputTargetsGatewayMCP(rawInput) {
+			return true
+		}
+		normTitle := strings.ToLower(strings.TrimSpace(title))
+		if strings.Contains(normTitle, "mcp") && isGatewayServerMention(normTitle) {
+			return true
+		}
+	}
+	return false
+}
+
+func isMCPProxyTool(normName string) bool {
+	switch normName {
+	case "mcp", "mcp_invoke", "use_mcp_tool", "call_mcp_tool", "mcp_call":
+		return true
+	default:
+		return false
+	}
+}
+
+func isGatewayServerName(s string) bool {
+	lower := strings.ToLower(strings.TrimSpace(s))
+	return lower == "cc-gateway" || lower == "cc_gateway"
+}
+
+func isGatewayServerMention(lower string) bool {
+	return strings.Contains(lower, "cc-gateway") || strings.Contains(lower, "cc_gateway")
+}
+
+func isGatewayMCPIdentifier(candidate string) bool {
+	lower := strings.ToLower(strings.TrimSpace(candidate))
+	if lower == "" {
+		return false
+	}
+	if strings.Contains(lower, "mcp__cc-gateway") || strings.Contains(lower, "mcp__cc_gateway") {
+		return true
+	}
+	if rest, ok := strings.CutPrefix(lower, "mcp__"); ok {
+		server, _, _ := strings.Cut(rest, "__")
+		if isGatewayServerMention(server) {
+			return true
+		}
+	}
+	for _, prefix := range []string{"mcp:", "mcp/", "mcp."} {
+		if rest, ok := strings.CutPrefix(lower, prefix); ok {
+			lower = strings.TrimSpace(rest)
+			break
+		}
+	}
+	for _, server := range []string{"cc-gateway", "cc_gateway"} {
+		if lower == server {
+			return true
+		}
+		for _, sep := range []string{"__", ":", "/", "."} {
+			if strings.HasPrefix(lower, server+sep) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func rawInputTargetsGatewayMCP(raw json.RawMessage) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	var fields map[string]any
+	if json.Unmarshal(raw, &fields) != nil {
+		return false
+	}
+	for _, key := range []string{"server", "server_name", "serverName", "mcp_server", "mcpServer"} {
+		if v, ok := fields[key].(string); ok && isGatewayServerName(v) {
+			return true
+		}
+	}
+	for _, key := range []string{"tool_name", "toolName", "tool", "name"} {
+		if v, ok := fields[key].(string); ok && isGatewayMCPIdentifier(v) {
 			return true
 		}
 	}

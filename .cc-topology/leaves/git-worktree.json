@@ -40,7 +40,7 @@
     },
     {
       "id": "git-worktree-worktree-diff",
-      "name": "diff.go 快照、路径校验与冲突预检",
+      "name": "diff.go 快照与路径校验",
       "kind": "symbol",
       "code_anchors": [
         {

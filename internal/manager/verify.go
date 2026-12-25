@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,6 +19,10 @@ type VerifyOptions struct {
 	ForceRerun    bool
 	ExtraCommands []string
 	Steps         []topology.VerifyStep
+}
+
+func (o VerifyOptions) supplemental() bool {
+	return o.Steps != nil || len(o.ExtraCommands) != 0
 }
 
 func topologyOnlyChanges(changes []worktree.Change) bool {
@@ -55,7 +60,23 @@ func (m *Manager) Verify(ctx context.Context, id string, options VerifyOptions) 
 	}
 	defer m.finishReview(t)
 	ctx = m.reviewContext(ctx, t)
-	diff, report, receipt, err := m.runGate(ctx, t, options)
+	var (
+		diff    worktree.Diff
+		report  gate.Report
+		receipt *gate.Receipt
+	)
+	if t.workspace != nil {
+		var candidate worktree.MergeCandidate
+		diff, report, candidate, err = m.checkIsolated(ctx, t, "", false, options)
+		if closeErr := candidate.Close(); closeErr != nil {
+			slog.Warn("remove verify candidate", "error", closeErr)
+		}
+		if err == nil && !options.supplemental() {
+			receipt = report.Receipt(diff.BaseHead)
+		}
+	} else {
+		diff, report, receipt, err = m.runGate(ctx, t, options)
+	}
 	if report.TreeHash != "" {
 		status := reviewStatus(report)
 		m.mu.Lock()
@@ -82,59 +103,60 @@ func (m *Manager) reviewContext(parent context.Context, t *task) context.Context
 func (m *Manager) runGate(ctx context.Context, t *task, options VerifyOptions) (worktree.Diff, gate.Report, *gate.Receipt, error) {
 	target := m.reviewTree(ctx, t)
 	var (
-		err             error
-		tree, candidate *topology.Topology
-		diff            worktree.Diff
-		report          gate.Report
+		err       error
+		before    string
+		files     []string
+		original  *topology.Topology
+		baseline  gate.DebtReport
+		changes   []worktree.Change
+		diff      worktree.Diff
+		report    gate.Report
+		candidate *topology.Topology
 	)
-	if t.workspace != nil {
-		diff, report, tree, candidate, err = m.review(ctx, t, true)
-		if err != nil {
-			return diff, report, nil, err
+	if target.git {
+		before, files, err = m.git.SnapshotFiles(ctx, target.root, nil)
+		if err == nil {
+			repo := worktree.Repo{Root: target.root}
+			var head string
+			head, err = m.git.ResolveCommit(ctx, repo, "HEAD")
+			if err == nil {
+				diff.BaseHead = head
+				original, err = m.trackedTopology(ctx, repo, head)
+				if err == nil || errors.Is(err, topology.ErrMissing) {
+					baseline, err = m.commitDebt(ctx, repo, head, original)
+				}
+				if err == nil {
+					changes, err = m.git.ChangedFiles(ctx, repo, head, before)
+				}
+			} else if ctx.Err() == nil {
+				// A repository with no commits has an empty baseline.
+				err = nil
+			}
 		}
 	} else {
-		var before string
-		var files []string
-		var original *topology.Topology
-		var baseline gate.DebtReport
-		var changes []worktree.Change
-		if target.git {
-			before, files, err = m.git.SnapshotFiles(ctx, target.root, nil)
-			if err == nil {
-				repo := worktree.Repo{Root: target.root}
-				var head string
-				head, err = m.git.ResolveCommit(ctx, repo, "HEAD")
-				if err == nil {
-					diff.BaseHead = head
-					original, err = m.trackedTopology(ctx, repo, head)
-					if err == nil || errors.Is(err, topology.ErrMissing) {
-						baseline, err = m.commitDebt(ctx, repo, head, original)
-					}
-					if err == nil {
-						changes, err = m.git.ChangedFiles(ctx, repo, head, before)
-					}
-				} else if ctx.Err() == nil {
-					// A repository with no commits has an empty baseline.
-					err = nil
-				}
-			}
-		} else {
-			var state directoryState
-			state, err = scanDirectory(ctx, target.root)
-			before, files = state.hash, state.files
-		}
-		if err != nil {
-			return diff, report, nil, err
-		}
-		diff.TreeHash, diff.Files = before, changes
-		candidate, report, err = gate.ReviewTopology(ctx, target.root, before, original, baseline, files, changes, nil)
-		if err != nil {
-			return diff, report, nil, err
-		}
-		tree = original
+		var state directoryState
+		state, err = scanDirectory(ctx, target.root)
+		before, files = state.hash, state.files
 	}
-	supplemental := options.Steps != nil || len(options.ExtraCommands) != 0
-	plan := preparePlan(&report, tree, candidate, t.NodeIDs)
+	if err != nil {
+		return diff, report, nil, err
+	}
+	diff.TreeHash, diff.Files = before, changes
+	candidate, report, err = gate.ReviewTopology(ctx, target.root, before, original, baseline, files, changes, nil)
+	if err != nil {
+		return diff, report, nil, err
+	}
+	report, err = m.finishVerification(ctx, t, target, report, original, candidate, diff.BaseHead, diff.Files, options)
+	var receipt *gate.Receipt
+	if !options.supplemental() && err == nil {
+		receipt = report.Receipt(diff.BaseHead)
+	}
+	return diff, report, receipt, err
+}
+
+func (m *Manager) finishVerification(ctx context.Context, t *task, target taskTree, report gate.Report, original, candidate *topology.Topology, base string, changes []worktree.Change, options VerifyOptions) (gate.Report, error) {
+	supplemental := options.supplemental()
+	plan := preparePlan(&report, original, candidate, t.NodeIDs)
 	if options.Steps != nil {
 		plan = options.Steps
 	}
@@ -143,26 +165,21 @@ func (m *Manager) runGate(ctx context.Context, t *task, options VerifyOptions) (
 		plan = append(plan, topology.VerifyStep{Name: fmt.Sprintf("Extra command %d", i+1), Command: command})
 	}
 	if err := topology.ValidateVerifySteps(plan); err != nil {
-		return diff, report, nil, err
+		return report, err
 	}
 	var prior *gate.Receipt
 	if report.Passed && !report.VerifyPlanChanged && !options.ForceRerun &&
-		!supplemental && topologyOnlyChanges(diff.Files) {
+		!supplemental && topologyOnlyChanges(changes) {
 		plan = nil
 	} else if !options.ForceRerun {
 		m.mu.Lock()
 		prior = t.receipt
 		if supplemental && t.report != nil && t.report.VerifyStatus == "passed" {
-			prior = t.report.Receipt(diff.BaseHead)
+			prior = t.report.Receipt(base)
 		}
 		m.mu.Unlock()
 	}
-	report, err = m.runVerification(ctx, t, target, report, plan, diff.BaseHead, prior)
-	var receipt *gate.Receipt
-	if !supplemental && err == nil {
-		receipt = report.Receipt(diff.BaseHead)
-	}
-	return diff, report, receipt, err
+	return m.runVerification(ctx, t, target, report, plan, base, prior)
 }
 
 func (m *Manager) runVerification(ctx context.Context, t *task, target taskTree, report gate.Report, plan []topology.VerifyStep, base string, prior *gate.Receipt) (gate.Report, error) {

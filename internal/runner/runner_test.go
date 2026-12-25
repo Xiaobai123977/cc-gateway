@@ -47,16 +47,7 @@ func TestACPProcess(t *testing.T) {
 				currentEffort = "low"
 			}
 		}
-		return []map[string]any{
-			{
-				"type": "select", "id": "permissionMode", "name": "Permission mode", "category": "_permission",
-				"currentValue": currentPerm,
-				"options": []map[string]any{
-					{"value": "default", "name": "Ask"},
-					{"value": "auto", "name": "Auto"},
-					{"value": "bypassPermissions", "name": "Full access"},
-				},
-			},
+		opts := []map[string]any{
 			{
 				"type": "select", "id": "model", "name": "Model", "category": "model",
 				"currentValue": currentModel,
@@ -76,6 +67,25 @@ func TestACPProcess(t *testing.T) {
 				"currentValue": currentEffort, "options": efforts,
 			},
 		}
+		if mode != "no-perm-option" {
+			permOptions := []map[string]any{
+				{"value": "default", "name": "Ask"},
+				{"value": "auto", "name": "Auto"},
+				{"value": "bypassPermissions", "name": "Full access"},
+			}
+			if mode == "perm-ask-only" {
+				permOptions = []map[string]any{
+					{"value": "ask", "name": "Ask"},
+					{"value": "bypassPermissions", "name": "Full access"},
+				}
+			}
+			opts = append([]map[string]any{{
+				"type": "select", "id": "permissionMode", "name": "Permission mode", "category": "_permission",
+				"currentValue": currentPerm,
+				"options":      permOptions,
+			}}, opts...)
+		}
+		return opts
 	}
 
 	pendingPromptID := json.RawMessage(nil)
@@ -203,14 +213,17 @@ func TestACPProcess(t *testing.T) {
 				os.Exit(5)
 			}
 			promptText := params.Prompt[0].Text
-			if mode == "normal" {
-				if !strings.Contains(promptText, "[Gateway Instructions]") || !strings.Contains(promptText, "Scope rules") || !strings.Contains(promptText, "hello\nworld") {
-					os.Exit(6)
+			if mode == "normal" || mode == "perm-ask-only" || mode == "no-perm-option" || mode == "perm-auto" {
+				if mode == "normal" {
+					if !strings.Contains(promptText, "[Gateway Instructions]") || !strings.Contains(promptText, "Scope rules") || !strings.Contains(promptText, "hello\nworld") {
+						os.Exit(6)
+					}
+					if os.Getenv("CC_GATEWAY_WORKER_TOKEN") != "tok-1" {
+						os.Exit(7)
+					}
 				}
-				if os.Getenv("CC_GATEWAY_WORKER_TOKEN") != "tok-1" {
-					os.Exit(7)
-				}
-				// Verify permission callbacks: allow normal tool, reject recursive cc-gateway MCP.
+				// Verify permission callbacks: prefer allow_once over allow_always for normal tools,
+				// and hard-reject recursive cc-gateway MCP calls.
 				permReply = make(chan string, 1)
 				go func(promptID json.RawMessage) {
 					write(map[string]any{
@@ -219,12 +232,13 @@ func TestACPProcess(t *testing.T) {
 							"sessionId": "sess-123",
 							"toolCall":  map[string]any{"toolCallId": "tc1", "name": "bash", "title": "bash"},
 							"options": []map[string]any{
-								{"optionId": "opt-allow", "name": "Allow", "kind": "allow_once"},
+								{"optionId": "opt-allow-always", "name": "Always allow", "kind": "allow_always"},
+								{"optionId": "opt-allow-once", "name": "Allow once", "kind": "allow_once"},
 								{"optionId": "opt-deny", "name": "Deny", "kind": "reject_once"},
 							},
 						},
 					})
-					if got := <-permReply; got != "opt-allow" {
+					if got := <-permReply; got != "opt-allow-once" {
 						os.Exit(8)
 					}
 					write(map[string]any{
@@ -233,7 +247,7 @@ func TestACPProcess(t *testing.T) {
 							"sessionId": "sess-123",
 							"toolCall":  map[string]any{"toolCallId": "tc2", "name": "mcp__cc-gateway__worker", "title": "mcp__cc-gateway__worker"},
 							"options": []map[string]any{
-								{"optionId": "opt-allow", "name": "Allow", "kind": "allow_once"},
+								{"optionId": "opt-allow-once", "name": "Allow once", "kind": "allow_once"},
 								{"optionId": "opt-deny", "name": "Deny", "kind": "reject_once"},
 							},
 						},
@@ -257,7 +271,7 @@ func TestACPProcess(t *testing.T) {
 							"sessionId": "sess-123",
 							"update": map[string]any{
 								"sessionUpdate": "agent_message_chunk", "messageId": "msg-1",
-								"content": map[string]any{"type": "text", "text": "ok:" + currentModel + ":" + currentEffort + ":" + currentMode},
+								"content": map[string]any{"type": "text", "text": "ok:" + currentModel + ":" + currentEffort + ":" + currentMode + ":" + currentPerm},
 							},
 						},
 					})
@@ -364,7 +378,7 @@ func TestACPRunAndResumeAndInterrupt(t *testing.T) {
 			t.Fatalf("unexpected session event: %+v", events)
 		}
 		last := events[len(events)-1]
-		if last.Kind != Result || last.Failed || last.Summary != "ok:model-b:max:plan" {
+		if last.Kind != Result || last.Failed || last.Summary != "ok:model-b:max:plan:default" {
 			t.Fatalf("unexpected result: %+v", last)
 		}
 		var reads []string
@@ -375,6 +389,41 @@ func TestACPRunAndResumeAndInterrupt(t *testing.T) {
 		}
 		if !slices.Equal(reads, []string{"main.go"}) {
 			t.Fatalf("reads = %v", reads)
+		}
+	})
+
+	t.Run("permission-mode-variants", func(t *testing.T) {
+		cases := []struct {
+			name     string
+			envMode  string
+			reqPerm  string
+			wantPerm string
+		}{
+			{"auto-preserved", "perm-auto", "auto", "auto"},
+			{"bypass-maps-to-ask", "perm-ask-only", "bypassPermissions", "ask"},
+			{"no-permission-option-compat", "no-perm-option", "bypassPermissions", "bypassPermissions"},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Setenv("CCG_TEST_ACP_MODE", tc.envMode)
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				var events []Event
+				acp := ACP{Grace: 400 * time.Millisecond}
+				err := acp.run(ctx, exec.Command(exe, "-test.run=^TestACPProcess$"), Request{
+					Workdir:        dir,
+					Prompt:         "hello",
+					PermissionMode: tc.reqPerm,
+				}, func(event Event) { events = append(events, event) })
+				if err != nil {
+					t.Fatalf("%s failed: %v", tc.name, err)
+				}
+				last := events[len(events)-1]
+				wantSummary := "ok:model-a:medium:default:" + tc.wantPerm
+				if last.Kind != Result || last.Failed || last.Summary != wantSummary {
+					t.Fatalf("%s: got summary=%q, want %q", tc.name, last.Summary, wantSummary)
+				}
+			})
 		}
 	})
 
@@ -511,6 +560,151 @@ func TestACPRunAndResumeAndInterrupt(t *testing.T) {
 			t.Fatalf("unexpected capabilities: %+v", caps)
 		}
 	})
+}
+
+func TestHandlePermissionRequest(t *testing.T) {
+	defaultOptions := []map[string]any{
+		{"optionId": "allow-always", "name": "Always allow", "kind": "allow_always"},
+		{"optionId": "allow-once", "name": "Allow once", "kind": "allow_once"},
+		{"optionId": "deny", "name": "Deny", "kind": "reject_once"},
+	}
+
+	makeParams := func(toolCall map[string]any, options []map[string]any) json.RawMessage {
+		t.Helper()
+		b, err := json.Marshal(map[string]any{
+			"sessionId": "sess-1",
+			"toolCall":  toolCall,
+			"options":   options,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+
+	extractOptionID := func(res map[string]any) (outcome, optionID string) {
+		out, _ := res["outcome"].(map[string]any)
+		outcome, _ = out["outcome"].(string)
+		optionID, _ = out["optionId"].(string)
+		return outcome, optionID
+	}
+
+	cases := []struct {
+		name        string
+		toolCall    map[string]any
+		options     []map[string]any
+		wantOutcome string
+		wantOption  string
+	}{
+		{
+			name:        "normal-bash-prefers-allow-once",
+			toolCall:    map[string]any{"name": "bash", "title": "Run cc-gateway go test", "rawInput": map[string]any{"command": "go test ./cmd/cc-gateway"}},
+			options:     defaultOptions,
+			wantOutcome: "selected",
+			wantOption:  "allow-once",
+		},
+		{
+			name:        "normal-edit-inside-cc-gateway-repo-allowed",
+			toolCall:    map[string]any{"name": "edit", "title": "Edit D:\\CC\\cmd\\cc-gateway\\main.go", "rawInput": map[string]any{"path": "D:\\CC\\cmd\\cc-gateway\\main.go"}},
+			options:     defaultOptions,
+			wantOutcome: "selected",
+			wantOption:  "allow-once",
+		},
+		{
+			name:        "other-mcp-server-allowed",
+			toolCall:    map[string]any{"name": "mcp__github__list_issues", "title": "mcp__github__list_issues"},
+			options:     defaultOptions,
+			wantOutcome: "selected",
+			wantOption:  "allow-once",
+		},
+		{
+			name:        "other-mcp-invoke-allowed",
+			toolCall:    map[string]any{"name": "mcp_invoke", "title": "Invoke MCP tool", "rawInput": map[string]any{"tool_name": "mcp__github__list_issues"}},
+			options:     defaultOptions,
+			wantOutcome: "selected",
+			wantOption:  "allow-once",
+		},
+		{
+			name:        "mcode-mcp-cc-gateway-denied",
+			toolCall:    map[string]any{"name": "mcp__cc-gateway__cc_start", "title": "Start isolated task"},
+			options:     defaultOptions,
+			wantOutcome: "selected",
+			wantOption:  "deny",
+		},
+		{
+			name:        "underscore-mcp-cc-gateway-denied",
+			toolCall:    map[string]any{"name": "mcp__cc_gateway__cc_list", "title": "List tasks"},
+			options:     defaultOptions,
+			wantOutcome: "selected",
+			wantOption:  "deny",
+		},
+		{
+			name:        "plugin-prefixed-mcp-cc-gateway-denied",
+			toolCall:    map[string]any{"name": "mcp__plugin_local_cc-gateway__cc_merge", "title": "Merge task"},
+			options:     defaultOptions,
+			wantOutcome: "selected",
+			wantOption:  "deny",
+		},
+		{
+			name:        "server-colon-prefixed-denied",
+			toolCall:    map[string]any{"name": "cc-gateway:cc_start", "title": "cc-gateway:cc_start"},
+			options:     defaultOptions,
+			wantOutcome: "selected",
+			wantOption:  "deny",
+		},
+		{
+			name:        "server-slash-prefixed-denied",
+			toolCall:    map[string]any{"name": "cc-gateway/cc_verify", "title": "Verify"},
+			options:     defaultOptions,
+			wantOutcome: "selected",
+			wantOption:  "deny",
+		},
+		{
+			name:        "mcp-invoke-with-gateway-tool-name-denied",
+			toolCall:    map[string]any{"name": "mcp_invoke", "title": "mcp_invoke", "rawInput": map[string]any{"tool_name": "mcp__cc-gateway__cc_start"}},
+			options:     defaultOptions,
+			wantOutcome: "selected",
+			wantOption:  "deny",
+		},
+		{
+			name:        "mcp-proxy-with-gateway-server-denied",
+			toolCall:    map[string]any{"name": "use_mcp_tool", "title": "Call MCP tool", "rawInput": map[string]any{"server": "cc-gateway", "tool": "cc_list"}},
+			options:     defaultOptions,
+			wantOutcome: "selected",
+			wantOption:  "deny",
+		},
+		{
+			name:        "title-only-acp-agent-gateway-mcp-denied",
+			toolCall:    map[string]any{"title": "MCP cc-gateway: cc_start"},
+			options:     defaultOptions,
+			wantOutcome: "selected",
+			wantOption:  "deny",
+		},
+		{
+			name:        "fallback-allow-always-when-no-allow-once",
+			toolCall:    map[string]any{"name": "bash", "title": "bash"},
+			options:     []map[string]any{{"optionId": "allow-always", "name": "Always allow", "kind": "allow_always"}},
+			wantOutcome: "selected",
+			wantOption:  "allow-always",
+		},
+		{
+			name:        "gateway-mcp-cancelled-when-no-reject-option",
+			toolCall:    map[string]any{"name": "mcp__cc-gateway__cc_start", "title": "mcp__cc-gateway__cc_start"},
+			options:     []map[string]any{{"optionId": "allow-once", "name": "Allow once", "kind": "allow_once"}},
+			wantOutcome: "cancelled",
+			wantOption:  "",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res := handlePermissionRequest(makeParams(tc.toolCall, tc.options))
+			outcome, optionID := extractOptionID(res)
+			if outcome != tc.wantOutcome || optionID != tc.wantOption {
+				t.Fatalf("got (%q, %q), want (%q, %q)", outcome, optionID, tc.wantOutcome, tc.wantOption)
+			}
+		})
+	}
 }
 
 func TestParseCommand(t *testing.T) {
