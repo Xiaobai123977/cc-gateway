@@ -1,6 +1,6 @@
-# 核心模块梳理与优化 TODO
+# 核心模块梳理与优化 TODO（v2.1.0 已收官）
 
-> **执行原则**：先通盘审完核心模块，**能不动就不动**；所有改动先记账，审清全局后再统一拍板。
+> **状态**：**v2.1.0 全部批次改造、外围扫尾、GitHub 发布与本机真机验收已圆满完成**（核心提交：`fa6b468`、`7170683`、`6f19337`，发布标签：`v2.1.0`）。
 
 ---
 
@@ -66,17 +66,14 @@
   - 现状：硬编码 `MaxNodes = 65536`、`MaxShards = 2048`、`TotalSizeLimit = 32 MiB`。
   - 方向：真要跑 65 万节点规模时对应抬高上限。
 
-### B. 代码叶子盲区与多语言解析（留待审完 `internal/gate` 后统一评估）
+### B. 未来可选演进项（v2.1.0 暂不实施，按需再看）
 
-- [ ] **代码叶子“目录盲区”软警告**
-  - 方向：不加硬阻断，而是对已拆成代码叶子的文件提供软提醒（例如：文件里新增了一块未归属到任何叶子的逻辑、或单个叶子绑定的代码过厚影响压缩率）。
-- [ ] **非 Go 语言符号解析定位**（`internal/topology/source.go`）
-  - 现状：Go 用 `go/parser` 真 AST；TS/JS/Python/Rust 用轻量正则且无条件标 `Parsed = true`，容易漏认类方法或误报。
-  - 方向：结合 `gate` 审查后决定是收紧标记、退回文件级，还是按需接真 AST 解析器。
+- [ ] **代码叶子“目录盲区”软提醒**（如未来需要语言无关的大文件覆盖度提示，再按需评估）。
+- [x] **非 Go 语言符号解析定位**：v2.1.0 已彻底去语言特化，`gate` 不再依赖任何语言 AST/正则，`source.go` 仅作 `topology` 查询行号辅助展示。
 
-### C. 可选代码洁癖（低优先级，不影响效率，可不做）
+### C. 可选代码洁癖
 
-- [ ] 如未来要将 `internal/topology` 独立抽库复用，可将 `BuildTaskContext` 里硬编码的调度 Prompt 移回 `internal/manager`，并复用 `Index.SubtreeDeps` 合并重复的 `dependenciesFor`。
+- [x] `BuildTaskContext` 与硬编码调度 Prompt 已在第 2 批随 `nodes` 降级为轻量占用标签一并彻底删除。
 
 ---
 
@@ -203,3 +200,18 @@
 - `internal/web`：第 2 批已完整适配新字段（覆盖率待处理/已放行、`findings`/`passed_findings`/`checks`、已删 `/verify-log`），仅 `index.html` 沿用了一处无害的 CSS 类名 `class="quadrants"`。
 - `internal/tray`：纯 Windows 托盘壳子，与业务零耦合，零残留。
 - `internal/workerapi`（78 行）与 `internal/textutil`（19 行 UTF-8 安全截断）：极简干净，零残留。
+
+---
+
+## 七、v2.1.0 发布与本机部署验收记录
+
+- [x] **代码提交与发版**：`fa6b468`（第 1 批）→ `7170683`（第 2 批 v2.1.0，净删减 3,724 行）→ `6f19337`（外围扫尾），已推送至 `origin/main` 并打标推送 **`v2.1.0`** 触发 GitHub Release 三平台自动打包。
+- [x] **本机全局 Skill 同步**：已同步更新 `C:\Users\Administrator\.agents\skills\cc-orchestrator\SKILL.md` 为 v2.1.0（4 工具 + `probe.json` 台账 + 256 批量等待 + 队列免检出合入）。
+- [x] **本机网关二进制更新**：使用 `CGO_ENABLED=0 go build -trimpath -ldflags="-H=windowsgui -s -w -X cc-gateway/internal/mcp.Version=2.1.0"` 编译并替换 `D:\cc-gateway\cc-gateway.exe`（**10.52 MB，无黑窗托盘版**；同步更新 `D:\CC\dist\cc-gateway.exe`）。
+- [x] **真机 6 项端到端实测全部通过**：
+  - MCP `initialize` 返回 `version: 2.1.0`；
+  - `tools/list` 固定返回 4 工具（`topology` / `worker` / `wait` / `merge`）；
+  - `topology(mode="coverage")` 返回 `93/93` 已归属、`0` 缺口；
+  - `worker(list_capabilities: true)` 对接本机 `minimax-code 0.9.2`（8 模型），冷启动 `2059ms` → 命中缓存 `4ms`；
+  - Web `/api/topology` 返回 `200 OK`（28 模块 / 49 折叠连线）；
+  - 真实派发非隔离 `mcode acp` 只读任务 + `wait` 实测返回 `1.25.0`（`files_read: 1`）。
