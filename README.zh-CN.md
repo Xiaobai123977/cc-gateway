@@ -9,10 +9,10 @@
 
 ## 核心架构（v2.2.0）
 
-1. **高压缩率的活体代码目录（彻底语言无关）**：以 `.cc-topology/` 纯 JSON 分片维护仓库架构与代码叶子，内置倒排索引（10 万级节点亚毫秒响应）。彻底删除语言专属 AST 拦截与死代码可达性图，`coverage` 聚焦纯语言无关的全仓文件归属覆盖率，允许多个模块共享同一文件。
+1. **高压缩率活体代码目录 + 冷启动轻量导航卡（彻底语言无关）**：以 `.cc-topology/` 纯 JSON 分片维护仓库架构与代码叶子，内置倒排索引（10 万级节点亚毫秒响应）。派发 `worker` 时传入 `nodes`，网关自动注入上限 2 KiB 的轻量坐标卡（节点摘要、约束、文件路径与实时符号行号区间），子代理开局第一轮直奔目标行号。
 2. **日常只验本次 Diff + 责任二选一仓库台账（`.cc-topology/probe.json`）**：砍掉网关强制外部 `verify` 测试执行器；测试流水账（`checks`）与责任放行理由（`passes`）直接写入 `.cc-topology/probe.json` 随代码提交进 Git 历史。面对任何缺口（`unowned_file`、`missing_anchor_file`、`missing_dep_manifest`），执行者二选一：**要么修掉，要么在 `passes` 里写明非空原因放行**。
-3. **隔离工作树可选 + 交差与主分支彻底解耦**：老仓库初始化拓扑或只读摸底默认不隔离（`isolate: false` 原地执行）；并行改代码时显式开启 `isolate: true`（可通过 `--worktree-dir` / `CC_GATEWAY_WORKTREE_DIR` 指定工作树目录，已移除 `symlink_paths`）。子代理 `worker submit` 只验自己分支的 Diff 与 `probe.json` 台账，绝不因主分支前进被打回。
-4. **每仓库排队 20ms 免检出合并**：同仓库并发 `merge` 自动串行排队，直接调用原生 `git merge-tree --write-tree` 在对象库完成零检出合并，毫秒级核对最终 Diff 与台账，通过 `git update-ref --stdin` CAS 原子发布，并在锁外自动清理临时工作树与分支。
+3. **隔离工作树可选 + 交差解耦 + 自定义缓存保活**：老仓库初始化拓扑或只读摸底默认不隔离（`isolate: false` 原地执行）；并行改代码时显式开启 `isolate: true`（支持 `--worktree-dir` / `CC_GATEWAY_WORKTREE_DIR`）。`worker submit` 只验自己分支的 Diff 与 `probe.json`，绝不因主分支前进被打回。`wait` 默认 240s 缓存保活，支持通过 `/mcp?keepalive=<sec>` 按客户端覆盖（最长 3600s）。
+4. **每仓库排队 20ms 免检出合并 + `probe.json` 三路语义自动合并**：同仓库并发 `merge` 自动串行排队，通过原生 `git merge-tree --write-tree` 在对象库完成零检出合并；当 `.cc-topology/probe.json` 是唯一冲突文件时自动执行严格三路 JSON 合并（彻底消除多路并发台账热点冲突，同 key 冲突仍退回），再通过 `git update-ref --stdin` CAS 原子发布并在锁外自动清理临时工作树与分支。
 
 ## 快速开始
 
@@ -38,9 +38,9 @@ claude mcp add --transport http cc-gateway http://127.0.0.1:8765/mcp
 | 工具 | 参数 | 行为 |
 | --- | --- | --- |
 | `topology` | `workdir` 与 `task_id` 二选一（`mode="schema"` 皆可省略）；可选 `mode`（`shallow`、`node`、`lookup`、`coverage`、`deps`、`schema`）、`node_id`、`node_ids`（最多 16 个）、`depth`（根浅层默认 2，最大 3）、`path`、`line`、`symbol`、`query`、`kind`、`limit`（默认 20，最大 50）、`offset`。 | 查询一二级架构骨架、批量节点详情与实时源码行区间、倒排搜索与路径/符号反查、纯文件归属 `coverage`、外部依赖 `deps` 或建图 `schema`。 |
-| `worker` | 能力探测：`list_capabilities: true`（可选 `workdir`）。新建（省略 `task_id` 或 `"new"`）：`workdir`、`prompt`，可选 `title`、`isolate`、`base_branch`、`nodes`、`model`、`thought_level`、`mode`、`max_turns`。已有 `task_id`：发新 `prompt`（空闲自动续跑，运行中自动打断并重定向），或 `stop: true` 纯停止。 | 无头模式（`bypassPermissions`）启动、续跑、自动打断转向或停止 ACP 子代理。`nodes` 仅作为轻量同仓模块占用标签。 |
+| `worker` | 能力探测：`list_capabilities: true`（可选 `workdir`）。新建（省略 `task_id` 或 `"new"`）：`workdir`、`prompt`，可选 `title`、`isolate`、`base_branch`、`nodes`、`model`、`thought_level`、`mode`、`max_turns`。已有 `task_id`：发新 `prompt`（空闲自动续跑，运行中自动打断并重定向），或 `stop: true` 纯停止。 | 无头模式（`bypassPermissions`）启动、续跑、自动打断转向或停止 ACP 子代理。`nodes` 标记同仓模块占用，并自动注入轻量冷启动拓扑坐标卡（路径、实时行号、约束）。 |
 | `wait` | `task_id` 或最多 256 个 `task_ids`；可选 `peek: true`。 | 默认 240 秒返回缓存保活 `keepalive`（支持 `--cache-keepalive-sec` 或 `/mcp?keepalive=<sec>` 最长 3600 秒覆盖）。批量监控时通过 `completed[]` 一次打包返回所有已完成任务的完整结果（含 `checks`、`passed_findings`、`diff_stat`、`touched_modules`、`files_read`）。 |
-| `merge` | `task_id`；可选 `commit_message`、`abandon: true`。 | 每仓库自动排队执行 20ms 免检出合并、核对最终 Diff 与 `probe.json` 台账、原子推进主分支并在锁外清理临时目录；`abandon: true` 直接强制丢弃并清理。 |
+| `merge` | `task_id`；可选 `commit_message`、`abandon: true`。 | 每仓库自动排队执行 20ms 免检出合并（含 `.cc-topology/probe.json` 三路语义自动合并）、核对最终 Diff 与台账、原子推进主分支并在锁外清理临时目录；`abandon: true` 直接强制丢弃并清理。 |
 
 ## 子任务回环 CLI
 
