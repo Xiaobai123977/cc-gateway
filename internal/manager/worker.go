@@ -17,7 +17,7 @@ func workerProtocol() string {
 	return "Gateway worker protocol. Use the prefix for your shell:\nBash: " + bash + "\nPowerShell: " + ps +
 		"\nUse worker topology for shallow navigation, indexed lookups, dependency queries, and file-ownership coverage." +
 		"\nWork in your assigned checkout. Record your test runs in .cc-topology/probe.json under checks ([{name,status,note}])." +
-		"\nBefore ending, run worker submit. It checks only your current diff and .cc-topology/probe.json (never blocked by base branch advances)." +
+		"\nBefore ending, run worker submit. Do not run git commit manually; use worker submit instead. It checks only your current diff and .cc-topology/probe.json (never blocked by base branch advances)." +
 		"\nFor any finding, either fix it or document the real reason in .cc-topology/probe.json under passes[target_or_path] with a non-empty note." +
 		"\nOnce submission is accepted, stop editing and return a concise summary immediately." +
 		"\nDo not call gateway MCP tools or merge into the base branch." +
@@ -129,6 +129,28 @@ func (m *Manager) SubmitWorker(ctx context.Context, id, token string) (gate.Repo
 	stop := context.AfterFunc(r.ctx, cancel)
 	defer stop()
 
+	report, submission, submittedTree, _, err := m.evaluateSubmission(ctx, t)
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !m.workerTaskValid(t, token) {
+		return report, nil, ErrWorkerAccess
+	}
+	t.report, t.conflict, t.PRStatus = report.Clone(), nil, reviewStatus(report)
+	if err != nil || submission == nil {
+		t.PRStatus = "gate_failed"
+		m.transitionLocked(t, "worker submission: "+t.PRStatus)
+		return report, nil, err
+	}
+	t.Submitted, t.submission, t.submittedTree = true, submission, submittedTree
+	t.PRStatus = "submitted"
+	m.transitionLocked(t, "worker submission: "+t.PRStatus)
+	return report, submission.clone(), nil
+}
+
+func (m *Manager) evaluateSubmission(ctx context.Context, t *task) (gate.Report, *Submission, string, bool, error) {
 	var (
 		err           error
 		root          string
@@ -223,22 +245,5 @@ func (m *Manager) SubmitWorker(ctx context.Context, id, token string) (gate.Repo
 			stopDiff()
 		}
 	}
-
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if !m.workerTaskValid(t, token) {
-		return report, nil, ErrWorkerAccess
-	}
-	t.report, t.conflict, t.PRStatus = report.Clone(), nil, reviewStatus(report)
-	if err != nil || submission == nil {
-		t.PRStatus = "gate_failed"
-		m.transitionLocked(t, "worker submission: "+t.PRStatus)
-		return report, nil, err
-	}
-	t.Submitted, t.submission, t.submittedTree = true, submission, submittedTree
-	t.PRStatus = "submitted"
-	m.transitionLocked(t, "worker submission: "+t.PRStatus)
-	return report, submission.clone(), nil
+	return report, submission, submittedTree, len(changes) > 0, err
 }

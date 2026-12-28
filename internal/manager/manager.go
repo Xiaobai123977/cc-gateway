@@ -80,11 +80,13 @@ type Event struct {
 
 type WaitResult struct {
 	Snapshot
-	RecentActions []string     `json:"recent_actions"`
-	TimedOut      bool         `json:"timed_out"`
-	Completed     []WaitResult `json:"completed,omitempty"`
-	OtherTasks    []WaitTask   `json:"other_tasks,omitempty"`
-	Submission    *Submission  `json:"submission,omitempty"`
+	RecentActions []string       `json:"recent_actions"`
+	TimedOut      bool           `json:"timed_out"`
+	IdleSec       int            `json:"idle_sec,omitempty"`
+	Completed     []WaitResult   `json:"completed,omitempty"`
+	OtherTasks    []WaitTask     `json:"other_tasks,omitempty"`
+	Submission    *Submission    `json:"submission,omitempty"`
+	Findings      []gate.Finding `json:"findings,omitempty"`
 }
 
 type WaitTask struct {
@@ -92,6 +94,8 @@ type WaitTask struct {
 	Status      Status `json:"status"`
 	Phase       string `json:"phase"`
 	CurrentTool string `json:"current_tool"`
+	Turns       int    `json:"turns,omitempty"`
+	IdleSec     int    `json:"idle_sec,omitempty"`
 }
 
 type Inspection struct {
@@ -190,6 +194,7 @@ type task struct {
 	events        ring
 	actions       []action
 	activeTools   []action
+	lastEventAt   time.Time
 	workspace     *worktree.Workspace
 	report        *gate.Report
 	reviewCancel  context.CancelFunc
@@ -612,6 +617,7 @@ func (m *Manager) execute(ctx context.Context, t *task, r *round, req runner.Req
 	}
 	t.mu.Lock()
 	submittedTree := t.submittedTree
+	needsAutoSubmit := t.workspace != nil && !r.interrupted && !r.resultFailed && err == nil && r.resultSeen
 	t.mu.Unlock()
 	var stale bool
 	if submittedTree != "" {
@@ -619,11 +625,31 @@ func (m *Manager) execute(ctx context.Context, t *task, r *round, req runner.Req
 		stale = m.checkReviewTree(checkCtx, m.reviewTree(checkCtx, t), submittedTree) != nil
 		stop()
 	}
+	var autoReport gate.Report
+	var autoSub *Submission
+	var autoTree string
+	var autoRan bool
+	if needsAutoSubmit && submittedTree == "" {
+		autoCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		var hasChanges bool
+		var evalErr error
+		autoReport, autoSub, autoTree, hasChanges, evalErr = m.evaluateSubmission(autoCtx, t)
+		stop()
+		autoRan = evalErr == nil && hasChanges
+	}
 
 	m.mu.Lock()
 	t.mu.Lock()
 	if stale && t.submittedTree == submittedTree {
 		t.invalidateSubmission()
+	}
+	if autoRan {
+		t.report, t.conflict = autoReport.Clone(), nil
+		if autoSub != nil {
+			t.Submitted, t.submission, t.submittedTree, t.PRStatus = true, autoSub, autoTree, "submitted"
+		} else {
+			t.PRStatus = "gate_failed"
+		}
 	}
 	t.Status, t.Phase, t.CurrentTool = Idle, "", ""
 	t.FinishedAt = time.Now()
@@ -742,7 +768,9 @@ func (m *Manager) transitionLocked(t *task, message string) {
 
 func (m *Manager) recordLocked(t *task, event Event, saveSnapshot bool) {
 	t.Revision++
-	event.Sequence, event.Round, event.Time = t.Revision, t.Round, time.Now()
+	now := time.Now()
+	t.lastEventAt = now
+	event.Sequence, event.Round, event.Time = t.Revision, t.Round, now
 	t.events.add(event)
 	m.persist(t, event, saveSnapshot)
 	m.broadcast()
@@ -846,7 +874,10 @@ func (m *Manager) Wait(ctx context.Context, ids []string, timeout time.Duration)
 				active = view
 				active.TimedOut = true
 			}
-			others = append(others, WaitTask{ID: t.ID, Status: view.Status, Phase: view.Phase, CurrentTool: view.CurrentTool})
+			others = append(others, WaitTask{
+				ID: t.ID, Status: view.Status, Phase: view.Phase, CurrentTool: view.CurrentTool,
+				Turns: view.Turns, IdleSec: view.IdleSec,
+			})
 			t.mu.Unlock()
 		}
 		if len(finishedList) > 0 {
@@ -907,8 +938,14 @@ func (t *task) snapshot() Snapshot {
 
 func (t *task) waitResult(timedOut bool) WaitResult {
 	result := WaitResult{Snapshot: t.snapshot(), TimedOut: timedOut, RecentActions: make([]string, 0, len(t.actions)), Submission: t.submission.clone()}
+	if t.Status.Active() && !t.lastEventAt.IsZero() {
+		result.IdleSec = max(0, int(time.Since(t.lastEventAt).Seconds()))
+	}
 	for _, item := range t.actions {
 		result.RecentActions = append(result.RecentActions, item.label)
+	}
+	if !t.Submitted && t.report != nil && !t.report.Passed && len(t.report.Findings) > 0 {
+		result.Findings = slices.Clone(t.report.Findings)
 	}
 	return result
 }

@@ -14,7 +14,7 @@
     },
     "mcp": {
       "status": "probed",
-      "note": "Streamable HTTP 握手返回 v2.2.0，tools/list 固定依次返回 topology、worker、wait、merge 四工具，支持 240s 默认保活与 /mcp?keepalive=<sec> 按客户端覆盖及批量返回 completed 列表。"
+      "note": "Streamable HTTP 握手返回 v2.2.1，tools/list 固定依次返回 topology、worker、wait、merge 四工具，支持 170s 默认保活与 /mcp?keepalive=<sec> 按客户端覆盖、运行中 turns/idle_sec 进度及批量返回 completed 列表。"
     },
     "worker-cli": {
       "status": "probed",
@@ -70,7 +70,7 @@
     {
       "name": "go test -count=1 ./...",
       "status": "passed",
-      "note": "Full suite including v2.2.0 keepalive query override, cold-start topology NavigationCard, probe.json 3-way semantic auto-merge, and self-hosted topology zero-debt"
+      "note": "Full suite including v2.2.1 170s keepalive, isolated auto-submit fallback, WaitTask turns/idle_sec, cold-start topology NavigationCard, and probe.json 3-way semantic auto-merge"
     }
   ]
 }

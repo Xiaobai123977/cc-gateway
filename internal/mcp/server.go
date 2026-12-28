@@ -19,9 +19,9 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-var Version = "2.2.0"
+var Version = "2.2.1"
 
-const DefaultCacheKeepalive = 240 * time.Second
+const DefaultCacheKeepalive = 170 * time.Second
 const maxWaitSeconds = 600
 const maxKeepaliveSeconds = 3600
 const protocolHeartbeat = 18 * time.Second
@@ -128,6 +128,8 @@ type waitResult struct {
 	TimedOut       bool                  `json:"timed_out"`
 	Phase          string                `json:"phase,omitempty"`
 	CurrentTool    string                `json:"current_tool,omitempty"`
+	Turns          int                   `json:"turns,omitempty"`
+	IdleSec        int                   `json:"idle_sec,omitempty"`
 	RecentActions  []string              `json:"recent_actions,omitempty"`
 	Completed      []waitResult          `json:"completed,omitempty"`
 	OtherTasks     []manager.WaitTask    `json:"other_tasks,omitempty"`
@@ -140,6 +142,7 @@ type waitResult struct {
 	TouchedModules []string              `json:"touched_modules,omitempty"`
 	ProbeUpdated   *bool                 `json:"probe_updated,omitempty"`
 	Checks         []topology.CheckEntry `json:"checks,omitempty"`
+	Findings       []gate.Finding        `json:"findings,omitempty"`
 	PassedFindings []gate.Finding        `json:"passed_findings,omitempty"`
 	TreeHash       string                `json:"tree_hash,omitempty"`
 	FilesRead      int                   `json:"files_read"`
@@ -162,6 +165,7 @@ func buildWaitResult(result manager.WaitResult, peek bool) waitResult {
 	}
 	if result.TimedOut || peek {
 		out.Phase, out.CurrentTool = result.Phase, textutil.Clip(result.CurrentTool, 120)
+		out.Turns, out.IdleSec = result.Turns, result.IdleSec
 		for _, action := range result.RecentActions {
 			out.RecentActions = append(out.RecentActions, textutil.Clip(action, 120))
 		}
@@ -181,6 +185,8 @@ func buildWaitResult(result manager.WaitResult, peek bool) waitResult {
 			out.TouchedModules, out.ProbeUpdated = s.TouchedModules, &s.ProbeUpdated
 			out.Checks = slices.Clone(s.Checks)
 			out.PassedFindings = findingPreview(s.PassedFindings)
+		} else if len(result.Findings) > 0 {
+			out.Findings = findingPreview(result.Findings)
 		}
 	}
 	if out.Summary == "" && (out.Submitted == nil || !*out.Submitted || result.Status == manager.Failed) {
@@ -290,7 +296,7 @@ func newServer(tasks *manager.Manager, heartbeat, cacheKeepalive time.Duration) 
 	add(s, "worker", "cc-gateway: Start an ACP worker (optional isolate, nodes, model, thought_level, mode), send a new prompt to resume an idle task or auto-interrupt-and-redirect a running task, stop: true to stop, or list_capabilities: true to query agent options.", func(ctx context.Context, _ *sdk.CallToolRequest, in WorkerArgs) (workerResult, error) {
 		return worker(ctx, tasks, in)
 	})
-	add(s, "wait", "cc-gateway: Wait for finished tasks (up to 256 task_ids, returning all completed tasks in one batch) with automatic cache keepalive (default 240s, configurable via --cache-keepalive-sec or /mcp?keepalive=<sec>). On keepalive, immediately call wait again with the returned task_ids. Use peek: true only for immediate status.", func(ctx context.Context, req *sdk.CallToolRequest, in waitArgs) (any, error) {
+	add(s, "wait", "cc-gateway: Wait for finished tasks (up to 256 task_ids, returning all completed tasks in one batch) with automatic cache keepalive (default 170s, configurable via --cache-keepalive-sec or /mcp?keepalive=<sec>). On keepalive, immediately call wait again with the returned task_ids. Use peek: true only for immediate status.", func(ctx context.Context, req *sdk.CallToolRequest, in waitArgs) (any, error) {
 		return wait(ctx, tasks, req, in, heartbeat, cacheKeepalive)
 	})
 	registerReview(s, tasks)
