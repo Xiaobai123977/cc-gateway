@@ -7,6 +7,8 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"cc-gateway/internal/gate"
@@ -17,11 +19,28 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-var Version = "2.1.0"
+var Version = "2.2.0"
 
-const DefaultCacheKeepalive = 150 * time.Second
+const DefaultCacheKeepalive = 240 * time.Second
 const maxWaitSeconds = 600
+const maxKeepaliveSeconds = 3600
 const protocolHeartbeat = 18 * time.Second
+
+type keepaliveContextKey struct{}
+
+func withKeepaliveQuery(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if raw := strings.TrimSpace(r.URL.Query().Get("keepalive")); raw != "" {
+			sec, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil || sec < 0 || sec > maxKeepaliveSeconds {
+				http.Error(w, "keepalive query parameter must be an integer between 0 and 3600", http.StatusBadRequest)
+				return
+			}
+			r = r.WithContext(context.WithValue(r.Context(), keepaliveContextKey{}, time.Duration(sec)*time.Second))
+		}
+		next.ServeHTTP(w, r)
+	})
+}
 
 type WorkerArgs struct {
 	ID               string   `json:"task_id,omitempty" jsonschema:"Existing task_id to resume or interrupt-and-redirect with a new prompt, or omit/new to start a new task."`
@@ -178,13 +197,16 @@ func wait(ctx context.Context, tasks *manager.Manager, req *sdk.CallToolRequest,
 	if args.ID != "" {
 		ids = []string{args.ID}
 	}
+	if override, ok := ctx.Value(keepaliveContextKey{}).(time.Duration); ok {
+		cacheKeepalive = override
+	}
 	timeout := maxWaitSeconds * time.Second
 	if args.Peek {
 		timeout = 0
 	}
-	keepaliveFirst := cacheKeepalive > 0 && cacheKeepalive <= timeout
+	keepaliveFirst := !args.Peek && cacheKeepalive > 0
 	if keepaliveFirst {
-		timeout = cacheKeepalive
+		timeout = min(cacheKeepalive, maxKeepaliveSeconds*time.Second)
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -237,7 +259,8 @@ func Register(mux *http.ServeMux, tasks *manager.Manager, cacheKeepalive time.Du
 
 func registerHTTP(mux *http.ServeMux, server *sdk.Server) {
 	get := func(*http.Request) *sdk.Server { return server }
-	mux.Handle("/mcp", sdk.NewStreamableHTTPHandler(get, &sdk.StreamableHTTPOptions{SessionTimeout: time.Hour, MaxRequestBodyBytes: 2 << 20}))
+	handler := sdk.NewStreamableHTTPHandler(get, &sdk.StreamableHTTPOptions{SessionTimeout: time.Hour, MaxRequestBodyBytes: 2 << 20})
+	mux.Handle("/mcp", withKeepaliveQuery(handler))
 }
 
 // newToolServer orders the 4 gateway tools after the SDK's name-sorted lookup.
@@ -267,7 +290,7 @@ func newServer(tasks *manager.Manager, heartbeat, cacheKeepalive time.Duration) 
 	add(s, "worker", "cc-gateway: Start an ACP worker (optional isolate, nodes, model, thought_level, mode), send a new prompt to resume an idle task or auto-interrupt-and-redirect a running task, stop: true to stop, or list_capabilities: true to query agent options.", func(ctx context.Context, _ *sdk.CallToolRequest, in WorkerArgs) (workerResult, error) {
 		return worker(ctx, tasks, in)
 	})
-	add(s, "wait", "cc-gateway: Wait for finished tasks (up to 256 task_ids, returning all completed tasks in one batch) for up to 600s, with automatic 150s cache keepalive. On keepalive, immediately call wait again with the returned task_ids. Use peek: true only for immediate status.", func(ctx context.Context, req *sdk.CallToolRequest, in waitArgs) (any, error) {
+	add(s, "wait", "cc-gateway: Wait for finished tasks (up to 256 task_ids, returning all completed tasks in one batch) with automatic cache keepalive (default 240s, configurable via --cache-keepalive-sec or /mcp?keepalive=<sec>). On keepalive, immediately call wait again with the returned task_ids. Use peek: true only for immediate status.", func(ctx context.Context, req *sdk.CallToolRequest, in waitArgs) (any, error) {
 		return wait(ctx, tasks, req, in, heartbeat, cacheKeepalive)
 	})
 	registerReview(s, tasks)

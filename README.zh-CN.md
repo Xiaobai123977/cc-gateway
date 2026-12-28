@@ -5,9 +5,9 @@
 [![Software DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24718046.svg)](https://doi.org/10.5281/zenodo.24718046)
 [![Whitepaper DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24719357.svg)](https://doi.org/10.5281/zenodo.24719357)
 
-**cc-gateway v2.1.0** 是用 Go 编写的本地 ACP（Agent Client Protocol）子代理编排网关，通过极简的 **4 工具 MCP**（`topology`、`worker`、`wait`、`merge`）让主 Agent 在同一个 Git 仓库上并行编排多个标准 ACP 子代理（默认对接本机 MiniMax Code `mcode acp`，也可通过 `--agent` 切换为任意 ACP 兼容 CLI）。
+**cc-gateway v2.2.0** 是用 Go 编写的本地 ACP（Agent Client Protocol）子代理编排网关，通过极简的 **4 工具 MCP**（`topology`、`worker`、`wait`、`merge`）让主 Agent 在同一个 Git 仓库上并行编排多个标准 ACP 子代理（默认对接本机 MiniMax Code `mcode acp`，也可通过 `--agent` 切换为任意 ACP 兼容 CLI）。
 
-## 核心架构（v2.1.0）
+## 核心架构（v2.2.0）
 
 1. **高压缩率的活体代码目录（彻底语言无关）**：以 `.cc-topology/` 纯 JSON 分片维护仓库架构与代码叶子，内置倒排索引（10 万级节点亚毫秒响应）。彻底删除语言专属 AST 拦截与死代码可达性图，`coverage` 聚焦纯语言无关的全仓文件归属覆盖率，允许多个模块共享同一文件。
 2. **日常只验本次 Diff + 责任二选一仓库台账（`.cc-topology/probe.json`）**：砍掉网关强制外部 `verify` 测试执行器；测试流水账（`checks`）与责任放行理由（`passes`）直接写入 `.cc-topology/probe.json` 随代码提交进 Git 历史。面对任何缺口（`unowned_file`、`missing_anchor_file`、`missing_dep_manifest`），执行者二选一：**要么修掉，要么在 `passes` 里写明非空原因放行**。
@@ -39,7 +39,7 @@ claude mcp add --transport http cc-gateway http://127.0.0.1:8765/mcp
 | --- | --- | --- |
 | `topology` | `workdir` 与 `task_id` 二选一（`mode="schema"` 皆可省略）；可选 `mode`（`shallow`、`node`、`lookup`、`coverage`、`deps`、`schema`）、`node_id`、`node_ids`（最多 16 个）、`depth`（根浅层默认 2，最大 3）、`path`、`line`、`symbol`、`query`、`kind`、`limit`（默认 20，最大 50）、`offset`。 | 查询一二级架构骨架、批量节点详情与实时源码行区间、倒排搜索与路径/符号反查、纯文件归属 `coverage`、外部依赖 `deps` 或建图 `schema`。 |
 | `worker` | 能力探测：`list_capabilities: true`（可选 `workdir`）。新建（省略 `task_id` 或 `"new"`）：`workdir`、`prompt`，可选 `title`、`isolate`、`base_branch`、`nodes`、`model`、`thought_level`、`mode`、`max_turns`。已有 `task_id`：发新 `prompt`（空闲自动续跑，运行中自动打断并重定向），或 `stop: true` 纯停止。 | 无头模式（`bypassPermissions`）启动、续跑、自动打断转向或停止 ACP 子代理。`nodes` 仅作为轻量同仓模块占用标签。 |
-| `wait` | `task_id` 或最多 256 个 `task_ids`；可选 `peek: true`。 | 最长阻塞 600 秒，默认 150 秒返回缓存保活 `keepalive`。批量监控时通过 `completed[]` 一次打包返回所有已完成任务的完整结果（含 `checks`、`passed_findings`、`diff_stat`、`touched_modules`、`files_read`）。 |
+| `wait` | `task_id` 或最多 256 个 `task_ids`；可选 `peek: true`。 | 默认 240 秒返回缓存保活 `keepalive`（支持 `--cache-keepalive-sec` 或 `/mcp?keepalive=<sec>` 最长 3600 秒覆盖）。批量监控时通过 `completed[]` 一次打包返回所有已完成任务的完整结果（含 `checks`、`passed_findings`、`diff_stat`、`touched_modules`、`files_read`）。 |
 | `merge` | `task_id`；可选 `commit_message`、`abandon: true`。 | 每仓库自动排队执行 20ms 免检出合并、核对最终 Diff 与 `probe.json` 台账、原子推进主分支并在锁外清理临时目录；`abandon: true` 直接强制丢弃并清理。 |
 
 ## 子任务回环 CLI

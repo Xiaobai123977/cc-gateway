@@ -608,3 +608,90 @@ func (idx *Index) compactProjectedEdge(projected indexProjectedEdge) QueryEdge {
 		Count: projected.count, RolledUp: true,
 	}
 }
+
+// NavigationCard formats a compact cold-start coordinate card for the given
+// topology node IDs (summary, constraints, and live code_anchor line ranges).
+func (idx *Index) NavigationCard(nodeIDs []string, load func(string) (*Source, error), maxBytes int) string {
+	if len(nodeIDs) == 0 || maxBytes <= 0 {
+		return ""
+	}
+	const header = "Assigned topology coordinates (use worker topology for other modules):\n"
+	var b strings.Builder
+	seenNode := make(map[string]bool, len(nodeIDs))
+	truncated := false
+	writeLine := func(line string) bool {
+		if b.Len() == 0 {
+			b.WriteString(header)
+		}
+		if b.Len()+len(line)+1 > maxBytes {
+			truncated = true
+			return false
+		}
+		b.WriteString(line)
+		b.WriteByte('\n')
+		return true
+	}
+	for _, id := range nodeIDs {
+		if seenNode[id] {
+			continue
+		}
+		seenNode[id] = true
+		pos, ok := idx.positions[id]
+		if !ok {
+			continue
+		}
+		entry := idx.nodes[pos]
+		node := entry.node
+		head := "- " + node.ID
+		if node.Name != "" && node.Name != node.ID {
+			head += " (" + textutil.Clip(node.Name, 64) + ")"
+		}
+		if node.Summary != "" {
+			head += ": " + textutil.Clip(node.Summary, 160)
+		}
+		if !writeLine(head) {
+			break
+		}
+		if len(node.Constraints) > 0 {
+			if !writeLine("  constraints: " + textutil.Clip(strings.Join(node.Constraints, "; "), 240)) {
+				break
+			}
+		}
+		seenAnchor := make(map[string]bool)
+		for i := pos; i < entry.end && !truncated; i++ {
+			for _, raw := range idx.nodes[i].node.Anchors {
+				qa := compactQueryAnchor(raw, "", "", load)
+				key := qa.Path + "|" + strings.Join(qa.Symbols, ",")
+				if seenAnchor[key] {
+					continue
+				}
+				seenAnchor[key] = true
+				var parts []string
+				if len(qa.SymbolLocations) > 0 {
+					for _, loc := range qa.SymbolLocations {
+						parts = append(parts, fmt.Sprintf("%s(L%d-L%d)", loc.Symbol, loc.StartLine, loc.EndLine))
+					}
+				} else if len(qa.Symbols) > 0 {
+					parts = qa.Symbols
+				}
+				line := "  * " + qa.Path
+				if len(parts) > 0 {
+					line += ": " + strings.Join(parts, ", ")
+				}
+				if !writeLine(line) {
+					break
+				}
+			}
+		}
+		if truncated {
+			break
+		}
+	}
+	if b.Len() == 0 {
+		return ""
+	}
+	if truncated {
+		b.WriteString("  ... (truncated; use worker topology --mode node for full details)\n")
+	}
+	return strings.TrimRight(b.String(), "\n")
+}

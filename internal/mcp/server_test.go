@@ -47,8 +47,8 @@ func (mockAgent) Probe(_ context.Context, _ string) (runner.Capabilities, error)
 }
 
 func TestStreamableHTTPFourTools(t *testing.T) {
-	if Version != "2.1.0" {
-		t.Fatalf("Version = %q, want 2.1.0", Version)
+	if Version != "2.2.0" {
+		t.Fatalf("Version = %q, want 2.2.0", Version)
 	}
 	tasks, err := manager.New(mockAgent{}, "")
 	if err != nil {
@@ -67,8 +67,8 @@ func TestStreamableHTTPFourTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer client.Close()
-	if got := client.InitializeResult().ServerInfo.Version; got != "2.1.0" {
-		t.Fatalf("server version = %q, want 2.1.0", got)
+	if got := client.InitializeResult().ServerInfo.Version; got != "2.2.0" {
+		t.Fatalf("server version = %q, want 2.2.0", got)
 	}
 	var previous []byte
 	for range 2 {
@@ -173,8 +173,37 @@ func TestStreamableHTTPFourTools(t *testing.T) {
 }
 
 func TestDefaultCacheKeepalive(t *testing.T) {
-	if got := DefaultCacheKeepalive; got != 150*time.Second {
-		t.Fatalf("DefaultCacheKeepalive = %v, want 150s", got)
+	if got := DefaultCacheKeepalive; got != 240*time.Second {
+		t.Fatalf("DefaultCacheKeepalive = %v, want 240s", got)
+	}
+}
+
+func TestKeepaliveQueryOverride(t *testing.T) {
+	var seen time.Duration
+	var hasOverride bool
+	h := withKeepaliveQuery(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen, hasOverride = r.Context().Value(keepaliveContextKey{}).(time.Duration)
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/mcp?keepalive=1500", nil))
+	if rec.Code != http.StatusOK || !hasOverride || seen != 1500*time.Second {
+		t.Fatalf("valid override: code=%d has=%v seen=%v", rec.Code, hasOverride, seen)
+	}
+
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/mcp?keepalive=0", nil))
+	if rec.Code != http.StatusOK || !hasOverride || seen != 0 {
+		t.Fatalf("disable override: code=%d has=%v seen=%v", rec.Code, hasOverride, seen)
+	}
+
+	for _, bad := range []string{"-1", "3601", "abc"} {
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/mcp?keepalive="+bad, nil))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("bad keepalive=%s: code=%d, want 400", bad, rec.Code)
+		}
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"cc-gateway/internal/textutil"
+	"cc-gateway/internal/topology"
 )
 
 func (w Workspace) Check(ctx context.Context) error {
@@ -148,7 +150,7 @@ func (g *Git) PrepareMerge(ctx context.Context, w Workspace, base, taskTree, mes
 		}
 		c.MergedTree = MergedTree{Hash: taskTree, Commit: line(data)}
 	default:
-		mergedHash, conflict, err := g.mergeTree(ctx, w.Root, base, target)
+		mergedHash, conflict, err := g.mergeTree(ctx, w.Root, ancestor, base, target)
 		if err != nil || conflict != nil {
 			return MergeCandidate{}, conflict, err
 		}
@@ -163,7 +165,7 @@ func (g *Git) PrepareMerge(ctx context.Context, w Workspace, base, taskTree, mes
 
 // mergeTree runs `git merge-tree --write-tree --name-only -z <base> <target>`
 // in the object database without creating any temporary worktree.
-func (g *Git) mergeTree(ctx context.Context, root, base, target string) (string, *MergeResult, error) {
+func (g *Git) mergeTree(ctx context.Context, root, ancestor, base, target string) (string, *MergeResult, error) {
 	cmd := command(ctx, root, "", "merge-tree", "--write-tree", "--name-only", "-z", base, target)
 	var stderr capped
 	stderr.limit = 2000
@@ -172,7 +174,7 @@ func (g *Git) mergeTree(ctx context.Context, root, base, target string) (string,
 	if err == nil {
 		first, _, _ := bytes.Cut(out, []byte{0})
 		treeHash := strings.TrimSpace(string(first))
-		if len(treeHash) != 40 || strings.Trim(treeHash, "0123456789abcdef") != "" {
+		if !isHexOID(treeHash) {
 			return "", nil, fmt.Errorf("unexpected git merge-tree output: %q", treeHash)
 		}
 		return treeHash, nil, nil
@@ -185,6 +187,14 @@ func (g *Git) mergeTree(ctx context.Context, root, base, target string) (string,
 		return "", nil, fmt.Errorf("git merge-tree: %w: %s", err, strings.TrimSpace(stderr.data.String()))
 	}
 	conflicting, summary := parseMergeTreeConflict(out)
+	if len(conflicting) == 1 && conflicting[0] == topology.DirProbeJSONFile {
+		first, _, _ := bytes.Cut(out, []byte{0})
+		if partialTree := strings.TrimSpace(string(first)); isHexOID(partialTree) {
+			if resolved, ok := g.resolveProbeConflict(ctx, root, ancestor, base, target, partialTree); ok {
+				return resolved, nil, nil
+			}
+		}
+	}
 	if len(conflicting) == 0 && summary == "" {
 		return "", nil, fmt.Errorf("git merge-tree failed without conflict details: %s", strings.TrimSpace(stderr.data.String()))
 	}
@@ -193,6 +203,93 @@ func (g *Git) mergeTree(ctx context.Context, root, base, target string) (string,
 		ConflictingFiles: conflicting,
 		ConflictSummary:  summary,
 	}, nil
+}
+
+func isHexOID(s string) bool {
+	return len(s) == 40 && strings.Trim(s, "0123456789abcdef") == ""
+}
+
+func (g *Git) resolveProbeConflict(ctx context.Context, root, ancestor, base, target, partialTree string) (string, bool) {
+	readProbe := func(commit string) (topology.ProbeDocument, bool) {
+		if commit == "" {
+			return topology.ProbeDocument{}, true
+		}
+		spec := commit + ":" + topology.DirProbeJSONFile
+		if _, err := run(ctx, root, "", "cat-file", "-e", spec); err != nil {
+			return topology.ProbeDocument{}, true
+		}
+		data, err := run(ctx, root, "", "cat-file", "-p", spec)
+		if err != nil {
+			return topology.ProbeDocument{}, false
+		}
+		doc, err := topology.DecodeProbeDocumentStrict(data)
+		return doc, err == nil
+	}
+	baseDoc, ok1 := readProbe(ancestor)
+	oursDoc, ok2 := readProbe(base)
+	theirsDoc, ok3 := readProbe(target)
+	if !ok1 || !ok2 || !ok3 {
+		return "", false
+	}
+	merged, ok := topology.MergeProbeDocuments(baseDoc, oursDoc, theirsDoc)
+	if !ok {
+		return "", false
+	}
+	encoded, err := json.MarshalIndent(merged, "", "  ")
+	if err != nil {
+		return "", false
+	}
+	encoded = append(encoded, '\n')
+	blobOut, err := runWithInput(ctx, root, "", bytes.NewReader(encoded), "hash-object", "-w", "--stdin")
+	blobHash := line(blobOut)
+	if err != nil || !isHexOID(blobHash) {
+		return "", false
+	}
+	dirTree, err := run(ctx, root, "", "rev-parse", partialTree+":"+topology.Dir)
+	if err != nil || !isHexOID(line(dirTree)) {
+		return "", false
+	}
+	newDirTree, err := replaceTreeEntry(ctx, root, line(dirTree), "probe.json", "100644 blob "+blobHash+"\tprobe.json")
+	if err != nil {
+		return "", false
+	}
+	newRootTree, err := replaceTreeEntry(ctx, root, partialTree, topology.Dir, "040000 tree "+newDirTree+"\t"+topology.Dir)
+	if err != nil {
+		return "", false
+	}
+	return newRootTree, true
+}
+
+func replaceTreeEntry(ctx context.Context, root, treeHash, name, replacement string) (string, error) {
+	data, err := run(ctx, root, "", "ls-tree", "-z", treeHash)
+	if err != nil {
+		return "", err
+	}
+	var buf bytes.Buffer
+	replaced := false
+	for _, entry := range bytes.Split(data, []byte{0}) {
+		if len(entry) == 0 {
+			continue
+		}
+		if _, entryName, ok := bytes.Cut(entry, []byte{'\t'}); ok && string(entryName) == name {
+			buf.WriteString(replacement)
+			buf.WriteByte(0)
+			replaced = true
+			continue
+		}
+		buf.Write(entry)
+		buf.WriteByte(0)
+	}
+	if !replaced {
+		buf.WriteString(replacement)
+		buf.WriteByte(0)
+	}
+	outBytes, err := runWithInput(ctx, root, "", bytes.NewReader(buf.Bytes()), "mktree", "-z")
+	out := line(outBytes)
+	if err != nil || !isHexOID(out) {
+		return "", fmt.Errorf("git mktree failed: %w", err)
+	}
+	return out, nil
 }
 
 func parseMergeTreeConflict(data []byte) ([]string, string) {

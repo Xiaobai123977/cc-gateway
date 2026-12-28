@@ -24,6 +24,23 @@ func workerProtocol() string {
 		"\nCLI syntax:\n- worker topology --mode shallow|node|lookup|coverage|deps|schema [--node-id ID] [--path P] [--symbol S]\n- worker submit"
 }
 
+func (m *Manager) workerNavCard(ctx context.Context, dir string, nodes []string) string {
+	if len(nodes) == 0 || dir == "" {
+		return ""
+	}
+	root := dir
+	if r, err := m.git.CheckoutRoot(ctx, dir); err == nil {
+		root = r
+	}
+	index, err := m.topologyIndex.Load(root)
+	if err != nil {
+		return ""
+	}
+	return index.NavigationCard(nodes, func(path string) (*topology.Source, error) {
+		return m.topologySources.load(ctx, root, path)
+	}, 2048)
+}
+
 type Submission struct {
 	Submitted      bool                  `json:"submitted"`
 	TreeHash       string                `json:"tree_hash,omitempty"`

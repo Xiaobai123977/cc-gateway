@@ -503,3 +503,69 @@ func TestZeroCheckoutMergeTreeConflict(t *testing.T) {
 		t.Fatalf("conflict path created a temporary worktree on disk")
 	}
 }
+
+func TestPrepareMergeAutoMergesProbeJSON(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	cleanupGit(t, root, "init", "-b", "main")
+	writeCleanupFile(t, root, ".cc-topology/probe.json", "{\n  \"nodes\": {\"a\": {\"status\": \"probed\", \"note\": \"base\"}},\n  \"checks\": [{\"name\": \"base\", \"status\": \"passed\"}]\n}\n")
+	writeCleanupFile(t, root, "a.txt", "base\n")
+	cleanupGit(t, root, "add", "-A")
+	cleanupGit(t, root, "commit", "-m", "base")
+
+	g := &Git{}
+	repo := Repo{Root: root, BaseBranch: "main"}
+	w1, err := g.Create(ctx, repo, "aaaa1111bbbb2222")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = g.Cleanup(context.Background(), w1, true) })
+
+	// Advance main with check1 & node b (will textually conflict on probe.json with w1).
+	writeCleanupFile(t, root, ".cc-topology/probe.json", "{\n  \"nodes\": {\"a\": {\"status\": \"probed\", \"note\": \"base\"}, \"b\": {\"status\": \"probed\", \"note\": \"main-b\"}},\n  \"checks\": [{\"name\": \"base\", \"status\": \"passed\"}, {\"name\": \"check-main\", \"status\": \"passed\"}]\n}\n")
+	writeCleanupFile(t, root, "main.txt", "main\n")
+	cleanupGit(t, root, "add", "-A")
+	cleanupGit(t, root, "commit", "-m", "main probe update")
+	base := cleanupGit(t, root, "rev-parse", "HEAD")
+
+	// Worker w1 appends check-worker & node c at the exact same lines of probe.json.
+	writeCleanupFile(t, w1.Path, ".cc-topology/probe.json", "{\n  \"nodes\": {\"a\": {\"status\": \"probed\", \"note\": \"base\"}, \"c\": {\"status\": \"probed\", \"note\": \"worker-c\"}},\n  \"checks\": [{\"name\": \"base\", \"status\": \"passed\"}, {\"name\": \"check-worker\", \"status\": \"passed\"}]\n}\n")
+	writeCleanupFile(t, w1.Path, "worker.txt", "worker\n")
+	if err := g.CommitSnapshot(ctx, w1, "worker update"); err != nil {
+		t.Fatal(err)
+	}
+
+	candidate, conflict, err := g.PrepareMerge(ctx, w1, base, cleanupGit(t, w1.Path, "rev-parse", "HEAD^{tree}"), "merge probe", true)
+	if err != nil || conflict != nil {
+		t.Fatalf("expected probe.json semantic auto-merge, got conflict=%+v err=%v", conflict, err)
+	}
+	res, err := g.PublishMerge(ctx, w1, candidate)
+	if err != nil || res.Status != "merged" {
+		t.Fatalf("publish merge: %+v, %v", res, err)
+	}
+	mergedProbe := cleanupGit(t, root, "show", "HEAD:.cc-topology/probe.json")
+	for _, want := range []string{"main-b", "worker-c", "check-main", "check-worker"} {
+		if !strings.Contains(mergedProbe, want) {
+			t.Fatalf("merged probe.json missing %q:\n%s", want, mergedProbe)
+		}
+	}
+
+	// Same-key conflicting edit to probe.json must still report a real conflict.
+	w2, err := g.Create(ctx, repo, "cccc3333dddd4444")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = g.Cleanup(context.Background(), w2, true) })
+	writeCleanupFile(t, root, ".cc-topology/probe.json", "{\n  \"nodes\": {\"a\": {\"status\": \"probed\", \"note\": \"main-conflict\"}}\n}\n")
+	cleanupGit(t, root, "commit", "-am", "main conflict")
+	base = cleanupGit(t, root, "rev-parse", "HEAD")
+
+	writeCleanupFile(t, w2.Path, ".cc-topology/probe.json", "{\n  \"nodes\": {\"a\": {\"status\": \"probed\", \"note\": \"worker-conflict\"}}\n}\n")
+	if err := g.CommitSnapshot(ctx, w2, "worker conflict"); err != nil {
+		t.Fatal(err)
+	}
+	_, conflict, err = g.PrepareMerge(ctx, w2, base, cleanupGit(t, w2.Path, "rev-parse", "HEAD^{tree}"), "merge conflict", true)
+	if err != nil || conflict == nil || conflict.Status != "conflict" {
+		t.Fatalf("expected real conflict on same-key probe edit, got conflict=%+v err=%v", conflict, err)
+	}
+}

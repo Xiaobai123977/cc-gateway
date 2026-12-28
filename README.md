@@ -5,9 +5,9 @@ English | [简体中文](./README.zh-CN.md)
 [![Software DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24718046.svg)](https://doi.org/10.5281/zenodo.24718046)
 [![Whitepaper DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24719357.svg)](https://doi.org/10.5281/zenodo.24719357)
 
-**cc-gateway v2.1.0** is a local Go orchestration gateway for running standard ACP (Agent Client Protocol) coding agents in parallel over one Git repository via a minimal **4-tool MCP** (`topology`, `worker`, `wait`, `merge`). It defaults to MiniMax Code (`mcode acp`) and supports any ACP-compatible CLI.
+**cc-gateway v2.2.0** is a local Go orchestration gateway for running standard ACP (Agent Client Protocol) coding agents in parallel over one Git repository via a minimal **4-tool MCP** (`topology`, `worker`, `wait`, `merge`). It defaults to MiniMax Code (`mcode acp`) and supports any ACP-compatible CLI.
 
-## Core Architecture (v2.1.0)
+## Core Architecture (v2.2.0)
 
 1. **High-Compression Living Code Directory (Language-Agnostic)** — Organize large codebases into `.cc-topology/` JSON shards with an inverted-index search engine (sub-millisecond at 100k+ nodes). No language-specific AST gate or dead-code reachability graph: `coverage` reports pure file-ownership coverage across any language, and multiple modules may share the same file.
 2. **Diff-Focused Review + Responsibility-Choice Ledger (`.cc-topology/probe.json`)** — Instead of re-running external test suites inside the gateway, test records (`checks`) and intentional exceptions (`passes`) are committed directly into `.cc-topology/probe.json` alongside the code for Git-traceable review. Daily checks inspect only the current diff: for any finding (`unowned_file`, `missing_anchor_file`, `missing_dep_manifest`), the worker either fixes it or documents a non-empty rationale in `passes`.
@@ -39,7 +39,7 @@ Confirm all four tools appear in fixed order: `topology`, `worker`, `wait`, `mer
 | --- | --- | --- |
 | `topology` | `workdir` or `task_id` (omit both for `mode="schema"`); optional `mode` (`shallow`, `node`, `lookup`, `coverage`, `deps`, `schema`), `node_id`, `node_ids` (up to 16), `depth` (default 2 at root, max 3), `path`, `line`, `symbol`, `query`, `kind`, `limit` (default 20, max 50), `offset`. | Two-level architecture skeleton, batch node details with live source line spans, indexed path/symbol/keyword lookup, language-agnostic file-ownership `coverage`, external dependency queries (`deps`), or authoring `schema`. |
 | `worker` | `list_capabilities: true` (optional `workdir`); or start (`task_id` omitted/`"new"`): `workdir`, `prompt`, optional `title`, `isolate`, `base_branch`, `nodes`, `model`, `thought_level`, `mode`, `max_turns`; or existing `task_id`: send new `prompt` (auto-resumes if idle, auto-interrupts & redirects if active) or `stop: true` (pure stop). | Starts, resumes, redirects, or stops headless ACP workers (`bypassPermissions`). `nodes` acts as a lightweight module occupancy label across same-repo tasks. |
-| `wait` | `task_id` or `task_ids` (up to 256); optional `peek: true`. | Blocks up to 600s with 150s default cache keepalive (`--cache-keepalive-sec`). Returns all completed tasks together in `completed[]` alongside `submission` (`checks`, `passed_findings`, `diff_stat`, `touched_modules`, `files_read`). |
+| `wait` | `task_id` or `task_ids` (up to 256); optional `peek: true`. | Automatic 240s default cache keepalive (configurable up to 3600s via `--cache-keepalive-sec` or `/mcp?keepalive=<sec>`). Returns all completed tasks together in `completed[]` alongside `submission` (`checks`, `passed_findings`, `diff_stat`, `touched_modules`, `files_read`). |
 | `merge` | `task_id`; optional `commit_message`, `abandon: true`. | Queues a zero-checkout `git merge-tree --write-tree` merge, verifies the final diff & `probe.json` ledger, publishes atomically, and cleans up the temporary worktree outside the lock. Set `abandon: true` to discard and clean up immediately. |
 
 ## Worker Loopback CLI
