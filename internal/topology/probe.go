@@ -18,7 +18,7 @@ func DecodeProbeDocumentStrict(data []byte) (ProbeDocument, error) {
 	}
 	var doc ProbeDocument
 	if err := decodeFile(data, &doc); err != nil {
-		return ProbeDocument{}, fmt.Errorf("parse %s: %w", DirProbeJSONFile, err)
+		return ProbeDocument{}, fmt.Errorf(`parse %s: %w (expected format: {"nodes":{"<id>":{"status":"probed|unprobeable","note":"..."}},"checks":[{"name":"...","status":"passed|failed|untested","note":"..."}],"passes":{"<target>":{"note":"..."}}})`, DirProbeJSONFile, err)
 	}
 	return doc, nil
 }

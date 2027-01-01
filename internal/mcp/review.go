@@ -28,6 +28,7 @@ type mergeResult struct {
 	Findings              []gate.Finding         `json:"findings,omitempty"`
 	PassedFindings        []gate.Finding         `json:"passed_findings,omitempty"`
 	Checks                []topology.CheckEntry  `json:"checks,omitempty"`
+	ChecksTotal           int                    `json:"checks_total,omitempty"`
 	TouchedModules        []string               `json:"touched_modules,omitempty"`
 	ConflictingFiles      []string               `json:"conflicting_files,omitempty"`
 	ConflictSummary       string                 `json:"conflict_summary,omitempty"`
@@ -57,6 +58,7 @@ func registerReview(s *sdk.Server, tasks *manager.Manager) {
 			out.Findings = findingPreview(r.Gate.Findings)
 			out.PassedFindings = findingPreview(r.Gate.PassedFindings)
 			out.Checks = r.Gate.Checks
+			out.ChecksTotal = r.Gate.ChecksTotal
 			out.TouchedModules = r.Gate.TouchedModules
 		}
 		if r.Status == "merged" {

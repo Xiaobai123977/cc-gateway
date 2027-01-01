@@ -149,7 +149,7 @@ func TestStreamableHTTPFourTools(t *testing.T) {
 	}
 	var wait waitResult
 	decode(call("wait", map[string]any{"task_id": start.ID}), &wait)
-	if wait.Status != manager.Idle || wait.ID != start.ID || wait.Summary != "verified" {
+	if wait.Status != manager.Idle || wait.ID != start.ID || wait.Summary != "" || len(wait.Completed) != 1 || wait.Completed[0].Summary != "verified" {
 		t.Fatalf("wait: %+v", wait)
 	}
 	var peer workerResult
@@ -158,8 +158,8 @@ func TestStreamableHTTPFourTools(t *testing.T) {
 	decode(call("wait", map[string]any{"task_id": peer.ID}), &wait)
 	var batch waitResult
 	decode(call("wait", map[string]any{"task_ids": []string{peer.ID, start.ID}}), &batch)
-	if batch.ID != start.ID || batch.Summary != "" || len(batch.Completed) != 2 || len(batch.OtherTasks) != 1 || batch.OtherTasks[0].ID != peer.ID {
-		t.Fatalf("batch wait should carry completed payloads only in completed[]: %+v", batch)
+	if batch.ID != start.ID || batch.Summary != "" || len(batch.Completed) != 2 || len(batch.OtherTasks) != 0 {
+		t.Fatalf("batch wait should carry completed payloads only in completed[] without duplicating into other_tasks: %+v", batch)
 	}
 	var resumed workerResult
 	decode(call("worker", map[string]any{"task_id": start.ID, "prompt": "finish"}), &resumed)
@@ -394,10 +394,14 @@ func TestLocalPRThroughMCP(t *testing.T) {
 	}
 	var ready waitResult
 	call("wait", id, &ready)
-	if ready.Status != manager.Idle || ready.Submitted == nil || !*ready.Submitted ||
-		ready.Summary != "" || len(ready.Checks) != 1 || len(ready.PassedFindings) != 1 ||
-		!slices.Equal(ready.TouchedModules, []string{"beta", "docs"}) ||
-		len(ready.DiffStat) > 4096 || !utf8.ValidString(ready.DiffStat) || !strings.Contains(ready.DiffStat, "external.md") {
+	if len(ready.Completed) != 1 {
+		t.Fatalf("single wait must wrap result in completed[]: %+v", ready)
+	}
+	done := ready.Completed[0]
+	if done.Status != manager.Idle || done.Submitted == nil || !*done.Submitted ||
+		done.Summary != "worker finished" || len(done.Checks) != 1 || done.ChecksTotal != 1 || len(done.PassedFindings) != 1 ||
+		!slices.Equal(done.TouchedModules, []string{"beta", "docs"}) ||
+		len(done.DiffStat) > 4096 || !utf8.ValidString(done.DiffStat) || !strings.Contains(done.DiffStat, "external.md") {
 		t.Fatalf("wait: %+v", ready)
 	}
 	var merged mergeResult
@@ -525,7 +529,7 @@ func TestNonIsolatedTaskWorkerProtocolAndFullAnchorGate(t *testing.T) {
 	}
 	var ready waitResult
 	call("wait", map[string]any{"task_id": started.ID}, false, &ready)
-	if ready.Submitted == nil || !*ready.Submitted {
+	if len(ready.Completed) != 1 || ready.Completed[0].Submitted == nil || !*ready.Completed[0].Submitted {
 		t.Fatalf("non-isolated MCP wait lost submission: %+v", ready)
 	}
 }
@@ -559,8 +563,8 @@ func TestWaitReturnsSummaryForUnsubmittedWorktree(t *testing.T) {
 	}()
 	res, err := wait(ctx, tasks, nil, waitArgs{ID: task.ID}, time.Hour, 0)
 	out, ok := res.(waitResult)
-	if err != nil || !ok || out.TimedOut || out.Status != manager.Idle || out.WorktreePath == "" ||
-		out.Submitted == nil || *out.Submitted || out.Summary != "verified" {
+	if err != nil || !ok || out.TimedOut || out.Status != manager.Idle || len(out.Completed) != 1 ||
+		out.Completed[0].WorktreePath == "" || out.Completed[0].Submitted == nil || *out.Completed[0].Submitted || out.Completed[0].Summary != "verified" {
 		t.Fatalf("wait result: %+v, %v", res, err)
 	}
 }
@@ -610,7 +614,7 @@ func TestWaitSendsHeartbeatsAndReturnsOnFailure(t *testing.T) {
 		}
 		var wait waitResult
 		err = json.Unmarshal(data, &wait)
-		if err == nil && (result.IsError || wait.TimedOut || wait.Status != manager.Failed || wait.Summary != "fixture failed") {
+		if err == nil && (result.IsError || wait.TimedOut || wait.Status != manager.Failed || len(wait.Completed) != 1 || wait.Completed[0].Summary != "fixture failed") {
 			err = fmt.Errorf("unexpected wait result: %s", data)
 		}
 		finished <- err

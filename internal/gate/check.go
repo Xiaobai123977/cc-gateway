@@ -139,3 +139,26 @@ func ReviewDiff(ctx context.Context, _ string, hash string, original, candidate 
 	report.UpdateStatus()
 	return report
 }
+
+// ApplyChecksDelta records the total valid check count and keeps only checks
+// added or changed relative to baseProbes so wait/merge do not replay old ledger history.
+func ApplyChecksDelta(report *Report, baseProbes topology.ProbeDocument) {
+	if report == nil {
+		return
+	}
+	report.ChecksTotal = len(report.Checks)
+	if len(report.Checks) == 0 || len(baseProbes.Checks) == 0 {
+		return
+	}
+	baseSet := make(map[topology.CheckEntry]bool, len(baseProbes.Checks))
+	for _, c := range baseProbes.Checks {
+		baseSet[c] = true
+	}
+	delta := make([]topology.CheckEntry, 0, len(report.Checks))
+	for _, c := range report.Checks {
+		if !baseSet[c] {
+			delta = append(delta, c)
+		}
+	}
+	report.Checks = delta
+}

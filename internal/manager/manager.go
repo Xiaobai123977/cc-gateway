@@ -571,7 +571,7 @@ func (m *Manager) beginLocked(t *task, prompt string, status Status) Snapshot {
 		MaxTurns: t.maxTurns,
 	}
 	if m.workerURL != "" {
-		req.SystemPrompt = workerProtocol()
+		req.SystemPrompt = workerProtocol(t.workspace != nil)
 		r.workerToken = rand.Text()
 		req.WorkerURL, req.WorkerID, req.WorkerBin, req.WorkerToken = m.workerURL, t.ID, m.workerBin, r.workerToken
 	}
@@ -597,7 +597,7 @@ func (m *Manager) execute(ctx context.Context, t *task, r *round, req runner.Req
 	nodes := slices.Clone(t.Nodes)
 	t.mu.Unlock()
 
-	if ctx.Err() == nil && req.SystemPrompt != "" && len(nodes) > 0 {
+	if ctx.Err() == nil && req.SessionID == "" && req.SystemPrompt != "" && len(nodes) > 0 {
 		if card := m.workerNavCard(ctx, t.ID, req.Workdir, nodes); card != "" {
 			req.SystemPrompt += "\n\n" + card
 		}
@@ -629,13 +629,13 @@ func (m *Manager) execute(ctx context.Context, t *task, r *round, req runner.Req
 	var autoSub *Submission
 	var autoTree string
 	var autoRan bool
+	var autoErr error
 	if needsAutoSubmit && submittedTree == "" {
 		autoCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		var hasChanges bool
-		var evalErr error
-		autoReport, autoSub, autoTree, hasChanges, evalErr = m.evaluateSubmission(autoCtx, t)
+		autoReport, autoSub, autoTree, hasChanges, autoErr = m.evaluateSubmission(autoCtx, t)
 		stop()
-		autoRan = evalErr == nil && hasChanges
+		autoRan = autoErr == nil && hasChanges
 	}
 
 	m.mu.Lock()
@@ -643,7 +643,10 @@ func (m *Manager) execute(ctx context.Context, t *task, r *round, req runner.Req
 	if stale && t.submittedTree == submittedTree {
 		t.invalidateSubmission()
 	}
-	if autoRan {
+	if autoErr != nil {
+		t.report = &gate.Report{HardErrors: []string{"auto-submit failed: " + autoErr.Error()}}
+		t.PRStatus = "gate_failed"
+	} else if autoRan {
 		t.report, t.conflict = autoReport.Clone(), nil
 		if autoSub != nil {
 			t.Submitted, t.submission, t.submittedTree, t.PRStatus = true, autoSub, autoTree, "submitted"
@@ -892,12 +895,16 @@ func (m *Manager) Wait(ctx context.Context, ids []string, timeout time.Duration)
 			})
 			out := finishedList[0].result
 			if !single {
+				completedIDs := make(map[string]bool, len(finishedList))
 				out.Completed = make([]WaitResult, len(finishedList))
 				for i, item := range finishedList {
 					out.Completed[i] = item.result
+					completedIDs[item.result.ID] = true
 				}
+				out.OtherTasks = slices.DeleteFunc(others, func(task WaitTask) bool { return completedIDs[task.ID] })
+			} else {
+				out.OtherTasks = slices.DeleteFunc(others, func(task WaitTask) bool { return task.ID == out.ID })
 			}
-			out.OtherTasks = slices.DeleteFunc(others, func(task WaitTask) bool { return task.ID == out.ID })
 			return out, nil
 		}
 		if timedOut && active.ID != "" {

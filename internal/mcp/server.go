@@ -49,7 +49,7 @@ type WorkerArgs struct {
 	Title            string   `json:"title,omitempty"`
 	Isolate          bool     `json:"isolate,omitempty" jsonschema:"Create an isolated Git worktree for parallel code edits. Omit or false to run directly in workdir."`
 	BaseBranch       string   `json:"base_branch,omitempty"`
-	Nodes            []string `json:"nodes,omitempty" jsonschema:"Optional topology node IDs to mark as occupied while this task runs."`
+	Nodes            []string `json:"nodes,omitempty" jsonschema:"Optional topology node IDs to mark as occupied and inject a zero-truncation signpost card (summary, constraints, occupancy, asset counts, inspect command) into the worker."`
 	Model            string   `json:"model,omitempty" jsonschema:"Optional ACP model ID (or unique model name) for this task or resumed round."`
 	ThoughtLevel     string   `json:"thought_level,omitempty" jsonschema:"Optional ACP reasoning/thinking effort (e.g. low, medium, high, xhigh, max)."`
 	Mode             string   `json:"mode,omitempty" jsonschema:"Optional ACP session mode (e.g. default, plan)."`
@@ -130,6 +130,7 @@ type waitResult struct {
 	CurrentTool    string                `json:"current_tool,omitempty"`
 	Turns          int                   `json:"turns,omitempty"`
 	IdleSec        int                   `json:"idle_sec,omitempty"`
+	DurationSec    int64                 `json:"duration_sec,omitempty"`
 	RecentActions  []string              `json:"recent_actions,omitempty"`
 	Completed      []waitResult          `json:"completed,omitempty"`
 	OtherTasks     []manager.WaitTask    `json:"other_tasks,omitempty"`
@@ -142,6 +143,7 @@ type waitResult struct {
 	TouchedModules []string              `json:"touched_modules,omitempty"`
 	ProbeUpdated   *bool                 `json:"probe_updated,omitempty"`
 	Checks         []topology.CheckEntry `json:"checks,omitempty"`
+	ChecksTotal    int                   `json:"checks_total,omitempty"`
 	Findings       []gate.Finding        `json:"findings,omitempty"`
 	PassedFindings []gate.Finding        `json:"passed_findings,omitempty"`
 	TreeHash       string                `json:"tree_hash,omitempty"`
@@ -178,11 +180,12 @@ func waitPulse(result manager.WaitResult) []manager.WaitTask {
 func buildWaitResult(result manager.WaitResult, peek bool) waitResult {
 	out := waitResult{
 		ID: result.ID, Status: result.Status, TimedOut: result.TimedOut,
+		Turns: result.Turns, DurationSec: result.ElapsedSec,
 		FilesRead: result.FilesRead, Model: result.Model, ThoughtLevel: result.ThoughtLevel, Mode: result.Mode,
 	}
 	if result.TimedOut || peek {
 		out.Phase, out.CurrentTool = result.Phase, textutil.Clip(result.CurrentTool, 256)
-		out.Turns, out.IdleSec = result.Turns, result.IdleSec
+		out.IdleSec = result.IdleSec
 		for _, action := range result.RecentActions {
 			out.RecentActions = append(out.RecentActions, textutil.Clip(action, 256))
 		}
@@ -201,12 +204,13 @@ func buildWaitResult(result manager.WaitResult, peek bool) waitResult {
 			out.TreeHash, out.DiffStat = s.TreeHash, s.DiffStat
 			out.TouchedModules, out.ProbeUpdated = s.TouchedModules, &s.ProbeUpdated
 			out.Checks = slices.Clone(s.Checks)
+			out.ChecksTotal = s.ChecksTotal
 			out.PassedFindings = findingPreview(s.PassedFindings)
 		} else if len(result.Findings) > 0 {
 			out.Findings = findingPreview(result.Findings)
 		}
 	}
-	if out.Summary == "" && (out.Submitted == nil || !*out.Submitted || result.Status == manager.Failed) {
+	if out.Summary == "" {
 		out.Summary = textutil.Clip(result.FinalResult, 4096)
 	}
 	return out
@@ -274,6 +278,12 @@ func wait(ctx context.Context, tasks *manager.Manager, req *sdk.CallToolRequest,
 		return waitResult{
 			ID: result.ID, Status: result.Status, TimedOut: result.TimedOut,
 			OtherTasks: otherTasks, Completed: completed,
+		}, nil
+	}
+	if !args.Peek && !result.Status.Active() {
+		return waitResult{
+			ID: result.ID, Status: result.Status, TimedOut: result.TimedOut,
+			OtherTasks: otherTasks, Completed: []waitResult{buildWaitResult(result, false)},
 		}, nil
 	}
 	out := buildWaitResult(result, args.Peek)

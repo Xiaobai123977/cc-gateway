@@ -32,7 +32,7 @@ description: 通过 cc-gateway v2.3.0 的 4 工具 MCP（topology / worker / wai
 - 对同批任务始终用 `wait(task_ids=[...])` 一次监控（最多 256 个）。
 - 默认 170s 触发 `keepalive`（可按客户端缓存窗口用 `/mcp?keepalive=<sec>` 覆盖）。**30 分钟内按 ~3 分钟保活比掉缓存重写划算得多**——重点是别往主控历史里塞无用胖文本，而不是砍保活。
 - 收到 `keepalive` 时**留意 `tasks[]` 里的 `turns`、`idle_sec` 与 `current_tool` 脉冲**：正常推进就立即原样重调 `wait`；若某任务长时间停在同一工具/高 `idle_sec`（疑似测试 IO 卡死），及时用 `worker(task_id, prompt=...)` 打断纠偏或 `stop: true`。
-- 完成态批量结果从 `completed[]` 统一读取（含 `submission.checks`、`passed_findings`、`diff_stat`、`touched_modules`、`files_read`）。
+- 完成态结果（无论单任务还是多任务）统一从 `completed[]` 读取（含 `summary`、`submission.checks`、`checks_total`、`passed_findings`、`diff_stat`、`touched_modules`、`files_read`）。
 
 ## 4. 测试规范与 `probe.json` 台账
 
@@ -40,8 +40,13 @@ description: 通过 cc-gateway v2.3.0 的 4 工具 MCP（topology / worker / wai
 
 - **只测增量、不重复测**：已通过且未受本次改动影响的包不重跑；先跑受影响包的定向测试，收尾按需回归。
 - **测试落后/卡死先修测试**：遇到过时断言或容易卡死的测试 IO，先修测试本身再跑，不要硬等或凑补丁。
-- **如实落账**：测试流水写入 `probe.json` 的 `checks`（`name`、`status: passed|failed|untested`、`note`）；面对缺口**责任二选一**：修掉，或在 `passes[target_or_path]` 写明非空理由放行。
-- 子代理完成后运行 `worker submit`（只验本分支 Diff 与 `probe.json`，不受主分支推进影响）。
+- **如实落账**：测试流水写入 `probe.json` 的 `checks`（`name`、`status: passed|failed|untested`、`note`）；面对缺口**责任二选一**：修掉，或在 `passes`（**对象 map，不是字符串数组**）写明非空理由：`{"passes":{"<target_or_path>":{"note":"..."}}}`。
+- 子代理完成后运行 `worker submit`（只验本分支 Diff 与 `probe.json`，不受主分支推进影响）；`wait` 与 `merge` 默认只返本分支新增/变更的 `checks` 及 `checks_total`。
+
+## 实战避坑纪律
+
+- **并发重构建护栏**：多路并行跑 Gradle/大型构建时，在 Prompt 里直接约定资源上限（如 `--max-workers=2` 及合理 test `maxHeapSize`），避免互相争抢卡死。
+- **长只读审计落盘**：只读审计/调研类报告预期超过几十行时，直接让子代理写入文件（如 `scratch/`）并只返回路径与精简结论，不要指望 `wait` 的 `4,096 B` `summary` 硬装。
 
 ## 5. 极速排队合入与全局文档纪律
 

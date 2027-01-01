@@ -27,6 +27,7 @@ type Report struct {
 	Findings        []Finding             `json:"findings,omitempty"`
 	PassedFindings  []Finding             `json:"passed_findings,omitempty"`
 	Checks          []topology.CheckEntry `json:"checks,omitempty"`
+	ChecksTotal     int                   `json:"checks_total,omitempty"`
 	TouchedModules  []string              `json:"touched_modules,omitempty"`
 	TopologyErrors  []string              `json:"topology_errors,omitempty"`
 	Diagnostics     []topology.Diagnostic `json:"diagnostics,omitempty"`

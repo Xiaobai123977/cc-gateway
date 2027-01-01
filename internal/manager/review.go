@@ -334,6 +334,7 @@ func (m *Manager) Merge(ctx context.Context, id, message string, options MergeOp
 			return err
 		}
 		report := gate.ReviewDiff(ctx, "", candidate.Hash, baseTree, finalTree, probes, regularFiles, changes)
+		gate.ApplyChecksDelta(&report, m.trackedProbeDocument(ctx, w.Repo, base))
 		if topoErr != nil {
 			report.AddTopologyError(topoErr)
 		}
@@ -381,6 +382,22 @@ func (m *Manager) Merge(ctx context.Context, id, message string, options MergeOp
 func mergeReview(result worktree.MergeResult, report *gate.Report) ReviewMerge {
 	report = report.Clone()
 	return ReviewMerge{MergeResult: *result.Clone(), Gate: report, HardErrors: report.HardErrors}
+}
+
+func (m *Manager) trackedProbeDocument(ctx context.Context, repo worktree.Repo, ref string) topology.ProbeDocument {
+	if ref == "" {
+		return topology.ProbeDocument{}
+	}
+	tree, err := m.git.OpenCommitTree(ctx, repo, ref)
+	if err != nil {
+		return topology.ProbeDocument{}
+	}
+	defer tree.Close()
+	data, err := tree.ReadFile(topology.DirProbeJSONFile)
+	if err != nil {
+		return topology.ProbeDocument{}
+	}
+	return topology.DecodeProbeDocument(data)
 }
 
 func (m *Manager) markCleaned(t *task) {

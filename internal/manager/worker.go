@@ -3,6 +3,7 @@ package manager
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"slices"
 	"time"
 
@@ -12,8 +13,18 @@ import (
 	"cc-gateway/internal/worktree"
 )
 
-func workerProtocol() string {
+func workerProtocol(isolated bool) string {
 	bash, ps := runner.WorkerCommands()
+	handoff := "\nHandoff:\n" +
+		"- Work freely in your assigned checkout. Before ending, run worker submit (do not run git commit manually). It checks only your current diff and .cc-topology/probe.json (never blocked by base branch advances).\n" +
+		"- Once submission is accepted, stop editing and return a concise summary immediately.\n" +
+		"- Do not call gateway MCP tools or merge into the base branch."
+	if !isolated {
+		handoff = "\nHandoff:\n" +
+			"- Work freely in your assigned checkout. If you edited files and need gate validation, run worker submit before ending (do not run git commit manually).\n" +
+			"- For pure read-only research/audits with no file changes, skip worker submit and return a concise summary directly.\n" +
+			"- Do not call gateway MCP tools or merge into the base branch."
+	}
 	return "Gateway worker protocol. Use the prefix for your shell:\nBash: " + bash + "\nPowerShell: " + ps +
 		"\nReference topology CLI (use this instead of blind grep/read across the repo):\n" +
 		"- Find owners/symbols/paths: worker topology --mode lookup --query Q | --symbol S | --path P [--line N]\n" +
@@ -26,11 +37,8 @@ func workerProtocol() string {
 		"\nIncremental testing & .cc-topology/probe.json ledger:\n" +
 		"- Test only what your change affects; do not blindly re-run unrelated passing suites. If an existing test is stale or hangs, fix the test first.\n" +
 		"- Record actual test runs in .cc-topology/probe.json under checks ([{name,status,note}], status: passed|failed|untested).\n" +
-		"- For any gate finding, either fix it or document the real reason in .cc-topology/probe.json under passes[target_or_path] with a non-empty note.\n" +
-		"\nHandoff:\n" +
-		"- Work freely in your assigned checkout. Before ending, run worker submit (do not run git commit manually). It checks only your current diff and .cc-topology/probe.json (never blocked by base branch advances).\n" +
-		"- Once submission is accepted, stop editing and return a concise summary immediately.\n" +
-		"- Do not call gateway MCP tools or merge into the base branch."
+		"- For any gate finding, either fix it or document the real reason in .cc-topology/probe.json under passes as an object map (NOT a string array): {\"passes\":{\"<target_or_path>\":{\"note\":\"...\"}}}.\n" +
+		handoff
 }
 
 func (m *Manager) workerNavCard(ctx context.Context, taskID, dir string, nodes []string) string {
@@ -43,6 +51,9 @@ func (m *Manager) workerNavCard(ctx context.Context, taskID, dir string, nodes [
 	}
 	index, err := m.topologyIndex.Load(root)
 	if err != nil {
+		if !errors.Is(err, topology.ErrMissing) {
+			slog.Warn("worker navigation card skipped", "task_id", taskID, "root", root, "err", err)
+		}
 		return ""
 	}
 	occupied := m.topologyOccupancyExcept(root, taskID)
@@ -56,6 +67,7 @@ type Submission struct {
 	TouchedModules []string              `json:"touched_modules,omitempty"`
 	DiffStat       string                `json:"diff_stat,omitempty"`
 	Checks         []topology.CheckEntry `json:"checks,omitempty"`
+	ChecksTotal    int                   `json:"checks_total,omitempty"`
 	PassedFindings []gate.Finding        `json:"passed_findings,omitempty"`
 	ProbeUpdated   bool                  `json:"probe_updated"`
 }
@@ -170,6 +182,7 @@ func (m *Manager) evaluateSubmission(ctx context.Context, t *task) (gate.Report,
 		candidate     *topology.Topology
 		topoErr       error
 		probes        topology.ProbeDocument
+		baseProbes    topology.ProbeDocument
 		probeErr      error
 		report        gate.Report
 		submittedTree string
@@ -187,6 +200,9 @@ func (m *Manager) evaluateSubmission(ctx context.Context, t *task) (gate.Report,
 			if errors.Is(err, topology.ErrMissing) {
 				original, err = nil, nil
 			}
+			if err == nil {
+				baseProbes = m.trackedProbeDocument(ctx, w.Repo, diff.Ancestor)
+			}
 		}
 	} else {
 		target := m.reviewTree(ctx, t)
@@ -203,6 +219,7 @@ func (m *Manager) evaluateSubmission(ctx context.Context, t *task) (gate.Report,
 						original, err = nil, nil
 					}
 					if err == nil {
+						baseProbes = m.trackedProbeDocument(ctx, repo, head)
 						changes, err = m.git.ChangedFiles(ctx, repo, head, treeHash)
 					}
 				} else if ctx.Err() == nil {
@@ -229,6 +246,7 @@ func (m *Manager) evaluateSubmission(ctx context.Context, t *task) (gate.Report,
 		}
 		probes, probeErr = topology.LoadProbeDocumentStrict(root)
 		report = gate.ReviewDiff(ctx, root, treeHash, original, candidate, probes, files, changes)
+		gate.ApplyChecksDelta(&report, baseProbes)
 		if topoErr != nil {
 			report.AddTopologyError(topoErr)
 		}
@@ -245,6 +263,7 @@ func (m *Manager) evaluateSubmission(ctx context.Context, t *task) (gate.Report,
 			TreeHash:       report.TreeHash,
 			TouchedModules: slices.Clone(report.TouchedModules),
 			Checks:         slices.Clone(report.Checks),
+			ChecksTotal:    report.ChecksTotal,
 			PassedFindings: slices.Clone(report.PassedFindings),
 			ProbeUpdated:   slices.ContainsFunc(changes, func(c worktree.Change) bool { return topology.IsProbeFile(c.Path) }),
 		}

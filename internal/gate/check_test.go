@@ -168,3 +168,19 @@ func TestLanguageAgnosticNoSymbolGate(t *testing.T) {
 		t.Fatalf("gate must be language-agnostic and not block on symbols: %+v", report)
 	}
 }
+
+func TestApplyChecksDelta(t *testing.T) {
+	base := topology.ProbeDocument{Checks: []topology.CheckEntry{
+		{Name: "old-1", Status: "passed", Note: "done"},
+		{Name: "old-2", Status: "passed", Note: "done"},
+	}}
+	report := Report{Checks: []topology.CheckEntry{
+		{Name: "old-1", Status: "passed", Note: "done"},
+		{Name: "old-2", Status: "passed", Note: "done"},
+		{Name: "new-check", Status: "passed", Note: "added"},
+	}}
+	ApplyChecksDelta(&report, base)
+	if report.ChecksTotal != 3 || len(report.Checks) != 1 || report.Checks[0].Name != "new-check" {
+		t.Fatalf("unexpected delta: total=%d checks=%+v", report.ChecksTotal, report.Checks)
+	}
+}

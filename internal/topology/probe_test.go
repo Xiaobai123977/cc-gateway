@@ -130,6 +130,13 @@ func TestNavigationCard(t *testing.T) {
 	}
 }
 
+func TestDecodeProbeDocumentStrictShowsFormatExample(t *testing.T) {
+	_, err := DecodeProbeDocumentStrict([]byte(`{"passes":["bad"]}`))
+	if err == nil || !contains(err.Error(), `"passes":{"<target>":{"note":"..."}}`) {
+		t.Fatalf("expected format hint in error, got: %v", err)
+	}
+}
+
 func contains(s, sub string) bool {
 	return len(sub) == 0 || len(s) >= len(sub) && indexOf(s, sub) >= 0
 }

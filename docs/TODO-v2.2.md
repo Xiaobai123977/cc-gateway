@@ -64,6 +64,24 @@
 - [ ] **大文件物理拆分（独立重构，优先级靠后）**：当前自举拓扑中“每节点 ~200 行”只是均值巧合，核心热点为 `internal/runner/runner.go`（1,372 行，单叶子背整文件）、`internal/manager/manager.go`（1,049 行，4 叶子共享）、`internal/topology/index_query.go`（686 行）。后续可按职责拆分文件并同步叶子锚点。
 - [ ] **其他待观察点**：默认 `thinkingEffort=high` 对小分片单轮延迟的影响；跨模块横向契约（如改输出上限联动 `mcp`/`gate`/`worktree`/`topology` 及 6 个测试文件）需靠 `edges`/约束而非仅靠拆文件解决。
 
+---
+
+## 四、v2.3.1 待办与边界收敛（基于真实大仓 5 路并发实测复盘）
+
+> 边界已明确：**视觉验收、外部夹具 `../fixtures`、Gradle 并发参数不归网关管**（归目标项目 / `SKILL.md`）；网关只治台账 Delta 与返回契约两根主线。
+
+### 网关侧（本轮实施）
+- [ ] **台账 Delta**：在 `evaluateSubmission` 与 `Merge` 读取基准提交 `originalProbes`，`wait` / `merge` 默认只返本分支新增/变更的 `checks` + `checks_total`（消除 48–52 KB 历史回灌）。
+- [ ] **保留提交后 `summary`**：移除 `internal/mcp/server.go:208-210` 对已提交成功任务丢弃 `FinalResult` 的逻辑，让主控真正看到结论。
+- [ ] **`wait` 统一 `completed[]`**：单任务与批量完成返回同一套 `{task_id, status, timed_out, other_tasks, completed[]}` 结构。
+- [ ] **`probe.json` 报错带示例**：`DecodeProbeDocumentStrict` 报错附 1 行正确 JSON 示例；`workerProtocol()` 明示 `passes` 是对象 map 而非字符串数组。
+- [ ] **`node` 查询提示**：`addQueryHints` 在 `result.Nodes` 非空时说明子节点位于平级 `nodes[]`（而非 `node.children`）。
+
+### Skill 侧（本轮实施，不越界进网关）
+- [x] 补 Windows/Gradle 并发重构建提示（`--max-workers=2` 及合理 test `maxHeapSize`）。
+- [x] 补长只读审计报告落盘回路径约定（不指望 `wait` 的 4,096 B `summary` 硬装）。
+- [-] UI/WebView 视觉验收属于特定项目场景而非通用编排规则，已从 `SKILL.md` 移除。
+
 ### 6. 核心根因与已收敛架构方向：统一查询内核 + 消除“半截截断”
 - [ ] **唯一权威查询内核 + MCP 薄壳**：
   - 将拓扑查询彻底归一到同一套内核与 CLI（`cc-gateway topology`，保留 `worker topology` 别名兼容），统一参数、场景化 `--help`、输出结构与渐进披露路标；

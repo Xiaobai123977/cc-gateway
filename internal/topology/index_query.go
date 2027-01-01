@@ -360,6 +360,9 @@ func (idx *Index) addQueryHints(result *QueryResult, opts QueryOptions) {
 			result.Hints = append(result.Hints, fmt.Sprintf("More nodes available: pass --offset %d.", result.NextOffset))
 		}
 	case "node":
+		if len(result.Nodes) > 0 {
+			result.Hints = append(result.Hints, "Child/descendant nodes are listed in top-level nodes[] (not node.children).")
+		}
 		if result.Truncated {
 			result.Hints = append(result.Hints, "Some arrays were paged by limit; pass a larger --limit to read complete entries without truncation.")
 		}
