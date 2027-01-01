@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"slices"
 
 	"cc-gateway/internal/gate"
 	"cc-gateway/internal/manager"
@@ -49,7 +50,7 @@ func registerReview(s *sdk.Server, tasks *manager.Manager) {
 			CleanupError:     textutil.Clip(r.CleanupError, 512),
 			HardErrors:       r.HardErrors,
 			ConflictingFiles: r.ConflictingFiles,
-			ConflictSummary:  textutil.Clip(r.ConflictSummary, 2000),
+			ConflictSummary:  textutil.Clip(r.ConflictSummary, 6000),
 		}
 		if r.Gate != nil {
 			out.TreeHash = r.Gate.TreeHash
@@ -72,12 +73,5 @@ func findingPreview(items []gate.Finding) []gate.Finding {
 	if len(items) == 0 {
 		return nil
 	}
-	out := make([]gate.Finding, 0, min(len(items), gate.WarningPreviewLimit))
-	for _, item := range items[:cap(out)] {
-		item.Path = textutil.Clip(item.Path, 512)
-		item.Message = textutil.Clip(item.Message, 350)
-		item.PassNote = textutil.Clip(item.PassNote, 350)
-		out = append(out, item)
-	}
-	return out
+	return slices.Clone(items[:min(len(items), gate.WarningPreviewLimit)])
 }

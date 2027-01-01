@@ -118,7 +118,7 @@ func NewIndex(tree *Topology) *Index {
 	}
 	idx.indexDependencies()
 	idx.indexEdges()
-	idx.rootProjection, idx.rootEdgesCapped = idx.projectEdges(-1, 1, maxQueryLimit)
+	idx.rootProjection, idx.rootEdgesCapped = idx.projectEdges(-1, 1, defaultRootProjectionLimit)
 	return idx
 }
 

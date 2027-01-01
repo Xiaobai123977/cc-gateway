@@ -13,14 +13,14 @@ type topologyArgs struct {
 	TaskID  string   `json:"task_id,omitempty" jsonschema:"Query the candidate topology in this task's worktree or repository instead of workdir."`
 	Mode    string   `json:"mode,omitempty" jsonschema:"shallow (default), node, lookup, coverage, deps, or schema."`
 	NodeID  string   `json:"node_id,omitempty" jsonschema:"Single node to inspect, or the starting node in shallow or deps mode."`
-	NodeIDs []string `json:"node_ids,omitempty" jsonschema:"Up to 16 IDs in node mode; merged with node_id in request order."`
+	NodeIDs []string `json:"node_ids,omitempty" jsonschema:"Node IDs in node mode; merged with node_id in request order."`
 	Depth   int      `json:"depth,omitempty" jsonschema:"Shallow or node view depth (root shallow default 2, maximum 3)."`
 	Path    string   `json:"path,omitempty" jsonschema:"Repository-relative path to look up."`
 	Line    int      `json:"line,omitempty" jsonschema:"1-based line number for a path lookup."`
 	Symbol  string   `json:"symbol,omitempty" jsonschema:"Symbol name to look up."`
 	Query   string   `json:"query,omitempty" jsonschema:"Keyword to search node IDs, names, summaries, paths, and symbols, or dependency fields in deps mode."`
 	Kind    string   `json:"kind,omitempty" jsonschema:"Dependency kind filter in deps mode: runtime, native_lib, library, cli, service, or env."`
-	Limit   int      `json:"limit,omitempty" jsonschema:"Page size (default 20, maximum 50)."`
+	Limit   int      `json:"limit,omitempty" jsonschema:"Page size (default 20)."`
 	Offset  int      `json:"offset,omitempty" jsonschema:"Zero-based page offset for lookup, coverage, or deps (default 0)."`
 }
 

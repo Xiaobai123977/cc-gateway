@@ -17,12 +17,12 @@ import (
 )
 
 func TestReviewFindingPreview(t *testing.T) {
-	items := []gate.Finding{{ID: "first", Kind: "unowned_file", Path: "a.go", Message: strings.Repeat("failure ", 200), PassNote: strings.Repeat("note ", 200)}}
+	items := []gate.Finding{{ID: "first", Kind: "unowned_file", Path: "a.go", Message: strings.Repeat("failure ", 200), PassNote: strings.Repeat("note ", 300)}}
 	for index := range 500 {
 		items = append(items, gate.Finding{ID: fmt.Sprint(index), Kind: "unowned_file", Path: "fixture.go"})
 	}
 	preview := findingPreview(items)
-	if len(preview) != gate.WarningPreviewLimit || preview[0].ID != "first" || len(preview[0].Message) > 350 || len(preview[0].PassNote) > 350 || preview[1].ID != "0" {
+	if len(preview) != gate.WarningPreviewLimit || preview[0].ID != "first" || preview[0].Message != items[0].Message || preview[0].PassNote != items[0].PassNote || preview[1].ID != "0" {
 		t.Fatalf("unbounded or reordered preview: %+v", preview)
 	}
 	if items[0].ID != "first" || items[len(items)-1].ID != "499" {

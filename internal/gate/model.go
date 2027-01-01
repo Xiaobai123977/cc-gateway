@@ -10,7 +10,7 @@ import (
 	"cc-gateway/internal/worktree"
 )
 
-const WarningPreviewLimit = 20
+const WarningPreviewLimit = 50
 
 type Finding struct {
 	ID       string `json:"id"`

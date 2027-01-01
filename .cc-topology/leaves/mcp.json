@@ -11,7 +11,8 @@
           "symbols": [
             "Version",
             "Register",
-            "registerHTTP"
+            "registerHTTP",
+            "withKeepaliveQuery"
           ]
         }
       ]

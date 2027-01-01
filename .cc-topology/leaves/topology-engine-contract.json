@@ -63,7 +63,8 @@
             "ProbeDocument",
             "DecodeProbeDocumentStrict",
             "LoadProbeDocument",
-            "LoadProbeDocumentStrict"
+            "LoadProbeDocumentStrict",
+            "MergeProbeDocuments"
           ]
         }
       ]

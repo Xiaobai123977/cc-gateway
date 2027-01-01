@@ -233,17 +233,17 @@ func TestDependencySourceAdapterAndCache(test *testing.T) {
 }
 
 func TestDependencyQueryPagination(test *testing.T) {
-	deps := make([]Dependency, 0, maxQueryLimit+5)
-	for i := 0; i < maxQueryLimit+5; i++ {
+	deps := make([]Dependency, 0, 25)
+	for i := 0; i < 25; i++ {
 		deps = append(deps, Dependency{
 			ID: fmt.Sprintf("dep-%02d", i), Kind: "library",
-			Name: "package", Note: strings.Repeat("note ", 200),
+			Name: "package", Note: strings.Repeat("note ", 500),
 		})
 	}
 	tree := &Topology{Nodes: []Node{{ID: "root", Name: "Root"}}, Dependencies: deps}
 	index := NewIndex(tree)
 	result := runIndexQuery(test, index, QueryOptions{Mode: "deps", Limit: 20}, nil, nil)
-	if !result.Truncated || len(result.Dependencies) != 20 || result.NextOffset != 20 || len(result.Dependencies[0].Note) > 512 {
+	if !result.Truncated || len(result.Dependencies) != 20 || result.NextOffset != 20 || result.Dependencies[0].Note != deps[0].Note {
 		test.Fatalf("expected a paginated dependency page: len=%d, next=%d, truncated=%v", len(result.Dependencies), result.NextOffset, result.Truncated)
 	}
 }

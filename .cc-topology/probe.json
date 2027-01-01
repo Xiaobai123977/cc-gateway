@@ -70,7 +70,7 @@
     {
       "name": "go test -count=1 ./...",
       "status": "passed",
-      "note": "Full suite including v2.2.1 170s keepalive, isolated auto-submit fallback, WaitTask turns/idle_sec, cold-start topology NavigationCard, and probe.json 3-way semantic auto-merge"
+      "note": "Full suite verified: 32 KiB NavigationCard, removed redundant internal field clipping/caps, kept coarse anti-bloat gates on external outputs, 170s keepalive, isolated auto-submit fallback, WaitTask turns/idle_sec, and probe.json 3-way semantic auto-merge"
     }
   ]
 }

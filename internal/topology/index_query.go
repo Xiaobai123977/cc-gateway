@@ -11,8 +11,7 @@ import (
 )
 
 const (
-	maxQueryLimit   = 50
-	maxQueryNodeIDs = 16
+	defaultRootProjectionLimit = 200
 )
 
 type QueryOptions struct {
@@ -42,8 +41,8 @@ func (opts QueryOptions) Normalized() (QueryOptions, error) {
 	if opts.Limit == 0 {
 		opts.Limit = 20
 	}
-	if opts.Limit < 1 || opts.Limit > maxQueryLimit {
-		return QueryOptions{}, errors.New("limit must be between 1 and 50")
+	if opts.Limit < 1 {
+		return QueryOptions{}, errors.New("limit must be at least 1")
 	}
 	if opts.Offset < 0 || opts.Line < 0 {
 		return QueryOptions{}, errors.New("offset and line must be non-negative")
@@ -76,9 +75,6 @@ func (opts QueryOptions) Normalized() (QueryOptions, error) {
 			return QueryOptions{}, errors.New("depth must be between 1 and 3")
 		}
 		if len(opts.NodeIDs) > 0 {
-			if len(opts.NodeIDs) > maxQueryNodeIDs {
-				return QueryOptions{}, errors.New("node_ids accepts at most 16 entries")
-			}
 			var ids []string
 			if opts.NodeID != "" {
 				ids = append(ids, opts.NodeID)
@@ -91,9 +87,6 @@ func (opts QueryOptions) Normalized() (QueryOptions, error) {
 				if !slices.Contains(ids, id) {
 					ids = append(ids, id)
 				}
-			}
-			if len(ids) > maxQueryNodeIDs {
-				return QueryOptions{}, errors.New("node mode accepts at most 16 node IDs")
 			}
 			opts.NodeID, opts.NodeIDs = ids[0], nil
 			if len(ids) > 1 {
@@ -307,7 +300,7 @@ func (idx *Index) Query(opts QueryOptions, occupied func(string) bool, load func
 		projection, capped := idx.rootProjection, idx.rootEdgesCapped
 		if architecture {
 			projection, capped = idx.architectureEdges(opts.Limit)
-		} else if parent >= 0 || opts.Depth != 1 {
+		} else if parent >= 0 || opts.Depth != 1 || (idx.rootEdgesCapped && opts.Limit > len(idx.rootProjection)) {
 			projection, capped = idx.projectEdges(parent, opts.Depth, opts.Limit)
 		}
 		count := min(opts.Limit, len(projection))
@@ -412,7 +405,6 @@ func (idx *Index) compactDependencyView(dep Dependency, source string) Dependenc
 
 func compactDependency(dep Dependency) Dependency {
 	out := dep
-	out.Note = textutil.Clip(dep.Note, 512)
 	out.Platforms = slices.Clone(dep.Platforms)
 	out.Consumers = slices.Clone(dep.Consumers)
 	return out
@@ -469,10 +461,7 @@ func (idx *Index) queryNode(ordinal, limit int, occupied func(string) bool, load
 	detail.Ancestors = idx.compactAncestors(ordinal)
 	if len(node.Constraints) > 0 {
 		count := min(limit, len(node.Constraints))
-		detail.Constraints = make([]string, 0, count)
-		for _, text := range node.Constraints[:count] {
-			detail.Constraints = append(detail.Constraints, textutil.Clip(text, 512))
-		}
+		detail.Constraints = slices.Clone(node.Constraints[:count])
 		if count < len(node.Constraints) {
 			detail.Truncated = true
 		}
@@ -489,7 +478,7 @@ func (idx *Index) queryNode(ordinal, limit int, occupied func(string) bool, load
 	}
 	probe := probes.Nodes[node.ID]
 	if probe.Valid() {
-		detail.Probe = &ProbeSpec{Status: probe.Status, Note: textutil.Clip(probe.Note, 256)}
+		detail.Probe = &ProbeSpec{Status: probe.Status, Note: probe.Note}
 	}
 	detail.RelatedEdges = make([]QueryEdge, 0)
 	idx.visitEdges(ordinal, entry.end, func(number int) bool {
@@ -524,7 +513,7 @@ func (idx *Index) summary(ordinal int, occupied func(string) bool) NodeSummary {
 	node := entry.node
 	return NodeSummary{
 		SourceFile: idx.tree.SourceFile(node.ID), Shards: idx.nodeShards(node.ID),
-		ID: node.ID, Name: node.Name, Kind: node.Kind, Summary: textutil.Clip(node.Summary, 512),
+		ID: node.ID, Name: node.Name, Kind: node.Kind, Summary: node.Summary,
 		HasChildren: len(node.Children) > 0, ChildCount: len(node.Children), LeafCount: entry.leaves,
 		AnchorCount: entry.anchors, Occupied: occupied != nil && occupied(node.ID),
 	}
@@ -559,7 +548,7 @@ func (idx *Index) depsSource() string {
 }
 
 func compactQueryAnchor(anchor Anchor, preferred, sourcePath string, load func(string) (*Source, error)) QueryAnchor {
-	out := QueryAnchor{Anchor: Anchor{Path: anchor.Path, Note: textutil.Clip(anchor.Note, 512)}}
+	out := QueryAnchor{Anchor: Anchor{Path: anchor.Path, Note: anchor.Note}}
 	if sourcePath == "" && !strings.ContainsAny(anchor.Path, "*?") && ValidateRelative(anchor.Path) {
 		sourcePath = anchor.Path
 	}
@@ -594,7 +583,7 @@ func compactQueryEdge(raw Edge, number int) QueryEdge {
 	}
 	return QueryEdge{
 		ID: id, From: raw.From, To: raw.To, Layer: layer, Direction: direction, Count: 1,
-		Label: textutil.Clip(raw.Label, 128), Response: textutil.Clip(raw.Response, 128),
+		Label: raw.Label, Response: raw.Response,
 	}
 }
 
@@ -644,16 +633,16 @@ func (idx *Index) NavigationCard(nodeIDs []string, load func(string) (*Source, e
 		node := entry.node
 		head := "- " + node.ID
 		if node.Name != "" && node.Name != node.ID {
-			head += " (" + textutil.Clip(node.Name, 64) + ")"
+			head += " (" + node.Name + ")"
 		}
 		if node.Summary != "" {
-			head += ": " + textutil.Clip(node.Summary, 160)
+			head += ": " + node.Summary
 		}
 		if !writeLine(head) {
 			break
 		}
 		if len(node.Constraints) > 0 {
-			if !writeLine("  constraints: " + textutil.Clip(strings.Join(node.Constraints, "; "), 240)) {
+			if !writeLine("  constraints: " + strings.Join(node.Constraints, "; ")) {
 				break
 			}
 		}

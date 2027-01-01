@@ -132,7 +132,7 @@ func TestBatchNodeQueryProjections(t *testing.T) {
 			{ID: "cfg", Kind: "env", Name: "BUILD_DIR", Consumers: []string{"parent"}},
 		},
 	}
-	probes := ProbeDocument{Nodes: map[string]*ProbeSpec{"first": {Status: "probed", Note: strings.Repeat("实", 100)}}}
+	probes := ProbeDocument{Nodes: map[string]*ProbeSpec{"first": {Status: "probed", Note: strings.Repeat("实", 400)}}}
 	idx := NewIndex(tree)
 	opts, err := (QueryOptions{Mode: "node", NodeIDs: []string{"first", "second", "first"}}).Normalized()
 	if err != nil {
@@ -144,7 +144,7 @@ func TestBatchNodeQueryProjections(t *testing.T) {
 	}
 	first, second := query.NodeDetails[0], query.NodeDetails[1]
 	if first.ID != "first" ||
-		first.Probe == nil || first.Probe.Status != "probed" || len(first.Probe.Note) > 256 {
+		first.Probe == nil || first.Probe.Status != "probed" || first.Probe.Note != probes.Nodes["first"].Note {
 		t.Fatalf("inherited projection: %+v", first)
 	}
 	if second.ID != "second" {
@@ -159,7 +159,7 @@ func TestBatchNodeQueryProjections(t *testing.T) {
 func TestBatchNodeQueryPagination(t *testing.T) {
 	var tree Topology
 	var ids []string
-	for i := range maxQueryNodeIDs {
+	for i := range 16 {
 		id := fmt.Sprintf("node-%d", i)
 		ids = append(ids, id)
 		tree.Nodes = append(tree.Nodes, Node{ID: id})
@@ -260,7 +260,7 @@ func TestTopologyIndexQueryOptions(test *testing.T) {
 	}
 	for name, invalid := range map[string]QueryOptions{
 		"mode": {Mode: "unknown"}, "missing node": {Mode: "node"}, "blank node": {NodeID: " "}, "depth": {Depth: 4},
-		"limit": {Limit: 51}, "offset": {Offset: -1}, "negative line": {Mode: "lookup", Path: "file.go", Line: -1},
+		"limit": {Limit: -1}, "offset": {Offset: -1}, "negative line": {Mode: "lookup", Path: "file.go", Line: -1},
 		"absolute path": {Mode: "lookup", Path: "/file.go"}, "escaping path": {Mode: "lookup", Path: "src/../file.go"},
 		"missing lookup selector": {Mode: "lookup"},
 		"ambiguous lookup": {Mode: "lookup", Symbol: "name", Path: "file.go"}, "line without path": {Mode: "lookup", Symbol: "name", Line: 5},

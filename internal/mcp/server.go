@@ -164,10 +164,10 @@ func buildWaitResult(result manager.WaitResult, peek bool) waitResult {
 		FilesRead: result.FilesRead, Model: result.Model, ThoughtLevel: result.ThoughtLevel, Mode: result.Mode,
 	}
 	if result.TimedOut || peek {
-		out.Phase, out.CurrentTool = result.Phase, textutil.Clip(result.CurrentTool, 120)
+		out.Phase, out.CurrentTool = result.Phase, textutil.Clip(result.CurrentTool, 256)
 		out.Turns, out.IdleSec = result.Turns, result.IdleSec
 		for _, action := range result.RecentActions {
-			out.RecentActions = append(out.RecentActions, textutil.Clip(action, 120))
+			out.RecentActions = append(out.RecentActions, textutil.Clip(action, 256))
 		}
 	}
 	if result.TimedOut {
@@ -175,7 +175,7 @@ func buildWaitResult(result manager.WaitResult, peek bool) waitResult {
 	}
 	out.WorktreePath = result.WorktreePath
 	if result.Error != "" {
-		out.Summary = textutil.Clip(result.Error, 500)
+		out.Summary = textutil.Clip(result.Error, 2048)
 	}
 	if result.WorktreePath != "" || result.Submission != nil {
 		submitted := result.Submitted
@@ -190,7 +190,7 @@ func buildWaitResult(result manager.WaitResult, peek bool) waitResult {
 		}
 	}
 	if out.Summary == "" && (out.Submitted == nil || !*out.Submitted || result.Status == manager.Failed) {
-		out.Summary = textutil.Clip(result.FinalResult, 800)
+		out.Summary = textutil.Clip(result.FinalResult, 4096)
 	}
 	return out
 }
@@ -248,7 +248,7 @@ func wait(ctx context.Context, tasks *manager.Manager, req *sdk.CallToolRequest,
 	out := buildWaitResult(result, args.Peek)
 	out.OtherTasks = slices.Clone(result.OtherTasks)
 	for i := range out.OtherTasks {
-		out.OtherTasks[i].CurrentTool = textutil.Clip(out.OtherTasks[i].CurrentTool, 120)
+		out.OtherTasks[i].CurrentTool = textutil.Clip(out.OtherTasks[i].CurrentTool, 256)
 	}
 	if len(result.Completed) > 0 {
 		out.Completed = make([]waitResult, len(result.Completed))

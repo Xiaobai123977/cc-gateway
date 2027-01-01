@@ -396,7 +396,7 @@ func TestLocalPRThroughMCP(t *testing.T) {
 	if ready.Status != manager.Idle || ready.Submitted == nil || !*ready.Submitted ||
 		ready.Summary != "" || len(ready.Checks) != 1 || len(ready.PassedFindings) != 1 ||
 		!slices.Equal(ready.TouchedModules, []string{"beta", "docs"}) ||
-		len(ready.DiffStat) > 1024 || !utf8.ValidString(ready.DiffStat) || !strings.Contains(ready.DiffStat, "external.md") {
+		len(ready.DiffStat) > 4096 || !utf8.ValidString(ready.DiffStat) || !strings.Contains(ready.DiffStat, "external.md") {
 		t.Fatalf("wait: %+v", ready)
 	}
 	var merged mergeResult
@@ -405,7 +405,7 @@ func TestLocalPRThroughMCP(t *testing.T) {
 		git(dir, "status", "--porcelain") != "" || len(merged.Checks) != 1 || len(merged.PassedFindings) != 1 {
 		t.Fatalf("merge: %+v", merged)
 	}
-	if merged.FilesChanged == nil || len(*merged.FilesChanged) != 50 || merged.FilesChangedTotal != 58 || !merged.FilesChangedTruncated {
+	if merged.FilesChanged == nil || len(*merged.FilesChanged) != 58 || merged.FilesChangedTotal != 0 || merged.FilesChangedTruncated {
 		t.Fatalf("merge file summary: %s", body)
 	}
 }

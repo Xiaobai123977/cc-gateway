@@ -447,16 +447,13 @@ func publishRef(ctx context.Context, w Workspace, c MergeCandidate, baseDir stri
 	return nil
 }
 
-const mergeFileLimit = 50
-
 func mergedFiles(ctx context.Context, dir, from, to string) ([]MergedFile, int) {
 	raw, err := run(ctx, dir, "", "diff", "--no-ext-diff", "--no-textconv", "--find-renames=50%", "--numstat", "-z", from, to, "--")
 	if err != nil {
 		return nil, 0
 	}
 	records := fields(raw)
-	files := make([]MergedFile, 0, min(len(records), mergeFileLimit))
-	total := 0
+	files := make([]MergedFile, 0, len(records))
 	for len(records) > 0 {
 		parts := strings.SplitN(records[0], "\t", 3)
 		records = records[1:]
@@ -471,14 +468,11 @@ func mergedFiles(ctx context.Context, dir, from, to string) ([]MergedFile, int) 
 			path, status = records[1], "R"
 			records = records[2:]
 		}
-		if len(files) < mergeFileLimit {
-			add, _ := strconv.Atoi(parts[0])
-			del, _ := strconv.Atoi(parts[1])
-			files = append(files, MergedFile{Path: path, Status: status, Added: add, Deleted: del})
-		}
-		total++
+		add, _ := strconv.Atoi(parts[0])
+		del, _ := strconv.Atoi(parts[1])
+		files = append(files, MergedFile{Path: path, Status: status, Added: add, Deleted: del})
 	}
-	return files, total
+	return files, len(files)
 }
 
 func cleanCheckout(ctx context.Context, dir string) error {

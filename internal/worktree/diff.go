@@ -138,7 +138,7 @@ func (g *Git) DiffStat(ctx context.Context, w Workspace) string {
 	if err != nil {
 		return ""
 	}
-	const limit = 1024
+	const limit = 4096
 	out := &capped{limit: limit + 1}
 	args := []string{"-c", "core.quotePath=false", "diff", "--stat=1024,900", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color", base, "--", "."}
 	if err := stream(ctx, w.Path, "", out, args...); err != nil {

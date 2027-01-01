@@ -657,12 +657,12 @@ func (m *Manager) execute(ctx context.Context, t *task, r *round, req runner.Req
 	case r.interrupted:
 		t.Status = Aborted
 	case r.resultFailed:
-		t.Status, t.Error = Failed, textutil.Clip(t.FinalResult, 512)
+		t.Status, t.Error = Failed, textutil.Clip(t.FinalResult, 2048)
 		if t.Error == "" {
 			t.Error = "Agent returned an error result"
 		}
 	case err != nil:
-		t.Status, t.Error = Failed, textutil.Clip(err.Error(), 512)
+		t.Status, t.Error = Failed, textutil.Clip(err.Error(), 2048)
 	case !r.resultSeen:
 		t.Status, t.Error = Failed, "Agent exited without a result"
 	}

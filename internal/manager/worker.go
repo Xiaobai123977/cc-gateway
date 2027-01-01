@@ -38,7 +38,7 @@ func (m *Manager) workerNavCard(ctx context.Context, dir string, nodes []string)
 	}
 	return index.NavigationCard(nodes, func(path string) (*topology.Source, error) {
 		return m.topologySources.load(ctx, root, path)
-	}, 2048)
+	}, 32768)
 }
 
 type Submission struct {

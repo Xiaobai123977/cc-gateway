@@ -28,7 +28,7 @@ func (worker topologyWorker) Run(ctx context.Context, req runner.Request, _ func
 }
 
 func TestWorkerTopologyEndpoint(t *testing.T) {
-	const gapCount = 32
+	const gapCount = gate.WarningPreviewLimit + 12
 	dir := t.TempDir()
 	write := func(name, data string) {
 		t.Helper()

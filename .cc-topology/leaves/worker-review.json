@@ -10,6 +10,7 @@
           "path": "internal/manager/worker.go",
           "symbols": [
             "workerProtocol",
+            "Manager.workerNavCard",
             "Manager.ConfigureWorker"
           ]
         }
@@ -25,7 +26,8 @@
           "symbols": [
             "Submission",
             "ErrWorkerAccess",
-            "Manager.SubmitWorker"
+            "Manager.SubmitWorker",
+            "Manager.evaluateSubmission"
           ]
         }
       ]
