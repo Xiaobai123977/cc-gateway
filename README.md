@@ -5,9 +5,9 @@ English | [简体中文](./README.zh-CN.md)
 [![Software DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24718046.svg)](https://doi.org/10.5281/zenodo.24718046)
 [![Whitepaper DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24719357.svg)](https://doi.org/10.5281/zenodo.24719357)
 
-**cc-gateway v2.3.0** is a local Go orchestration gateway for running standard ACP (Agent Client Protocol) coding agents in parallel over one Git repository via a minimal **4-tool MCP** (`topology`, `worker`, `wait`, `merge`) and a unified `cc-gateway topology` CLI. It defaults to MiniMax Code (`mcode acp`) and supports any ACP-compatible CLI.
+**cc-gateway v2.3.1** is a local Go orchestration gateway for running standard ACP (Agent Client Protocol) coding agents in parallel over one Git repository via a minimal **4-tool MCP** (`topology`, `worker`, `wait`, `merge`) and a unified `cc-gateway topology` CLI. It defaults to MiniMax Code (`mcode acp`) and supports any ACP-compatible CLI.
 
-## Core Architecture (v2.3.0)
+## Core Architecture (v2.3.1)
 
 1. **Unified Topology Query Engine & Zero-Truncation Signposts (Language-Agnostic)** — Organize large codebases into `.cc-topology/` JSON shards with an inverted-index search engine (sub-millisecond at 100k+ nodes). Both coordinator and workers share the single `cc-gateway topology` CLI (with `worker topology` alias and MCP `topology` as a thin wrapper), returning concise progressive-disclosure `hints`. Passing `nodes` to `worker` injects a compact, zero-truncation signpost card (summary, constraints, occupancy, asset counts, and exact inspect command) rather than half-truncated dumps.
 2. **Diff-Focused Review + Responsibility-Choice Ledger (`.cc-topology/probe.json`)** — Instead of re-running external test suites inside the gateway, test records (`checks`) and intentional exceptions (`passes`) are committed directly into `.cc-topology/probe.json` alongside the code for Git-traceable review. Daily checks inspect only the current diff: for any finding (`unowned_file`, `missing_anchor_file`, `missing_dep_manifest`), the worker either fixes it or documents a non-empty rationale in `passes`.

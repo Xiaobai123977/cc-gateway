@@ -19,7 +19,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-var Version = "2.3.0"
+var Version = "2.3.1"
 
 const DefaultCacheKeepalive = 170 * time.Second
 const maxWaitSeconds = 600

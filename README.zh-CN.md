@@ -5,9 +5,9 @@
 [![Software DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24718046.svg)](https://doi.org/10.5281/zenodo.24718046)
 [![Whitepaper DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24719357.svg)](https://doi.org/10.5281/zenodo.24719357)
 
-**cc-gateway v2.3.0** 是用 Go 编写的本地 ACP（Agent Client Protocol）子代理编排网关，通过极简的 **4 工具 MCP**（`topology`、`worker`、`wait`、`merge`）与统一的 `cc-gateway topology` CLI 让主 Agent 在同一个 Git 仓库上并行编排多个标准 ACP 子代理（默认对接本机 MiniMax Code `mcode acp`，也可通过 `--agent` 切换为任意 ACP 兼容 CLI）。
+**cc-gateway v2.3.1** 是用 Go 编写的本地 ACP（Agent Client Protocol）子代理编排网关，通过极简的 **4 工具 MCP**（`topology`、`worker`、`wait`、`merge`）与统一的 `cc-gateway topology` CLI 让主 Agent 在同一个 Git 仓库上并行编排多个标准 ACP 子代理（默认对接本机 MiniMax Code `mcode acp`，也可通过 `--agent` 切换为任意 ACP 兼容 CLI）。
 
-## 核心架构（v2.3.0）
+## 核心架构（v2.3.1）
 
 1. **统一拓扑查询内核 + 零截断路标（彻底语言无关）**：以 `.cc-topology/` 纯 JSON 分片维护仓库架构与代码叶子，内置倒排索引（10 万级节点亚毫秒响应）。主控与子代理共用 `cc-gateway topology` CLI（`worker topology` 为别名，MCP `topology` 为薄壳转发），返回带渐进披露 `hints` 的结果；派发 `worker` 传入 `nodes` 时仅注入零截断极简路标（摘要、约束、兄弟占用、资产计数与 `inspect` 命令），杜绝半截截断导致的二次重读。
 2. **日常只验本次 Diff + 责任二选一仓库台账（`.cc-topology/probe.json`）**：砍掉网关强制外部 `verify` 测试执行器；测试流水账（`checks`）与责任放行理由（`passes`）直接写入 `.cc-topology/probe.json` 随代码提交进 Git 历史。面对任何缺口（`unowned_file`、`missing_anchor_file`、`missing_dep_manifest`），执行者二选一：**要么修掉，要么在 `passes` 里写明非空原因放行**。

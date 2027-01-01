@@ -1,9 +1,9 @@
 ---
 name: cc-orchestrator
-description: 通过 cc-gateway v2.3.0 的 4 工具 MCP（topology / worker / wait / merge）与统一 `cc-gateway topology` CLI 编排 ACP 子代理，维护分片拓扑与 probe.json 测试规范台账。
+description: 通过 cc-gateway v2.3.1 的 4 工具 MCP（topology / worker / wait / merge）与统一 `cc-gateway topology` CLI 编排 ACP 子代理，维护分片拓扑与 probe.json 测试规范台账。
 ---
 
-# 通过 cc-gateway 编排 ACP 子代理（v2.3.0）
+# 通过 cc-gateway 编排 ACP 子代理（v2.3.1）
 
 新开或重开会话时，如果四项工具尚未展开，先用 `tool_search` 搜索 `cc-gateway topology worker wait merge`。
 

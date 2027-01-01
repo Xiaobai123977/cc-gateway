@@ -47,8 +47,8 @@ func (mockAgent) Probe(_ context.Context, _ string) (runner.Capabilities, error)
 }
 
 func TestStreamableHTTPFourTools(t *testing.T) {
-	if Version != "2.3.0" {
-		t.Fatalf("Version = %q, want 2.3.0", Version)
+	if Version != "2.3.1" {
+		t.Fatalf("Version = %q, want 2.3.1", Version)
 	}
 	tasks, err := manager.New(mockAgent{}, "")
 	if err != nil {
@@ -67,8 +67,8 @@ func TestStreamableHTTPFourTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer client.Close()
-	if got := client.InitializeResult().ServerInfo.Version; got != "2.3.0" {
-		t.Fatalf("server version = %q, want 2.3.0", got)
+	if got := client.InitializeResult().ServerInfo.Version; got != "2.3.1" {
+		t.Fatalf("server version = %q, want 2.3.1", got)
 	}
 	var previous []byte
 	for range 2 {

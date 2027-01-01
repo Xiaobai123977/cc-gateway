@@ -27,7 +27,8 @@
         {
           "path": "internal/gate/check.go",
           "symbols": [
-            "ReviewDiff"
+            "ReviewDiff",
+            "ApplyChecksDelta"
           ]
         }
       ]

@@ -14,7 +14,7 @@
     },
     "mcp": {
       "status": "probed",
-      "note": "Streamable HTTP 握手返回 v2.3.0，tools/list 固定依次返回 topology、worker、wait、merge 四工具，支持 170s 默认保活与 /mcp?keepalive=<sec> 覆盖；keepalive 携带 tasks[] 活体脉冲，批量完成仅在 completed[] 返回完整结果。"
+      "note": "Streamable HTTP 握手返回 v2.3.1，tools/list 固定依次返回 topology、worker、wait、merge 四工具，支持 170s 默认保活与 /mcp?keepalive=<sec> 覆盖；keepalive 携带 tasks[] 活体脉冲，完成态统一包裹在 completed[] 并保留 summary、turns、duration_sec 与增量 checks_total。"
     },
     "worker-cli": {
       "status": "probed",
@@ -65,17 +65,17 @@
     {
       "name": "go vet ./...",
       "status": "passed",
-      "note": "v2.3.0 vet clean on Windows amd64"
+      "note": "v2.3.1 vet clean on Windows amd64"
     },
     {
-      "name": "go test -count=1 ./internal/topology ./internal/manager ./internal/mcp ./cmd/cc-gateway",
+      "name": "go test -count=1 ./internal/gate ./internal/topology ./internal/manager ./internal/mcp",
       "status": "passed",
-      "note": "v2.3.0 incremental verification of affected packages: wait dedup & keepalive pulse, zero-truncation signpost NavigationCard, unified cc-gateway topology CLI with hints, and rewritten workerProtocol/SKILL.md"
+      "note": "v2.3.1 incremental verification of affected packages: ApplyChecksDelta, wait summary/completed[]/turns/duration_sec, workerProtocol split, probe strict format example, and node query hints"
     },
     {
       "name": "cc-gateway topology --workdir D:\\CC --mode coverage",
       "status": "passed",
-      "note": "94/94 owned files, 0 unowned, 0 gaps with newly built v2.3.0 binary"
+      "note": "94/94 owned files, 0 unowned, 0 gaps with newly built v2.3.1 binary"
     }
   ]
 }
