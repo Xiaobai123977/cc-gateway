@@ -598,7 +598,7 @@ func (m *Manager) execute(ctx context.Context, t *task, r *round, req runner.Req
 	t.mu.Unlock()
 
 	if ctx.Err() == nil && req.SystemPrompt != "" && len(nodes) > 0 {
-		if card := m.workerNavCard(ctx, req.Workdir, nodes); card != "" {
+		if card := m.workerNavCard(ctx, t.ID, req.Workdir, nodes); card != "" {
 			req.SystemPrompt += "\n\n" + card
 		}
 	}

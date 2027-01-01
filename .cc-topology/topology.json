@@ -70,7 +70,7 @@
           "kind": "service",
           "summary": "通过 /mcp 的 Streamable HTTP 提供 topology、worker、wait、merge 四项极简工具。",
           "constraints": [
-            "wait 最长阻塞 600 秒，支持最多 256 个 task_ids 一次打包返回所有已完成任务，默认 170 秒缓存保活并支持 /mcp?keepalive=<sec> 覆盖。",
+            "wait 最长阻塞 600 秒，支持最多 256 个 task_ids；批量完成仅在 completed[] 返回完整结果，keepalive 携带运行中任务的 tasks[] 活体脉冲，默认 170 秒保活并支持 /mcp?keepalive=<sec> 覆盖。",
             "tools/list 固定按 topology、worker、wait、merge 返回，四项描述均含 cc-gateway。",
             "worker 对同一 task_id 发新 prompt 时：空闲续跑、运行中自动打断重定向；stop: true 纯停止；isolate 可选。",
             "merge 精简为 task_id、commit_message、abandon 三参数，同仓并发自动排队免检出合入并异步清理。"
@@ -191,7 +191,7 @@
           "constraints": [
             "交差只验本分支改动与 probe.json，绝不因主分支被他人推进而打回子代理。",
             "面对缺口支持责任二选一：修掉，或在 probe.json 的 passes 里写明非空理由放行。",
-            "启动传 nodes 时注入 32 KiB 预算的冷启动导航卡；隔离子任务正常退出但忘记交差时自动补跑兜底自检。"
+            "启动传 nodes 时注入零截断极简路标（节点摘要、约束、兄弟占用、资产计数与 inspect 命令），不塞半截截断展开；隔离子任务正常退出但忘记交差时自动补跑兜底自检。"
           ]
         },
         {
@@ -232,7 +232,7 @@
           "kind": "service",
           "summary": "查询仓库或任务工作树，返回分片导航、代码归属、源码坐标、依赖和纯文件归属覆盖率。",
           "constraints": [
-            "主 Agent 指定 workdir 或 task_id；子任务凭当前轮次令牌，只能查询自己的工作树。",
+            "主控与子代理共用 cc-gateway topology CLI 内核（worker topology 为回环别名，MCP topology 为薄壳转发），返回带渐进披露 hints 的结果。",
             "仓库浅层查询默认展示两级架构，最大深度 3；分页默认 20 条，不限制 limit 与 node_ids 上限，不对拓扑内部文本字段做零碎裁剪。"
           ]
         },

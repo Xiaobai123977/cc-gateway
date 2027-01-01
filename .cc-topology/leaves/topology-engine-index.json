@@ -39,6 +39,7 @@
           "symbols": [
             "QueryOptions",
             "Index.Query",
+            "Index.addQueryHints",
             "Index.NavigationCard",
             "QueryResult",
             "QueryNode",

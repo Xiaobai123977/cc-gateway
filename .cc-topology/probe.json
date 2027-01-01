@@ -14,11 +14,11 @@
     },
     "mcp": {
       "status": "probed",
-      "note": "Streamable HTTP 握手返回 v2.2.1，tools/list 固定依次返回 topology、worker、wait、merge 四工具，支持 170s 默认保活与 /mcp?keepalive=<sec> 按客户端覆盖、运行中 turns/idle_sec 进度及批量返回 completed 列表。"
+      "note": "Streamable HTTP 握手返回 v2.3.0，tools/list 固定依次返回 topology、worker、wait、merge 四工具，支持 170s 默认保活与 /mcp?keepalive=<sec> 覆盖；keepalive 携带 tasks[] 活体脉冲，批量完成仅在 completed[] 返回完整结果。"
     },
     "worker-cli": {
       "status": "probed",
-      "note": "临时 Git 仓库通过回环接口验证 worker topology 与 worker submit，输出 Diff 诊断、责任放行项与测试流水账摘要。"
+      "note": "统一 cc-gateway topology CLI（worker topology 保留回环别名）支持 --workdir 离线直查与 --mode schema；回环接口验证 worker submit 诊断、责任放行项与测试流水账摘要。"
     },
     "web-server": {
       "status": "probed",
@@ -63,14 +63,19 @@
   },
   "checks": [
     {
-      "name": "go vet & linux cross-vet",
+      "name": "go vet ./...",
       "status": "passed",
-      "note": "Windows amd64 & Linux amd64 go vet ./..."
+      "note": "v2.3.0 vet clean on Windows amd64"
     },
     {
-      "name": "go test -count=1 ./...",
+      "name": "go test -count=1 ./internal/topology ./internal/manager ./internal/mcp ./cmd/cc-gateway",
       "status": "passed",
-      "note": "Full suite verified: 32 KiB NavigationCard, removed redundant internal field clipping/caps, kept coarse anti-bloat gates on external outputs, 170s keepalive, isolated auto-submit fallback, WaitTask turns/idle_sec, and probe.json 3-way semantic auto-merge"
+      "note": "v2.3.0 incremental verification of affected packages: wait dedup & keepalive pulse, zero-truncation signpost NavigationCard, unified cc-gateway topology CLI with hints, and rewritten workerProtocol/SKILL.md"
+    },
+    {
+      "name": "cc-gateway topology --workdir D:\\CC --mode coverage",
+      "status": "passed",
+      "note": "94/94 owned files, 0 unowned, 0 gaps with newly built v2.3.0 binary"
     }
   ]
 }

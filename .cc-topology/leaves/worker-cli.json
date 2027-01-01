@@ -16,13 +16,15 @@
     },
     {
       "id": "worker-cli-worker-topology-command",
-      "name": "worker topology 查询命令",
+      "name": "topologyCLI 统一查询命令",
       "kind": "symbol",
       "code_anchors": [
         {
           "path": "cmd/cc-gateway/worker.go",
           "symbols": [
-            "workerTopology"
+            "topologyCLI",
+            "queryLocalTopology",
+            "walkLocalFiles"
           ]
         }
       ]

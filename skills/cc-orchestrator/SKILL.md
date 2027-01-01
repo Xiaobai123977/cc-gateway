@@ -1,35 +1,56 @@
 ---
 name: cc-orchestrator
-description: 通过 cc-gateway v2.2.1 的 4 工具 MCP（topology / worker / wait / merge）派发 ACP 子代理，维护语言无关 JSON 分片拓扑与 probe.json 仓库台账并极速排队合入。
+description: 通过 cc-gateway v2.3.0 的 4 工具 MCP（topology / worker / wait / merge）与统一 `cc-gateway topology` CLI 编排 ACP 子代理，维护分片拓扑与 probe.json 测试规范台账。
 ---
 
-# 通过 cc-gateway 编排 ACP 子代理（v2.2.1）
+# 通过 cc-gateway 编排 ACP 子代理（v2.3.0）
 
-新开或重开会话时，如果四项工具尚未展开，第一条工具调用用 `tool_search` 搜索 `cc-gateway topology worker wait merge`。一次展开四项工具，再读取浅层拓扑。
+新开或重开会话时，如果四项工具尚未展开，先用 `tool_search` 搜索 `cc-gateway topology worker wait merge`。
 
-主控保持薄上下文，优先依据 `topology`、`wait`、`merge` 的返回做决策：源码排查、分片维护、测试与探路尽量交给子代理，避免直接扫业务源码或 `.cc-topology/leaves/*.json`。
+主控保持**薄上下文、少输出**：把源码排查、分片维护、测试与实现交给子代理；能靠网关和 CLI 展开的确定性信息，绝不由主控手动复制粘贴。
 
-1. **查图与冷启动**：主控用 `topology(workdir, mode="shallow")` 看一二级模块，查归属和文件覆盖率用 `lookup`、`coverage`、`node`、`deps`。无拓扑冷启动时，先调用 `topology(mode="schema")`（无需 `workdir` 或 `task_id`），再派原地子代理（`isolate: false`）梳理目录并起草 `.cc-topology/`。**每个草稿任务的 `prompt` 都必须原样附上返回的完整 `schema` 对象（含 `example`）。**
-2. **并行派发（隔离可选）**：
-   - 派发前先评估改动体量，避免把跨多个模块或大批量文件的修改塞给单个子代理；优先拆分为职责聚焦的子任务并发执行（若存在跨模块接口变更，先落契约再并发实现）。
-   - 老仓库初始化拓扑 / 只读摸底可直接不传 `isolate`（默认 `false`，原地执行）。
-   - 多任务并发改代码时显式开启 `isolate: true`，并传 `nodes: [...]` 作为模块占用标签与冷启动坐标导航（网关会自动注入目标节点的轻量文件行号与约束）。
-   - 需要调整模型或思考强度时，先用 `worker(list_capabilities: true)` 查询当前 ACP 代理支持的参数，再传入 `model`、`thought_level`、`mode`。
-   - 对已有 `task_id` 发新 `prompt`：**空闲/已结束会自动续跑，运行中会自动打断并重定向**；传 `stop: true` 纯停止。
-3. **批量等待与缓存保活**：对同批任务用 `wait(task_ids=[...])` 一次监控最多 256 个任务，默认 170 秒返回 `keepalive`（可通过 `--cache-keepalive-sec` 或 `/mcp?keepalive=<sec>` 按客户端覆盖；收到后立即原样重调 `wait`）；运行中状态附带 `turns` 与 `idle_sec` 判断进展。当有多个任务完成时，`wait` 会通过 `completed` 数组**一次打包带回全部已完成任务的完整结果**（含 `submission.checks`、`submission.passed_findings`、`diff_stat`、`touched_modules`、`files_read`）。
-4. **子代理独立交差与责任台账**：子代理在工作树内自由编辑并自行跑相关测试，将测试流水账写入 `.cc-topology/probe.json` 的 `checks` 数组，最后运行 `worker submit`。
-   - `worker submit` **只验本分支本次 Diff 与 `probe.json` 台账，与主分支推进完全解耦**（绝不会因兄弟任务先合入而被打回）。
-   - 遇到任何未归属文件、断锚点或缺失清单，执行者**责任二选一**：要么修掉，要么在 `.cc-topology/probe.json` 的 `passes[target_or_path]` 写明非空原因放行。
-5. **极速排队合入**：主控审阅 `completed` 里的 `touched_modules`、`diff_stat`、`checks` 与 `passed_findings`，直接对通过审阅的任务并发或串行调用 `merge(task_id)`。
-   - 网关按仓库自动串行排队，使用原生 `git merge-tree --write-tree` 约 20ms 免检出合并，核对最终合并树 Diff 与 `probe.json` 台账，原子推进主分支，并在锁外自动清理临时 worktree 与分支。
-   - 如需放弃任务，直接调用 `merge(task_id, abandon: true)` 强制丢弃并清理。
+## 1. 统一拓扑查询（主控与子代理共用一套内核）
 
-## 维护 JSON 分片拓扑与台账
+唯一权威入口是 `cc-gateway topology`（子代理内为 `worker topology`，MCP `topology` 只是薄壳转发，供无 Shell / 远程 / 沙盒客户端复用）：
 
-- `.cc-topology/topology.json`：一二级架构骨架与 `auxiliary_paths`（骨架 `edges` 保持空数组，不再配置 `verify`）。
-- `.cc-topology/leaves/*.json`：用 `parent` 指向骨架模块，`code_anchors` 记录相对路径与可选 `symbols`（允许两模块共享同一文件；查询时实时计算源码行区间）。
-- `.cc-topology/dependencies.json`：记录直接运行前提、消费者与清单路径，用 `mode="deps"` 查询。
-- `.cc-topology/probe.json`：随代码提交进 Git 历史的仓库台账，包含三块：
-  - `nodes`：按节点 ID 记录 `probed` / `unprobeable` 实测证据；
-  - `checks`：本次提交跑过的测试流水账（`name`、`status: passed|failed|untested`、`note`）；
-  - `passes`：责任二选一放行说明（键为 `target` 或文件路径，`note` 非空即生效）。
+- **冷启动建图**：无需任何参数或仓库，直接让子代理自己运行 `worker topology --mode schema`（本地直出）。**主控严禁把完整 `schema` 复制粘贴进每个任务的 `prompt`。**
+- **查架构骨架**：`--mode shallow [--depth N]`（主控只按浅层划分任务，不手把手指定每一行怎么改）。
+- **查节点全貌**（锚点、实时行号、连线 `edges`、依赖 `deps`、`probe` 实测）：`--mode node --node-id ID [--node-ids A,B] [--limit N]`。
+- **找代码归属（替代盲目 Grep）**：`--mode lookup --query Q | --symbol S | --path P [--line N]`。
+- **查外部依赖/环境变量/CLI**：`--mode deps [--kind K] [--query Q]`。
+- **查文件归属覆盖率与放行项**：`--mode coverage [--limit N] [--offset N]`。
+
+## 2. 并行派发（隔离可选、合理拆分）
+
+- **避免过细乱拆**：小仓库/单一小改动直接交给一个子代理；跨多模块大改动先落契约，再按职责并发拆分。
+- **只读摸底 / 初始化拓扑**：不传 `isolate`（默认 `false`，原地执行）。
+- **并行改代码**：显式开启 `isolate: true`，传入 `nodes: [...]` 作为模块占用标签。网关只会注入极简无截断路标（负责节点、约束、资产计数与 `worker topology --mode node` 命令），绝不塞入半截截断的大段展开；不限制子代理在工作区内自由读写。
+- **模型与续跑**：需要调模型/思考强度先用 `worker(list_capabilities: true)` 探测。对已有 `task_id` 发新 `prompt`：空闲自动续跑，运行中自动打断重定向；传 `stop: true` 纯停止。
+
+## 3. 批量等待与活体脉冲（防卡死）
+
+- 对同批任务始终用 `wait(task_ids=[...])` 一次监控（最多 256 个）。
+- 默认 170s 触发 `keepalive`（可按客户端缓存窗口用 `/mcp?keepalive=<sec>` 覆盖）。**30 分钟内按 ~3 分钟保活比掉缓存重写划算得多**——重点是别往主控历史里塞无用胖文本，而不是砍保活。
+- 收到 `keepalive` 时**留意 `tasks[]` 里的 `turns`、`idle_sec` 与 `current_tool` 脉冲**：正常推进就立即原样重调 `wait`；若某任务长时间停在同一工具/高 `idle_sec`（疑似测试 IO 卡死），及时用 `worker(task_id, prompt=...)` 打断纠偏或 `stop: true`。
+- 完成态批量结果从 `completed[]` 统一读取（含 `submission.checks`、`passed_findings`、`diff_stat`、`touched_modules`、`files_read`）。
+
+## 4. 测试规范与 `probe.json` 台账
+
+`.cc-topology/probe.json` 是**测试规范本身**，目的在于让测试**高效、增量、有质量**（既不盲目空跑虚假全量，也不潦草静默跳过）：
+
+- **只测增量、不重复测**：已通过且未受本次改动影响的包不重跑；先跑受影响包的定向测试，收尾按需回归。
+- **测试落后/卡死先修测试**：遇到过时断言或容易卡死的测试 IO，先修测试本身再跑，不要硬等或凑补丁。
+- **如实落账**：测试流水写入 `probe.json` 的 `checks`（`name`、`status: passed|failed|untested`、`note`）；面对缺口**责任二选一**：修掉，或在 `passes[target_or_path]` 写明非空理由放行。
+- 子代理完成后运行 `worker submit`（只验本分支 Diff 与 `probe.json`，不受主分支推进影响）。
+
+## 5. 极速排队合入与全局文档纪律
+
+- 主控审阅 `completed[]` 后，直接对通过的任务调用 `merge(task_id)`（每仓库自动排队免检出 `git merge-tree --write-tree` 合入并锁外清理）；放弃任务用 `merge(task_id, abandon: true)`。
+- **全局任务/决策文档**：若跨多轮或多会话需要路线图或记录“为何否决某方案”，**只由主控单写者维护**，绝不让并发子代理共写同一文件，也不往 `.cc-topology/` 塞高频变动的 WIP 进度。
+
+## `.cc-topology/` 四类文件分工
+
+- `topology.json`：1–2 级骨架与 `auxiliary_paths`（骨架 `edges` 为空数组，关键否决/反直觉约束写进 `constraints`）。
+- `leaves/*.json`：`parent` 指向骨架模块，含 `code_anchors`（文件路径与可选符号）和全部真实叶间 `edges`。
+- `dependencies.json`：直接运行时、系统库、第三方库、CLI、服务与环境变量。
+- `probe.json`：`nodes`（实测 `probed`/`unprobeable` 证据）、`checks`（测试流水账）、`passes`（责任放行说明）。

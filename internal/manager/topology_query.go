@@ -168,6 +168,10 @@ func (m *Manager) queryTopology(ctx context.Context, target taskTree, options to
 }
 
 func (m *Manager) topologyOccupancy(repoRoot string) map[string]bool {
+	return m.topologyOccupancyExcept(repoRoot, "")
+}
+
+func (m *Manager) topologyOccupancyExcept(repoRoot, excludeID string) map[string]bool {
 	key := workdirKey(filepath.Clean(repoRoot))
 	occupied := make(map[string]bool)
 	m.mu.Lock()
@@ -177,6 +181,9 @@ func (m *Manager) topologyOccupancy(repoRoot string) map[string]bool {
 	}
 	m.mu.Unlock()
 	for _, task := range list {
+		if excludeID != "" && task.ID == excludeID {
+			continue
+		}
 		task.mu.Lock()
 		active := task.Status.Active()
 		task.mu.Unlock()

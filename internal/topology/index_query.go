@@ -234,6 +234,7 @@ type QueryResult struct {
 	Truncated         bool             `json:"truncated,omitempty"`
 	EdgesTruncated    bool             `json:"edges_truncated,omitempty"`
 	SourceUnavailable bool             `json:"source_unavailable,omitempty"`
+	Hints             []string         `json:"hints,omitempty"`
 }
 
 // Query executes a normalized topology query against the index.
@@ -263,6 +264,7 @@ func (idx *Index) Query(opts QueryOptions, occupied func(string) bool, load func
 	result := QueryResult{Mode: opts.Mode, QueryPage: &QueryPage{Limit: opts.Limit, Offset: opts.Offset}}
 	if opts.Mode == "lookup" {
 		idx.queryMatches(&result, opts, occupied, load)
+		idx.addQueryHints(&result, opts)
 		return result, nil
 	}
 	parent := idx.position(opts.NodeID)
@@ -271,6 +273,7 @@ func (idx *Index) Query(opts QueryOptions, occupied func(string) bool, load func
 	}
 	if opts.Mode == "deps" {
 		idx.queryDependencies(&result, opts)
+		idx.addQueryHints(&result, opts)
 		return result, nil
 	}
 	if len(opts.NodeIDs) > 1 {
@@ -291,6 +294,7 @@ func (idx *Index) Query(opts QueryOptions, occupied func(string) bool, load func
 			result.Truncated = result.Truncated || detail.Truncated
 		}
 		result.finishPage(len(result.NodeDetails))
+		idx.addQueryHints(&result, opts)
 		return result, nil
 	}
 	architecture := opts.Mode == "shallow" && parent < 0 && opts.Depth == 2
@@ -342,7 +346,34 @@ page:
 		offset = 0
 	}
 	result.finishPage(len(result.Nodes))
+	idx.addQueryHints(&result, opts)
 	return result, nil
+}
+
+func (idx *Index) addQueryHints(result *QueryResult, opts QueryOptions) {
+	switch opts.Mode {
+	case "shallow":
+		if idx.stats.EdgeCount > 0 || idx.stats.DependencyCount > 0 {
+			result.Hints = append(result.Hints, fmt.Sprintf("Use --mode node --node-id <id> for anchors, %d edges, and probe notes; --mode deps for %d external deps; --mode lookup --query <term> to search.", idx.stats.EdgeCount, idx.stats.DependencyCount))
+		}
+		if result.NextOffset > 0 {
+			result.Hints = append(result.Hints, fmt.Sprintf("More nodes available: pass --offset %d.", result.NextOffset))
+		}
+	case "node":
+		if result.Truncated {
+			result.Hints = append(result.Hints, "Some arrays were paged by limit; pass a larger --limit to read complete entries without truncation.")
+		}
+	case "lookup":
+		if result.Total == 0 {
+			result.Hints = append(result.Hints, "No match in anchors/symbols; try --mode shallow or --mode coverage.")
+		} else if result.NextOffset > 0 {
+			result.Hints = append(result.Hints, fmt.Sprintf("More matches available: pass --offset %d.", result.NextOffset))
+		}
+	case "deps":
+		if result.NextOffset > 0 {
+			result.Hints = append(result.Hints, fmt.Sprintf("More dependencies available: pass --offset %d.", result.NextOffset))
+		}
+	}
 }
 
 func (idx *Index) queryDependencies(result *QueryResult, opts QueryOptions) {
@@ -598,28 +629,14 @@ func (idx *Index) compactProjectedEdge(projected indexProjectedEdge) QueryEdge {
 	}
 }
 
-// NavigationCard formats a compact cold-start coordinate card for the given
-// topology node IDs (summary, constraints, and live code_anchor line ranges).
-func (idx *Index) NavigationCard(nodeIDs []string, load func(string) (*Source, error), maxBytes int) string {
-	if len(nodeIDs) == 0 || maxBytes <= 0 {
+// NavigationCard formats a compact, zero-truncation signpost card for assigned
+// topology node IDs so workers know what assets exist without half-truncated dumps.
+func (idx *Index) NavigationCard(nodeIDs []string, probes ProbeDocument, occupied func(string) bool) string {
+	if len(nodeIDs) == 0 {
 		return ""
 	}
-	const header = "Assigned topology coordinates (use worker topology for other modules):\n"
 	var b strings.Builder
 	seenNode := make(map[string]bool, len(nodeIDs))
-	truncated := false
-	writeLine := func(line string) bool {
-		if b.Len() == 0 {
-			b.WriteString(header)
-		}
-		if b.Len()+len(line)+1 > maxBytes {
-			truncated = true
-			return false
-		}
-		b.WriteString(line)
-		b.WriteByte('\n')
-		return true
-	}
 	for _, id := range nodeIDs {
 		if seenNode[id] {
 			continue
@@ -629,58 +646,51 @@ func (idx *Index) NavigationCard(nodeIDs []string, load func(string) (*Source, e
 		if !ok {
 			continue
 		}
+		if b.Len() == 0 {
+			b.WriteString("Assigned topology nodes (reference only; pull full details via worker topology):\n")
+		}
 		entry := idx.nodes[pos]
 		node := entry.node
 		head := "- " + node.ID
 		if node.Name != "" && node.Name != node.ID {
 			head += " (" + node.Name + ")"
 		}
+		if occupied != nil && occupied(node.ID) {
+			head += " [occupied by another task]"
+		}
 		if node.Summary != "" {
 			head += ": " + node.Summary
 		}
-		if !writeLine(head) {
-			break
-		}
+		b.WriteString(head)
+		b.WriteByte('\n')
 		if len(node.Constraints) > 0 {
-			if !writeLine("  constraints: " + strings.Join(node.Constraints, "; ")) {
-				break
-			}
+			b.WriteString("  constraints: ")
+			b.WriteString(strings.Join(node.Constraints, "; "))
+			b.WriteByte('\n')
 		}
-		seenAnchor := make(map[string]bool)
-		for i := pos; i < entry.end && !truncated; i++ {
+		uniquePaths := make(map[string]struct{})
+		for i := pos; i < entry.end; i++ {
 			for _, raw := range idx.nodes[i].node.Anchors {
-				qa := compactQueryAnchor(raw, "", "", load)
-				key := qa.Path + "|" + strings.Join(qa.Symbols, ",")
-				if seenAnchor[key] {
-					continue
-				}
-				seenAnchor[key] = true
-				var parts []string
-				if len(qa.SymbolLocations) > 0 {
-					for _, loc := range qa.SymbolLocations {
-						parts = append(parts, fmt.Sprintf("%s(L%d-L%d)", loc.Symbol, loc.StartLine, loc.EndLine))
-					}
-				} else if len(qa.Symbols) > 0 {
-					parts = qa.Symbols
-				}
-				line := "  * " + qa.Path
-				if len(parts) > 0 {
-					line += ": " + strings.Join(parts, ", ")
-				}
-				if !writeLine(line) {
-					break
+				if raw.Path != "" {
+					uniquePaths[raw.Path] = struct{}{}
 				}
 			}
 		}
-		if truncated {
-			break
+		edgeCount := 0
+		idx.visitEdges(pos, entry.end, func(int) bool {
+			edgeCount++
+			return true
+		})
+		depCount := len(idx.SubtreeDeps(node.ID))
+		assets := fmt.Sprintf("  assets: %d files, %d edges, %d deps", len(uniquePaths), edgeCount, depCount)
+		if probe := probes.Nodes[node.ID]; probe.Valid() {
+			assets += ", probe: " + probe.Status
 		}
-	}
-	if b.Len() == 0 {
-		return ""
-	}
-	if truncated {
-		b.WriteString("  ... (truncated; use worker topology --mode node for full details)\n")
+		b.WriteString(assets)
+		b.WriteByte('\n')
+		b.WriteString("  inspect: worker topology --mode node --node-id ")
+		b.WriteString(node.ID)
+		b.WriteByte('\n')
 	}
 	return strings.TrimRight(b.String(), "\n")
 }

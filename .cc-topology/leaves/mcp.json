@@ -40,6 +40,7 @@
           "path": "internal/mcp/server.go",
           "symbols": [
             "wait",
+            "waitPulse",
             "DefaultCacheKeepalive"
           ]
         }

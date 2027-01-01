@@ -25,7 +25,7 @@ type topologyArgs struct {
 }
 
 func registerTopology(s *sdk.Server, tasks *manager.Manager) {
-	add(s, "topology", "cc-gateway: Navigate topology, batch node details, find code owners, page file-ownership coverage or dependencies, or read the topology schema without a repository.",
+	add(s, "topology", "cc-gateway: Thin MCP wrapper over the unified `cc-gateway topology` query engine. Inspect shallow skeleton, node details (anchors, live line spans, edges, deps, probe), lookup owners/symbols/paths, coverage gaps, external dependencies, or offline schema.",
 		func(ctx context.Context, _ *sdk.CallToolRequest, args topologyArgs) (manager.TopologyQueryResult, error) {
 			return tasks.QueryTopology(ctx, topology.QueryOptions{
 				Workdir: args.Workdir, TaskID: args.TaskID, Mode: args.Mode, NodeID: args.NodeID, NodeIDs: args.NodeIDs, Depth: args.Depth,

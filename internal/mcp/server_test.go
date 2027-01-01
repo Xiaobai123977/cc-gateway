@@ -47,8 +47,8 @@ func (mockAgent) Probe(_ context.Context, _ string) (runner.Capabilities, error)
 }
 
 func TestStreamableHTTPFourTools(t *testing.T) {
-	if Version != "2.2.1" {
-		t.Fatalf("Version = %q, want 2.2.1", Version)
+	if Version != "2.3.0" {
+		t.Fatalf("Version = %q, want 2.3.0", Version)
 	}
 	tasks, err := manager.New(mockAgent{}, "")
 	if err != nil {
@@ -67,8 +67,8 @@ func TestStreamableHTTPFourTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer client.Close()
-	if got := client.InitializeResult().ServerInfo.Version; got != "2.2.1" {
-		t.Fatalf("server version = %q, want 2.2.1", got)
+	if got := client.InitializeResult().ServerInfo.Version; got != "2.3.0" {
+		t.Fatalf("server version = %q, want 2.3.0", got)
 	}
 	var previous []byte
 	for range 2 {
@@ -156,9 +156,10 @@ func TestStreamableHTTPFourTools(t *testing.T) {
 	decode(call("worker", map[string]any{"workdir": t.TempDir(), "prompt": "peer"}), &peer)
 	// Wait for peer to finish too, then verify batch wait returns BOTH in completed!
 	decode(call("wait", map[string]any{"task_id": peer.ID}), &wait)
-	decode(call("wait", map[string]any{"task_ids": []string{peer.ID, start.ID}}), &wait)
-	if wait.ID != start.ID || len(wait.Completed) != 2 || len(wait.OtherTasks) != 1 || wait.OtherTasks[0].ID != peer.ID {
-		t.Fatalf("batch wait: %+v", wait)
+	var batch waitResult
+	decode(call("wait", map[string]any{"task_ids": []string{peer.ID, start.ID}}), &batch)
+	if batch.ID != start.ID || batch.Summary != "" || len(batch.Completed) != 2 || len(batch.OtherTasks) != 1 || batch.OtherTasks[0].ID != peer.ID {
+		t.Fatalf("batch wait should carry completed payloads only in completed[]: %+v", batch)
 	}
 	var resumed workerResult
 	decode(call("worker", map[string]any{"task_id": start.ID, "prompt": "finish"}), &resumed)
@@ -681,10 +682,12 @@ func TestWaitCacheKeepalive(t *testing.T) {
 			t.Fatalf("wait %s: %+v, %v", token, result, err)
 		}
 		got, err := json.Marshal(result.StructuredContent)
-		want, _ := json.Marshal(map[string]any{
-			"status": "keepalive", "running_count": 2, "task_ids": ids, "next": cacheKeepaliveNext,
-		})
-		if err != nil || !bytes.Equal(got, want) {
+		var ping keepaliveResult
+		if err := json.Unmarshal(got, &ping); err != nil ||
+			ping.Status != "keepalive" || ping.RunningCount != 2 || !slices.Equal(ping.TaskIDs, ids) ||
+			ping.Next != cacheKeepaliveNext || len(ping.Tasks) != 2 ||
+			ping.Tasks[0].ID != ids[0] || ping.Tasks[1].ID != ids[1] ||
+			ping.Tasks[0].Status != manager.Running || ping.Tasks[1].Status != manager.Running {
 			t.Fatalf("keepalive %s: %s, %v", token, got, err)
 		}
 		beats := 0
@@ -708,7 +711,7 @@ func TestWaitCacheKeepalive(t *testing.T) {
 	}
 	data, _ := json.Marshal(result.StructuredContent)
 	var done waitResult
-	if err := json.Unmarshal(data, &done); err != nil || done.Status != manager.Aborted || done.TimedOut || done.ID != ids[0] || len(done.Completed) != 2 {
+	if err := json.Unmarshal(data, &done); err != nil || done.Status != manager.Aborted || done.TimedOut || done.ID != ids[0] || done.Summary != "" || len(done.Completed) != 2 {
 		t.Fatalf("entry with completed tasks: %s, %v", data, err)
 	}
 }

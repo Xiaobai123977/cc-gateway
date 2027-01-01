@@ -19,7 +19,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-var Version = "2.2.1"
+var Version = "2.3.0"
 
 const DefaultCacheKeepalive = 170 * time.Second
 const maxWaitSeconds = 600
@@ -152,10 +152,27 @@ type waitResult struct {
 const cacheKeepaliveNext = "Cache keep-alive only. Do not analyze or run any other tool; immediately call wait again with these task_ids."
 
 type keepaliveResult struct {
-	Status       string   `json:"status"`
-	RunningCount int      `json:"running_count"`
-	TaskIDs      []string `json:"task_ids"`
-	Next         string   `json:"next"`
+	Status       string             `json:"status"`
+	RunningCount int                `json:"running_count"`
+	TaskIDs      []string           `json:"task_ids"`
+	Tasks        []manager.WaitTask `json:"tasks,omitempty"`
+	Next         string             `json:"next"`
+}
+
+func waitPulse(result manager.WaitResult) []manager.WaitTask {
+	tasks := make([]manager.WaitTask, 0, 1+len(result.OtherTasks))
+	if result.ID != "" {
+		tasks = append(tasks, manager.WaitTask{
+			ID: result.ID, Status: result.Status, Phase: result.Phase,
+			CurrentTool: textutil.Clip(result.CurrentTool, 256),
+			Turns: result.Turns, IdleSec: result.IdleSec,
+		})
+	}
+	for _, task := range result.OtherTasks {
+		task.CurrentTool = textutil.Clip(task.CurrentTool, 256)
+		tasks = append(tasks, task)
+	}
+	return tasks
 }
 
 func buildWaitResult(result manager.WaitResult, peek bool) waitResult {
@@ -243,19 +260,24 @@ func wait(ctx context.Context, tasks *manager.Manager, req *sdk.CallToolRequest,
 		return nil, err
 	}
 	if result.TimedOut && keepaliveFirst {
-		return keepaliveResult{"keepalive", len(ids), ids, cacheKeepaliveNext}, nil
+		return keepaliveResult{"keepalive", len(ids), ids, waitPulse(result), cacheKeepaliveNext}, nil
 	}
-	out := buildWaitResult(result, args.Peek)
-	out.OtherTasks = slices.Clone(result.OtherTasks)
-	for i := range out.OtherTasks {
-		out.OtherTasks[i].CurrentTool = textutil.Clip(out.OtherTasks[i].CurrentTool, 256)
+	otherTasks := slices.Clone(result.OtherTasks)
+	for i := range otherTasks {
+		otherTasks[i].CurrentTool = textutil.Clip(otherTasks[i].CurrentTool, 256)
 	}
 	if len(result.Completed) > 0 {
-		out.Completed = make([]waitResult, len(result.Completed))
+		completed := make([]waitResult, len(result.Completed))
 		for i, item := range result.Completed {
-			out.Completed[i] = buildWaitResult(item, false)
+			completed[i] = buildWaitResult(item, false)
 		}
+		return waitResult{
+			ID: result.ID, Status: result.Status, TimedOut: result.TimedOut,
+			OtherTasks: otherTasks, Completed: completed,
+		}, nil
 	}
+	out := buildWaitResult(result, args.Peek)
+	out.OtherTasks = otherTasks
 	return out, nil
 }
 

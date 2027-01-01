@@ -36,6 +36,9 @@ func run(ctx context.Context, args []string) error {
 	if len(args) > 0 && args[0] == "worker" {
 		return workerCLI(ctx, args[1:], os.Stdout)
 	}
+	if len(args) > 0 && args[0] == "topology" {
+		return topologyCLI(ctx, args[1:], os.Stdout, true)
+	}
 	flags := flag.NewFlagSet("cc-gateway", flag.ContinueOnError)
 	addr := flags.String("addr", defaultAddr, "HTTP listen address")
 	agent := flags.String("agent", runner.DefaultCommand, "ACP agent command to launch")

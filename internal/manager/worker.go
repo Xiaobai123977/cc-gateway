@@ -15,16 +15,25 @@ import (
 func workerProtocol() string {
 	bash, ps := runner.WorkerCommands()
 	return "Gateway worker protocol. Use the prefix for your shell:\nBash: " + bash + "\nPowerShell: " + ps +
-		"\nUse worker topology for shallow navigation, indexed lookups, dependency queries, and file-ownership coverage." +
-		"\nWork in your assigned checkout. Record your test runs in .cc-topology/probe.json under checks ([{name,status,note}])." +
-		"\nBefore ending, run worker submit. Do not run git commit manually; use worker submit instead. It checks only your current diff and .cc-topology/probe.json (never blocked by base branch advances)." +
-		"\nFor any finding, either fix it or document the real reason in .cc-topology/probe.json under passes[target_or_path] with a non-empty note." +
-		"\nOnce submission is accepted, stop editing and return a concise summary immediately." +
-		"\nDo not call gateway MCP tools or merge into the base branch." +
-		"\nCLI syntax:\n- worker topology --mode shallow|node|lookup|coverage|deps|schema [--node-id ID] [--path P] [--symbol S]\n- worker submit"
+		"\nReference topology CLI (use this instead of blind grep/read across the repo):\n" +
+		"- Find owners/symbols/paths: worker topology --mode lookup --query Q | --symbol S | --path P [--line N]\n" +
+		"- Inspect node details (anchors, line spans, edges, deps, probe): worker topology --mode node --node-id ID [--node-ids A,B] [--limit N]\n" +
+		"- Architecture skeleton & stats: worker topology --mode shallow [--depth N] [--offset N]\n" +
+		"- External runtimes/libs/CLIs/env: worker topology --mode deps [--kind K] [--query Q]\n" +
+		"- File-ownership gaps & passes: worker topology --mode coverage [--limit N] [--offset N]\n" +
+		"- Authoring schema (works offline): worker topology --mode schema\n" +
+		"- Full scenario help: worker topology --help\n" +
+		"\nIncremental testing & .cc-topology/probe.json ledger:\n" +
+		"- Test only what your change affects; do not blindly re-run unrelated passing suites. If an existing test is stale or hangs, fix the test first.\n" +
+		"- Record actual test runs in .cc-topology/probe.json under checks ([{name,status,note}], status: passed|failed|untested).\n" +
+		"- For any gate finding, either fix it or document the real reason in .cc-topology/probe.json under passes[target_or_path] with a non-empty note.\n" +
+		"\nHandoff:\n" +
+		"- Work freely in your assigned checkout. Before ending, run worker submit (do not run git commit manually). It checks only your current diff and .cc-topology/probe.json (never blocked by base branch advances).\n" +
+		"- Once submission is accepted, stop editing and return a concise summary immediately.\n" +
+		"- Do not call gateway MCP tools or merge into the base branch."
 }
 
-func (m *Manager) workerNavCard(ctx context.Context, dir string, nodes []string) string {
+func (m *Manager) workerNavCard(ctx context.Context, taskID, dir string, nodes []string) string {
 	if len(nodes) == 0 || dir == "" {
 		return ""
 	}
@@ -36,9 +45,9 @@ func (m *Manager) workerNavCard(ctx context.Context, dir string, nodes []string)
 	if err != nil {
 		return ""
 	}
-	return index.NavigationCard(nodes, func(path string) (*topology.Source, error) {
-		return m.topologySources.load(ctx, root, path)
-	}, 32768)
+	occupied := m.topologyOccupancyExcept(root, taskID)
+	probes := topology.LoadProbeDocument(root)
+	return index.NavigationCard(nodes, probes, func(id string) bool { return occupied[id] })
 }
 
 type Submission struct {

@@ -109,21 +109,23 @@ func TestNavigationCard(t *testing.T) {
 				Anchors: []Anchor{{Path: "pkg/a.go", Symbols: []string{"Hello"}}},
 			}},
 		}},
+		Edges: []Edge{{From: "mod-leaf", To: "ext", Direction: "out"}},
+		Dependencies: []Dependency{{ID: "dep-1", Kind: "cli", Name: "git", Consumers: []string{"mod"}}},
 	}
 	idx := NewIndex(tree)
-	src := ParseSource("pkg/a.go", []byte("package pkg\n\nfunc Hello() {\n\tprintln(1)\n}\n"))
-	card := idx.NavigationCard([]string{"mod"}, func(path string) (*Source, error) {
-		if path == "pkg/a.go" {
-			return src, nil
-		}
-		return nil, nil
-	}, 2048)
-	for _, want := range []string{"- mod (模块A): 核心模块", "constraints: 不可持锁调用外部命令", "pkg/a.go: Hello(L3-L5)"} {
+	probes := ProbeDocument{Nodes: map[string]*ProbeSpec{"mod": {Status: "probed", Note: "ok"}}}
+	card := idx.NavigationCard([]string{"mod"}, probes, func(id string) bool { return id == "mod" })
+	for _, want := range []string{
+		"- mod (模块A) [occupied by another task]: 核心模块",
+		"constraints: 不可持锁调用外部命令",
+		"assets: 1 files, 1 edges, 1 deps, probe: probed",
+		"inspect: worker topology --mode node --node-id mod",
+	} {
 		if !contains(card, want) {
 			t.Fatalf("NavigationCard missing %q:\n%s", want, card)
 		}
 	}
-	if got := idx.NavigationCard([]string{"missing"}, nil, 2048); got != "" {
+	if got := idx.NavigationCard([]string{"missing"}, ProbeDocument{}, nil); got != "" {
 		t.Fatalf("expected empty card for missing node, got %q", got)
 	}
 }

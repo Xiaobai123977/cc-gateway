@@ -4,10 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"flag"
 	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync/atomic"
@@ -83,6 +87,33 @@ func TestWorkerTopologySchemaWithoutTask(t *testing.T) {
 	err := workerCLI(context.Background(), []string{"topology", "--mode", "schema"}, &out)
 	if err != nil || !json.Valid(out.Bytes()) || !strings.Contains(out.String(), topology.DirJSONFile) {
 		t.Fatalf("standalone schema: %s, %v", out.String(), err)
+	}
+}
+
+func TestTopLevelTopologyCLIAndHelp(t *testing.T) {
+	t.Setenv("CC_GATEWAY_WORKER_TOKEN", "")
+	var help bytes.Buffer
+	if err := topologyCLI(context.Background(), []string{"--help"}, &help, true); !errors.Is(err, flag.ErrHelp) {
+		t.Fatalf("expected ErrHelp, got %v", err)
+	}
+	for _, want := range []string{"When to use each mode:", "--mode lookup", "--mode node", "--mode deps", "--mode coverage", "--mode schema", "-workdir"} {
+		if !strings.Contains(help.String(), want) {
+			t.Fatalf("help missing %q:\n%s", want, help.String())
+		}
+	}
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, topology.Dir), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, topology.DirJSONFile), []byte(`{"nodes":[{"id":"svc","name":"Service","summary":"Main"}],"edges":[]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := topologyCLI(context.Background(), []string{"--workdir", dir, "--mode", "shallow"}, &out, true); err != nil {
+		t.Fatalf("local topology shallow failed: %v", err)
+	}
+	if !strings.Contains(out.String(), `"id":"svc"`) {
+		t.Fatalf("unexpected shallow output: %s", out.String())
 	}
 }
 
